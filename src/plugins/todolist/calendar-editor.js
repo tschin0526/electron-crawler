@@ -7605,6 +7605,7 @@
       // ★ 纯围栏标记行 → 该围栏小事件整块（选行号区间最紧的那层）
       if (new RegExp('^\\s*\\x7b\\/?gp[A-Za-z0-9_]*(?:\\|[^\\x7b\\x7d]*)?\\x7d\\s*$').test(raw)) {
         // ★★ data-start/data-end 在按钮上，不在 .md-unit 上（铁律）；旧版查 .md-unit[data-start] 永远为空。
+        //   ★ 定位在围栏定义行 → 闪整个围栏小事件群，⛔不闪编辑小圆点。
         const btns = row.querySelectorAll('.md-unit-edit[data-start][data-end]');
         let hit = null, span = Infinity;
         for (let i = 0; i < btns.length; i += 1) {
@@ -7613,7 +7614,7 @@
             hit = btns[i]; span = e - s;
           }
         }
-        return hit || null;
+        return hit ? (hit.closest('.md-unit') || hit) : null;
       }
       // ★ 花刮号指令行：按「行号所属围栏 + 指令出现序号」定位结果框。
       //   ⚠️ 绝不可按参数值/属性文字找：同一份备注里常有两条同名指令（不同行），
@@ -7659,7 +7660,17 @@
         const gpBox = tlGpBoxAnchorForLine(row, line, ref.gpManualLines);
         if (gpBox) return gpBox;
         const hit = row.querySelector('.ev-md-edit[data-line="' + line + '"], .ev-cb[data-line="' + line + '"]');
-        if (hit) return hit;
+        if (hit) {
+          // ★ 编辑小圆点/checkbox 只是「行的把手」，⛔不能拿它当闪烁目标（只闪圆点）。
+          //   ★★ 优先取按钮所在行的 DOM 容器：万无一失，⛔不要先用 tlLineByOrder 猜——
+          //   主窗徽标/花刮号会污染文字，按原文行序猜会闪到上一行（实测目标126→TEXT行）。
+          const ownLine = hit.closest('.ev-md-check, li, p, tr, blockquote');
+          if (ownLine) return ownLine;
+          const lineEl = (Array.isArray(ref.gpManualLines) && typeof tlLineByOrder === 'function')
+            ? tlLineByOrder(row, ref.gpManualLines, line)
+            : null;
+          return lineEl || hit;
+        }
         // ★★ 行号在按钮上（铁律）：从 .md-unit-edit[data-start] 反查容器
         const btns = row.querySelectorAll('.md-unit-edit[data-start][data-end]');
         for (let i = 0; i < btns.length; i++) {

@@ -6858,6 +6858,7 @@ function noteGpBoxAnchorForLine(body, line, lines) {
   if (new RegExp('^\\s*\\x7b\\/?gp[A-Za-z0-9_]*(?:\\|[^\\x7b\\x7d]*)?\\x7d\\s*$').test(raw)) {
     // ★★ data-start/data-end 在 .md-unit-edit 按钮上，不在 .md-unit 容器上（项目铁律）。
     //   旧版直接查 .md-unit[data-start] 永远为空 → 掉进行序兜底，闪到前一匹配行（实测目标23→14）。
+    //   ★ 定位在围栏定义行 → 闪「整个围栏小事件群」，⛔不是编辑小圆点按钮。
     const btns = body.querySelectorAll('.md-unit-edit[data-start][data-end]');
     let hit = null, span = Infinity;
     for (let i = 0; i < btns.length; i += 1) {
@@ -6866,7 +6867,7 @@ function noteGpBoxAnchorForLine(body, line, lines) {
         hit = btns[i]; span = e - s;
       }
     }
-    return hit || null;
+    return hit ? (hit.closest('.md-unit') || hit) : null;
   }
   // ★ 花刮号指令行：按「行号所属围栏 + 指令出现序号」定位结果框，⛔不按参数值/文字找。
   //   同一份备注里常有两条同名指令（不同行），从头遍历属性会先命中前面那行。
