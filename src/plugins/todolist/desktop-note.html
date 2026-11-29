@@ -1539,6 +1539,14 @@
       border-radius: 6px;
       transform-origin: left center;
     }
+    /* ★ 返回定位（三栏核心）命中 p/li/h3/tr/.gp-include-box 等「具体行」时，
+       旧规则只给 .ev-md-check / .md-unit 上 fsFoundBlink → JS 已加 class 却没有任何 CSS 动画，
+       使用者只看到滚到正确位置、完全不闪。这里补齐所有正文行，仍只闪命中的那一行。 */
+    #body .fs-found-blink:not(.ev-md-check):not(.md-unit) {
+      animation: fsFoundBlink 5s linear 1;
+      border-radius: 6px;
+      transform-origin: left center;
+    }
     @keyframes fsFoundBlink {
       0%, 100% { background: transparent; box-shadow: 0 0 0 0 rgba(212,175,55,0); transform: scale(1); }
       2%, 10%  { background: rgba(212,175,55,.5); box-shadow: 0 0 0 3px rgba(212,175,55,.95); transform: scale(1.08); }

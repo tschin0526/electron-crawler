@@ -3940,7 +3940,7 @@
     //   三端同口径：VIEW 引擎 D.nameRefs（view-sticky-rules.js）；便利贴窗只收 HTML 不自己渲染。
     function tlRenderNameRefs(text) {
       let inFence = false;
-      return String(text).split('\n').map(function (line) {
+      return String(text).split('\n').map(function (line, lineIdx) {
         if (/^\s*(```|~~~)/.test(line)) { inFence = !inFence; return line; }
         if (inFence) return line;
         // 名称引用兼容读取：{NAME="X"} / {NAME='X'} / {NAME=“X”} / {NAME=X} 皆可（旧资料不失效）。
@@ -3948,7 +3948,11 @@
           const name = [a, b, c, d, e].find((x) => x != null);
           const nm = String(name == null ? '' : name).trim();
           if (!nm) return m;
+          // ★ data-gp-src-line＝名称引用所在的备注正文 0-based 行号：
+          //   返回点三栏必须记录「被点链接那一行」（实测 107），不是整个围栏起始行（101）。
+          //   便利贴正文 HTML 由这里产出，两端共用同一属性。
           return '<span class="gp-name-ref" data-gp-name-ref="' + tlEscapeHtml(nm) + '"' +
+            ' data-gp-src-line="' + lineIdx + '"' +
             ' title="跳转到围栏：' + tlEscapeHtml(nm) + '"><span class="gp-brace-mark">{ }</span> ' + tlEscapeHtml(nm) + '</span>';
         });
       }).join('\n');
@@ -6470,12 +6474,79 @@
       const events = ta && typeof tlAllEvents === 'function' ? tlAllEvents(ta.value) : (tlCalEvents || []);
       return (events || []).find((x) => x && String(x.uid || '') === String(uid)) || null;
     }
+    // ★★ {list NAME} 结果框里的名称胶囊：来源行＝渲染出该结果框的 `{list NAME=...}` 指令行。
+    //   与 whereuse 同口径（结果框内的项目不是原文正文行），⛔不能退成整个围栏 start。
+    function tlLocateFromListNameRef(ref) {
+      const box = ref && ref.closest ? ref.closest('.gp-name-list-box') : null;
+      const card = ref && ref.closest ? (ref.closest('.ev-item[data-uid]') || ref.closest('[data-uid]')) : null;
+      if (!box || !card || typeof tlGpBoxAnchorForLine !== 'function') return null;
+      try {
+        const ev = tlLocateEventsOfCard(card);
+        if (!ev) return null;
+        const lines = String(ev.notes || '').replace(/\r\n/g, '\n').split('\n');
+        for (let i = 0; i < lines.length; i += 1) {
+          if (!/\{\s*list\s+NAME\b/i.test(lines[i])) continue;
+          if (tlGpBoxAnchorForLine(card, i, lines) === box) return tlLocateFieldsOf(ev, i);
+        }
+      } catch (e) { /* 继续走普通名称引用路径 */ }
+      return null;
+    }
+    // ★ 从名称胶囊所在 DOM 行反查原文行：复用正向 tlLineByOrder 的行序映射，
+    //   谁映射到这个 DOM 行就是谁；软换行多行共用同一行时取最后一条（105/107 两个同名引用不能互抢）。
+    function tlSrcLineOfNameRef(ref, ev) {
+      if (!ref || !ev || typeof tlLineByOrder !== 'function') return NaN;
+      const lines = String(ev.notes || '').replace(/\r\n/g, '\n').split('\n');
+      if (!lines.length) return NaN;
+      const unit = ref.closest ? ref.closest('.md-unit') : null;
+      const root = unit || document.querySelector('.ev-item[data-uid]') || document.body;
+      if (!root) return NaN;
+      let s = 0, e = lines.length - 1;
+      if (unit && unit.querySelector) {
+        const btn = unit.querySelector('.md-unit-edit[data-start][data-end]');
+        const bs = btn ? +btn.getAttribute('data-start') : NaN;
+        const be = btn ? +btn.getAttribute('data-end') : NaN;
+        if (Number.isFinite(bs) && Number.isFinite(be)) { s = bs; e = be; }
+      }
+      const row = (ref.closest && ref.closest('.ev-md-check-text, p, h1, h2, h3, h4, h5, h6, li, blockquote, pre, tr, .gp-include-directive')) ||
+        ref.parentElement;
+      if (!row) return NaN;
+      let best = -1;
+      for (let i = Math.max(0, s); i <= e && i < lines.length; i += 1) {
+        if (!tlManualHasContent(lines[i])) continue;
+        // ★ 纯 {gp}/{/gp} 标记行不映射正文 DOM，避免把上一行命中延续到围栏收尾行（107→108）。
+        if (/^\s*\{\/?gp[A-Za-z0-9_]*(?:\|[^\{\}]*)?\}\s*$/.test(String(lines[i] || ''))) continue;
+        let hit = null;
+        // ★★ from 必须是 i 自己：tlLineByOrder(root,lines,i,s) 返回「≤i 最后一次命中」，
+        //   空行／收尾行会把上一行 DOM 一路带下来 → 误记 108。
+        try { hit = tlLineByOrder(root, lines, i, i); } catch (err) { continue; }
+        if (hit === row || (hit && hit.contains && hit.contains(ref)) || (row.contains && row.contains(hit))) best = i;
+      }
+      return best;
+    }
     // ★ 一般引用（名称/TERM/胶囊）：来源取被点引用所在的小事件/区块（用户先前实测口径）。
     function tlLocateFromRef(ref) {
+      const card = ref && ref.closest ? (ref.closest('.ev-item[data-uid]') || ref.closest('[data-uid]')) : null;
+      let ev = null;
+      try { ev = tlLocateEventsOfCard(card); } catch (e) { ev = null; }
+      // ★ 结果框里的名称胶囊：先按「哪个指令行渲染出这个框」取来源（实测 104，不是围栏101）。
+      const listHit = tlLocateFromListNameRef(ref);
+      if (listHit) return listHit;
+      // ★ 再用 DOM 行反查（最可靠），再看 data-gp-src-line 提示，最后才退围栏 block。
+      const exact = tlSrcLineOfNameRef(ref, ev);
+      if (Number.isFinite(exact) && exact >= 0) {
+        const hit = tlLocateFieldsOf(ev, exact);
+        if (hit) return hit;
+      }
+      const srcLineRaw = ref && ref.getAttribute ? ref.getAttribute('data-gp-src-line') : null;
+      if (srcLineRaw !== null && Number.isFinite(+srcLineRaw)) {
+        try {
+          const hit = tlLocateFieldsOf(tlLocateEventsOfCard(card), +srcLineRaw);
+          if (hit) return hit;
+        } catch (e) { /* 继续走旧锚点 */ }
+      }
       const unit = tlRefLocalUnit(ref);
       if (!unit) return null;
       const line0 = unit.kind === 'check' ? +unit.line : (unit.kind === 'block' ? +unit.start : NaN);
-      const card = ref.closest ? (ref.closest('.ev-item[data-uid]') || ref.closest('[data-uid]')) : null;
       try { return tlLocateFieldsOf(tlLocateEventsOfCard(card), line0); }
       catch (e) { return null; }
     }
@@ -7314,8 +7385,10 @@
           if (tlGpManualPrevContentLine(noteLines, i) !== i) continue;   // 只试「本身就有段落」的行
           const txt = tlPlainForMatch(noteLines[i]);
           if (!txt) continue;
-          const hit = tlLineAnchorInEvent(visibleCard, { line: i }) || tlFindContentByText(visibleCard, txt) ||
-            tlLineByOrder(visibleCard, noteLines, i);
+          // ★ 必须把原文行数组一起交给锚点解析器：花刮号指令行靠它反查结果框，
+          //   缺了这份资料会退回「行号所在围栏」→ 闪整块围栏（实测返回点150闪成围栏145）。
+          const hit = tlLineAnchorInEvent(visibleCard, { line: i, gpManualLines: noteLines }) ||
+            tlFindContentByText(visibleCard, txt) || tlLineByOrder(visibleCard, noteLines, i);
           if (hit) { target = hit; effectiveLine = i; effectiveText = txt; break; }
         }
         if (!target) {

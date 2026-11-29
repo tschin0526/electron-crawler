@@ -6672,12 +6672,72 @@ function noteLocateFieldsOf(ev, line0) {
     ? { title: title, date: date, line: Math.max(1, +line0 + 1) }
     : null;
 }
+// ★★ {list NAME} 结果框里的名称胶囊：来源行＝渲染出该结果框的 `{list NAME=...}` 指令行。
+//   与主窗 whereuse 同口径（结果框内项目不是原文正文行），⛔不能退成整个围栏 start。
+function noteLocateFromListNameRef(ref) {
+  const box = ref && ref.closest ? ref.closest('.gp-name-list-box') : null;
+  const body = document.getElementById('body');
+  const ev = (typeof sourceEvent === 'function') ? sourceEvent(KEY) : null;
+  if (!box || !body || !ev || typeof noteGpBoxAnchorForLine !== 'function') return null;
+  const lines = String(ev.notes || '').replace(/\r\n/g, '\n').split('\n');
+  for (let i = 0; i < lines.length; i += 1) {
+    if (!/\{\s*list\s+NAME\b/i.test(lines[i])) continue;
+    if (noteGpBoxAnchorForLine(body, i, lines) === box) return noteLocateFieldsOf(ev, i);
+  }
+  return null;
+}
+// ★ 从名称胶囊所在 DOM 行反查原文行：复用正向 noteLineByOrder 的「行序映射」，
+//   谁映射到的 DOM 行就是谁；软换行多行共用同一行时取最后一条（实测 105/107 两个同名引用不能互相抢）。
+function noteSrcLineOfNameRef(ref, ev) {
+  if (!ref || !ev || typeof noteLineByOrder !== 'function') return NaN;
+  const lines = String(ev.notes || '').replace(/\r\n/g, '\n').split('\n');
+  if (!lines.length) return NaN;
+  const unit = ref.closest ? ref.closest('.md-unit') : null;
+  const root = unit || document.getElementById('body') || document.body;
+  if (!root) return NaN;
+  let s = 0, e = lines.length - 1;
+  if (unit && unit.querySelector) {
+    const btn = unit.querySelector('.md-unit-edit[data-start][data-end]');
+    const bs = btn ? +btn.getAttribute('data-start') : NaN;
+    const be = btn ? +btn.getAttribute('data-end') : NaN;
+    if (Number.isFinite(bs) && Number.isFinite(be)) { s = bs; e = be; }
+  }
+  const row = (ref.closest && ref.closest('.ev-md-check-text, p, h1, h2, h3, h4, h5, h6, li, blockquote, pre, tr, .gp-include-directive')) ||
+    ref.parentElement;
+  if (!row) return NaN;
+  let best = -1;
+  for (let i = Math.max(0, s); i <= e && i < lines.length; i += 1) {
+    if (!noteManualHasContent(lines[i])) continue;
+    // ★ 纯 {gp} / {/gp} 标记行不映射正文 DOM；否则会把「上一行命中」延续到围栏收尾行（实测107→108）。
+    if (/^\s*\{\/?gp[A-Za-z0-9_]*(?:\|[^\{\}]*)?\}\s*$/.test(String(lines[i] || ''))) continue;
+    let hit = null;
+    // ★★ from 必须是 i 自己：noteLineByOrder(root,lines,i,s) 会返回「≤i 最后一次命中」，
+    //   空行／围栏收尾行会把上一行的 DOM 一路带下来 → 误记 108。
+    try { hit = noteLineByOrder(root, lines, i, i); } catch (err) { continue; }
+    if (hit === row || (hit && hit.contains && hit.contains(ref)) || (row.contains && row.contains(hit))) best = i;
+  }
+  return best;
+}
 // ★ 一般引用（名称/TERM/胶囊）：来源取被点引用所在的小事件/区块（用户先前实测口径）。
 function noteLocateFromRef(ref) {
+  const ev = (typeof sourceEvent === 'function') ? sourceEvent(KEY) : null;
+  // ★ 结果框里的名称胶囊：先按「哪个指令行渲染出这个框」取来源（实测 104，不是围栏101）。
+  const listHit = noteLocateFromListNameRef(ref);
+  if (listHit) return listHit;
+  // ★ 先用 DOM 行反查（最可靠）；data-gp-src-line 是快取/include 里可能失真的提示，只能兜底。
+  const exact = noteSrcLineOfNameRef(ref, ev);
+  if (Number.isFinite(exact) && exact >= 0) {
+    const hit = noteLocateFieldsOf(ev, exact);
+    if (hit) return hit;
+  }
+  const srcLineRaw = ref && ref.getAttribute ? ref.getAttribute('data-gp-src-line') : null;
+  if (srcLineRaw !== null && Number.isFinite(+srcLineRaw)) {
+    const hit = noteLocateFieldsOf(ev, +srcLineRaw);
+    if (hit) return hit;
+  }
   const unit = noteLocalUnitFromRef(ref);
   if (!unit) return null;
   const line0 = unit.kind === 'check' ? +unit.line : (unit.kind === 'block' ? +unit.start : NaN);
-  const ev = (typeof sourceEvent === 'function') ? sourceEvent(KEY) : null;
   return noteLocateFieldsOf(ev, line0);
 }
 // ★★ whereuse 结果「定位」：来源行＝该结果框所属的 {whereuse ...} 指令行。
@@ -7196,20 +7256,23 @@ function noteScrollFlashUnit(unit) {
   // ⚠️ 闪烁必须延到「滚动落地」那一帧，并**重新查一次元素**：
   //    便利贴跳转常伴随 sticky-note-refresh / 翻页重绘竞态，旧 el 可能已被 innerHTML 换掉变成 detached——
   //    此时 scrollTop 照常会动（使用者看到「有滚动」），但 class 加在脱离文档的节点上**完全看不见**（11-08 回报）。
-  requestAnimationFrame(() => {
-    requestAnimationFrame(() => {
-      const connected = (typeof el.isConnected === 'boolean') ? el.isConnected : document.body.contains(el);
-      const fresh = connected ? el : noteFindUnitElement(unit);
-      if (!fresh) {
-        if (typeof console !== 'undefined' && console.warn) console.warn('[便利贴] 重绘后找不到目标单元；unit=', unit);
-        noteFlashWholePage();
-        return;
-      }
-      // ★ 重绘后换了节点 → 再按新节点滚一次，避免「闪对了但画面没动」
-      if (contentMode && fresh !== el) noteScrollToTop(fresh, unit);
-      flashUnit(fresh, contentMode);
-    });
-  });
+  const flashOnce = () => {
+    const connected = (typeof el.isConnected === 'boolean') ? el.isConnected : document.body.contains(el);
+    const fresh = connected ? el : noteFindUnitElement(unit);
+    if (!fresh) {
+      if (typeof console !== 'undefined' && console.warn) console.warn('[便利贴] 重绘后找不到目标单元；unit=', unit);
+      noteFlashWholePage();
+      return;
+    }
+    // ★ 重绘后换了节点 → 再按新节点滚一次，避免「闪对了但画面没动」
+    if (contentMode && fresh !== el) noteScrollToTop(fresh, unit);
+    flashUnit(fresh, contentMode);
+  };
+  requestAnimationFrame(() => { requestAnimationFrame(flashOnce); });
+  // ★★ 返回定位专用补闪：三栏核心走异步 IPC，renderFlipPage / sticky-note-set / 180ms 校正
+  //    都可能在上面两帧之后才换掉 DOM；此时第一次 class 加在旧节点上，画面完全不闪。
+  //    240ms 再按同一个 unit 重查一次并重闪（仍闪同一行，不升级整块），保证返回一定看得到。
+  setTimeout(flashOnce, 240);
 }
 // 🆕 2026-11-20：calendar 未开启时的本地 {NAME=X} 跳转。
 //   只在【当前这张便利贴】里找同名围栏 → 滚到 NAME 徽标（标题）＋闪烁；
