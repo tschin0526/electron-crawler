@@ -3492,11 +3492,16 @@
           //    軌道外框由 CSS .md-unit.is-gp[data-gp-rail]::after 的 mask trick 畫；少了這個屬性
           //    就只剩 tlGpInlineStyle 的 fg/bg 底色，與便利貼（forceEditable 走 canEdit 分支）不一致。
           //    ⚠️ 與下方 canEdit 分支 (b.railStyle → data-gp-rail) 完全同口徑，別只改一邊。
+          // ★ 只读事件已有外层 roBtn（整组右键入口）；tlNotesWithChecks 的逐行 roDot 会在
+          //   围栏内的 checkbox 行再挂一颗 ✎ → 同一群出现两颗编辑圆点（用户回报，便利贴只有一颗）。
+          //   这里只移除「围栏块内部」的逐行圆点；块外 task 行仍保留自己的 roDot 入口。
+          const gpHtmlRaw = dLines.slice(b.start, b.end + 1).join('\n');
+          const gpHtml = roDot ? gpHtmlRaw.replace(/<button\b[^>]*\bclass="ev-md-edit"[^>]*>✎<\/button>/g, '') : gpHtmlRaw;
           out += '<div class="md-unit is-gp"' + (b.anim ? ' data-gp-anim="' + b.anim + '"' : '') +
             (b.railStyle ? ' data-gp-rail="' + b.railStyle + '"' : '') +
             (b.name ? ' data-gp-name="' + tlEscapeHtml(b.name) + '"' : '') +
             (b.termName ? ' data-gp-term="' + tlEscapeHtml(b.termName) + '"' : '') + tlGpInlineStyle(b) + '>' + tlGpBadgesHtml(b) + roBtn +
-            renderChunk(tlSeparateGpHorizontalRules(dLines.slice(b.start, b.end + 1).join('\n'))) + '</div>';
+            renderChunk(tlSeparateGpHorizontalRules(gpHtml)) + '</div>';
           cursor = b.end + 1;
         });
         if (cursor < dLines.length) out += renderChunk(dLines.slice(cursor).join('\n'));
