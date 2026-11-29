@@ -1330,6 +1330,7 @@ function setupControls() {
           key: KEY, idx: IDX, action: 'gp-name-jump', name: nm,
           scrollTop: currentScrollTop(),
           localUnit: noteLocalUnitFromRef(nameRef),   // 🆕 校准主窗用：本条引用所在小事件
+          locate: noteLocateFromRef(nameRef),         // ★ 来源三栏：返回时按名称+日期+行号定位
           label: '便利贴「' + String(titleText).trim().slice(0, 24) + '」'
         }).catch(() => {});
       }
@@ -1348,6 +1349,7 @@ function setupControls() {
           key: KEY, idx: IDX, action: 'gp-term-jump', name: tm,
           scrollTop: currentScrollTop(),
           localUnit: noteLocalUnitFromRef(termNav),
+          locate: noteLocateFromRef(termNav),
           label: '便利贴「' + String(titleText).trim().slice(0, 24) + '」'
         }).catch(() => {});
       }
@@ -1368,6 +1370,7 @@ function setupControls() {
           key: KEY, idx: IDX, action: isTerm ? 'gp-term-jump' : 'gp-name-jump', name: nm,
           scrollTop: currentScrollTop(),
           localUnit: noteLocalUnitFromRef(pmenuNav),
+          locate: noteLocateFromRef(pmenuNav),
           label: '便利贴「' + String(titleText).trim().slice(0, 24) + '」'
         }).catch(() => {});
       }
@@ -1400,6 +1403,7 @@ function setupControls() {
         key: KEY, idx: IDX, action: 'gp-whereuse-jump', hit: hit,
         scrollTop: currentScrollTop(),
         localUnit: noteLocalUnitFromRef(whereGo),
+        locate: noteLocateFromWhereuseRef(whereGo),
         label: '便利贴「' + String(titleText).trim().slice(0, 24) + '」'
       }).catch(() => {});
       return;
@@ -5189,6 +5193,31 @@ function noteGpReturnRenderPanel(panel, entries, remaining) {
     '<span class="gp-return-src-tag">' + m + '</span>');
   const jumps = entries.filter((en) => !en.manual);
   const manual = entries.filter((en) => en.manual);
+  // ★ 保存的定位内容：名称 / 日期 / 行号（手动定位点设定三栏）＋事件识别与事件内锚点
+  const describeAnchor = (a) => {
+    if (!a) return '';
+    if (a.kind === 'check') {
+      return 'check 第 ' + ((+a.line || 0) + 1) + ' 行' + (a.text ? ' · ' + esc(a.text) : '');
+    }
+    if (a.kind === 'block') {
+      return 'block ' + (+a.start || 0) + '\u2013' + (+a.end || 0) + (a.name ? ' 「' + esc(a.name) + '」' : '');
+    }
+    return esc(a.kind || 'card');
+  };
+  const locateDetailHtml = (en) => {
+    const loc = en.locate;
+    if (!loc) return '<div class="gp-return-locate-empty">未保存三栏（旧定位点），返回沿用旧锚点/滚动还原</div>';
+    const rows = [
+      '<span>名称</span><span>' + esc(loc.title) + '</span>',
+      '<span>日期</span><span>' + esc(loc.date) + '</span>',
+      '<span>行号</span><span>' + esc(loc.line) + '（备注正文，从 1 开始）</span>'
+    ];
+    if (en.anchor) rows.push('<span>锚点</span><span>' + describeAnchor(en.anchor) + '</span>');
+    if (en.eventKey) rows.push('<span>事件</span><span>' + esc(en.eventKey) + '</span>');
+    if (en.occDate) rows.push('<span>显示日</span><span>' + esc(en.occDate) + '</span>');
+    return '<div class="gp-return-locate-detail">' + rows.join('') + '</div>';
+  };
+  const openLocateToken = String(panel.dataset.gpReturnLocateOpen || '');
   // ★ 项次：显示在定位徽标前面；编号照清单实际显示顺序（跳转层在前、手动点在后，各自新到旧）。
   const rowHtml = (en, depth, isManual, ord) => {
         // ★ label 本身已带来源前缀（便利贴「…」/主窗「…」），⛔不要再包一层，否则出现「便利贴「便利贴…」」
@@ -5198,8 +5227,18 @@ function noteGpReturnRenderPanel(panel, entries, remaining) {
     const ordTag = '<span class="gp-return-list-ord">' + ord + '.</span>';
     const tag = '<span class="gp-return-list-depth">' + (isManual ? '\u{1F4CD}' : depth) + '</span>';
     const x = isManual ? '<span class="gp-return-mark-x" data-x-token="' + (+en.token || 0) + '" title="删除此手动定位点">✕</span>' : '';
-    return '<button type="button" class="gp-return-list-row' + (isManual ? ' is-manual' : '') + '" data-token="' + (+en.token || 0) + '">' +
-      ordTag + tag + '<span class="gp-return-list-text">' + src + dst + (isManual ? ' <span class="gp-return-manual-tag">手动</span>' : '') + '</span>' + x + '</button>';
+    const tk = +en.token || 0;
+    const lo = '<span class="gp-return-locate-btn" data-locate-token="' + tk + '" title="查看保存的定位内容">\u2315</span>';
+    const drawer = '<div class="gp-param-drawer gp-return-locate-drawer' + (String(tk) === openLocateToken ? ' is-open' : '') + '" data-drawer-token="' + tk + '">' +
+      '<div class="gp-param-drawer-panel">' +
+        '<div class="gp-param-drawer-head"><span>定位内容</span><button type="button" class="gp-param-drawer-close" title="收起">\u00D7</button></div>' +
+        '<div class="gp-param-drawer-body">' + locateDetailHtml(en) + '</div>' +
+      '</div>' +
+    '</div>';
+    return '<div class="gp-return-list-item">' +
+      '<button type="button" class="gp-return-list-row' + (isManual ? ' is-manual' : '') + '" data-token="' + tk + '">' +
+        ordTag + tag + '<span class="gp-return-list-text">' + src + dst + (isManual ? ' <span class="gp-return-manual-tag">手动</span>' : '') + '</span>' + lo + x + '</button>' +
+      drawer + '</div>';
   };
   const rows = jumps.slice().reverse().map((en, r) => rowHtml(en, remaining - r, false, r + 1))
     .concat(manual.slice().reverse().map((en, r) => rowHtml(en, 0, true, jumps.length + r + 1))).join('');
@@ -5266,6 +5305,27 @@ function noteGpReturnRenderPanel(panel, entries, remaining) {
     row.addEventListener('click', (e) => {
       e.preventDefault(); e.stopPropagation();
       noteGpReturnBackInvoke(+row.getAttribute('data-token'));
+    });
+  });
+  // ★ 查看定位内容：与主窗同款抽屉，切换不触发整行返回
+  panel.querySelectorAll('.gp-return-locate-btn').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      const tk = String(btn.getAttribute('data-locate-token') || '');
+      const drawer = panel.querySelector('.gp-return-locate-drawer[data-drawer-token="' + tk + '"]');
+      if (!drawer) return;
+      const open = !drawer.classList.contains('is-open');
+      panel.querySelectorAll('.gp-return-locate-drawer').forEach((d) => d.classList.remove('is-open'));
+      if (open) { drawer.classList.add('is-open'); panel.dataset.gpReturnLocateOpen = tk; }
+      else delete panel.dataset.gpReturnLocateOpen;
+    });
+  });
+  panel.querySelectorAll('.gp-return-locate-drawer .gp-param-drawer-close').forEach((closeBtn) => {
+    closeBtn.addEventListener('click', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      const drawer = closeBtn.closest('.gp-return-locate-drawer');
+      if (drawer) drawer.classList.remove('is-open');
+      delete panel.dataset.gpReturnLocateOpen;
     });
   });
   // ★ 行尾 ✕ 独立绑定：stopPropagation 阻止冒泡到整行的「返回」，只发删除
@@ -5413,13 +5473,14 @@ function noteGpShowLocateNamePicks(panel, titleEl, dateEl, cands) {
   });
   if (titleEl && titleEl.parentNode) titleEl.parentNode.insertBefore(box, titleEl.nextSibling);
 }
-async function noteGpManualLocateSubmit(panel) {
-  const titleEl = panel.querySelector('.gp-return-manual-title');
-  const dateEl = panel.querySelector('.gp-return-manual-date');
-  const lineEl = panel.querySelector('.gp-return-manual-line');
-  const title = String((titleEl && titleEl.value) || '').trim();
-  const date = String((dateEl && dateEl.value) || '').trim();
-  const lineNumber = Number(lineEl && lineEl.value);
+// ★ 与主窗 tlLocateByFields 对位的共用核心：按「名称 + 日期 + 行号」定位。
+//   record=true（表单提交）才写回主进程并联动两端；record=false（返回点复用）只在本窗滚＋闪。
+async function noteLocateByFields(fields, opts) {
+  const o = opts || {};
+  const panel = o.panel || null;
+  const title = String((fields && fields.title) || '').trim();
+  const date = String((fields && fields.date) || '').trim();
+  const lineNumber = Number(fields && fields.line);
   if (!title) { showNoteMoveToast('请输入便利贴名称（日程事件标题）', true); return; }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { showNoteMoveToast('日期请填 YYYY-MM-DD', true); return; }
   if (!Number.isInteger(lineNumber) || lineNumber < 1) { showNoteMoveToast('行号必须是大于 0 的整数', true); return; }
@@ -5484,6 +5545,11 @@ async function noteGpManualLocateSubmit(panel) {
     if (typeof showFindSameBlinkToast === 'function') showFindSameBlinkToast(msg);
     else showNoteMoveToast(msg);
   }
+  if (!o.record) {
+    // ★ 返回点复用：主进程已经把本窗翻到该事件页，这里只按同一组三栏算出的行锚点滚＋闪
+    noteScrollFlashUnit(focusUnit);
+    return;
+  }
   // ① 主窗：既有「滚动」定位同一条链。
   //   ★ uid 直接随 payload 下发：主窗 tlCalEvents 快照的 uid 可能已过期，不能再只靠 key 反查；
   //   ★ line 带 gpManualPrevLines：主窗渲染后若输入行没段落，与便利贴按同一组候选向前回退；
@@ -5529,8 +5595,20 @@ async function noteGpManualLocateSubmit(panel) {
   } else {
     showNoteMoveToast('该日程未设便利贴，已定位主窗');
   }
-  panel.dataset.manualLocateOpen = 'false';
-  panel.style.display = 'none';
+  if (panel) {
+    panel.dataset.manualLocateOpen = 'false';
+    panel.style.display = 'none';
+  }
+}
+function noteGpManualLocateSubmit(panel) {
+  const titleEl = panel.querySelector('.gp-return-manual-title');
+  const dateEl = panel.querySelector('.gp-return-manual-date');
+  const lineEl = panel.querySelector('.gp-return-manual-line');
+  noteLocateByFields({
+    title: String((titleEl && titleEl.value) || '').trim(),
+    date: String((dateEl && dateEl.value) || '').trim(),
+    line: Number(lineEl && lineEl.value)
+  }, { panel: panel, record: true }).catch(() => {});
 }
 function noteGpReturnShow(payload) {
   const entries = (payload && Array.isArray(payload.entries)) ? payload.entries : [];
@@ -6584,6 +6662,42 @@ function noteLocalUnitFromRef(ref) {
   }
   return null;
 }
+// ★ 跳转层来源三栏的公共组装：名称(去 MD 标示) + 日期 + 1-based 行号。
+function noteLocateFieldsOf(ev, line0) {
+  if (!ev || !Number.isFinite(+line0)) return null;
+  const title = String(ev.title || '').replace(/<\/?[A-Za-z][^>]*>/g, '')
+    .replace(/^\s*#{1,6}\s+/, '').replace(/^\s*>\s*/, '').replace(/\s+/g, ' ').trim();
+  const date = String(ev.date || '');
+  return (title && /^\d{4}-\d{2}-\d{2}$/.test(date))
+    ? { title: title, date: date, line: Math.max(1, +line0 + 1) }
+    : null;
+}
+// ★ 一般引用（名称/TERM/胶囊）：来源取被点引用所在的小事件/区块（用户先前实测口径）。
+function noteLocateFromRef(ref) {
+  const unit = noteLocalUnitFromRef(ref);
+  if (!unit) return null;
+  const line0 = unit.kind === 'check' ? +unit.line : (unit.kind === 'block' ? +unit.start : NaN);
+  const ev = (typeof sourceEvent === 'function') ? sourceEvent(KEY) : null;
+  return noteLocateFieldsOf(ev, line0);
+}
+// ★★ whereuse 结果「定位」：来源行＝该结果框所属的 {whereuse ...} 指令行。
+//   ⛔ 不用被点按钮所在 markdown 区块（实测得到结果框内部行 125）；
+//   ⛔ 不用画面顶端行（实测得到下一行 checkbox 146）。
+//   复用 noteGpBoxAnchorForLine 的正向映射反向查找：遍历原文中的 whereuse 指令行，
+//   找到渲染后正好命中这个框的那一行 —— 同一份备注有多条同名指令也不会错。
+function noteLocateFromWhereuseRef(ref) {
+  const box = ref && ref.closest ? ref.closest('.gp-whereuse-box') : null;
+  if (!box) return null;
+  const body = document.getElementById('body');
+  const ev = (typeof sourceEvent === 'function') ? sourceEvent(KEY) : null;
+  if (!body || !ev || typeof noteGpBoxAnchorForLine !== 'function') return null;
+  const lines = String(ev.notes || '').replace(/\r\n/g, '\n').split('\n');
+  for (let i = 0; i < lines.length; i += 1) {
+    if (!/\{\s*whereuse\b/i.test(lines[i])) continue;
+    if (noteGpBoxAnchorForLine(body, i, lines) === box) return noteLocateFieldsOf(ev, i);
+  }
+  return null;
+}
 // ★ 手动点 focus:'content'：按「清单里显示的那段文字」找回同一行正文（不是整块围栏/标题）。
 function noteFindContentByText(body, text) {
   // 清单文字超过 20 字会被 noteClipText 加 '…'，匹配时要去掉才能对上原文
@@ -6742,15 +6856,17 @@ function noteGpBoxAnchorForLine(body, line, lines) {
   const raw = String(lines[n] == null ? '' : lines[n]);
   // ★ 纯围栏标记行 → 该围栏小事件整块（与主窗同口径，选行号区间最紧的那层）
   if (new RegExp('^\\s*\\x7b\\/?gp[A-Za-z0-9_]*(?:\\|[^\\x7b\\x7d]*)?\\x7d\\s*$').test(raw)) {
-    const units = body.querySelectorAll('.md-unit.is-gp[data-start][data-end]');
+    // ★★ data-start/data-end 在 .md-unit-edit 按钮上，不在 .md-unit 容器上（项目铁律）。
+    //   旧版直接查 .md-unit[data-start] 永远为空 → 掉进行序兜底，闪到前一匹配行（实测目标23→14）。
+    const btns = body.querySelectorAll('.md-unit-edit[data-start][data-end]');
     let hit = null, span = Infinity;
-    for (let i = 0; i < units.length; i += 1) {
-      const s = +units[i].getAttribute('data-start'), e = +units[i].getAttribute('data-end');
+    for (let i = 0; i < btns.length; i += 1) {
+      const s = +btns[i].getAttribute('data-start'), e = +btns[i].getAttribute('data-end');
       if (Number.isFinite(s) && Number.isFinite(e) && s <= n && n <= e && (e - s) < span) {
-        hit = units[i]; span = e - s;
+        hit = btns[i]; span = e - s;
       }
     }
-    return hit ? (hit.querySelector('.md-unit-edit') || hit) : null;
+    return hit || null;
   }
   // ★ 花刮号指令行：按「行号所属围栏 + 指令出现序号」定位结果框，⛔不按参数值/文字找。
   //   同一份备注里常有两条同名指令（不同行），从头遍历属性会先命中前面那行。
@@ -6758,11 +6874,12 @@ function noteGpBoxAnchorForLine(body, line, lines) {
   const own = raw.match(dirRe);
   if (!own || !own.length) return null;
   let scope = body, start = 0, span = Infinity;
-  const units = body.querySelectorAll('.md-unit[data-start][data-end]');
-  for (let i = 0; i < units.length; i += 1) {
-    const s = +units[i].getAttribute('data-start'), e = +units[i].getAttribute('data-end');
+  // ★ 同上：行号在 .md-unit-edit 按钮上，必须从按钮反查 .md-unit 容器当 scope。
+  const btns = body.querySelectorAll('.md-unit-edit[data-start][data-end]');
+  for (let i = 0; i < btns.length; i += 1) {
+    const s = +btns[i].getAttribute('data-start'), e = +btns[i].getAttribute('data-end');
     if (Number.isFinite(s) && Number.isFinite(e) && s <= n && n <= e && (e - s) < span) {
-      scope = units[i]; start = s; span = e - s;
+      scope = btns[i].closest('.md-unit') || body; start = s; span = e - s;
     }
   }
   const boxes = Array.prototype.slice.call(scope.querySelectorAll('.gp-include-box'));
@@ -6795,13 +6912,15 @@ function noteManualLineUnit(body, line, lines) {
   if (ed) return closestUnit(ed);
   const cb = body.querySelector('.ev-cb[data-line="' + n + '"]');
   if (cb) return closestUnit(cb);
-  const units = body.querySelectorAll('.md-unit[data-start][data-end]');
-  for (let i = 0; i < units.length; i += 1) {
-    const s = +units[i].getAttribute('data-start'), e = +units[i].getAttribute('data-end');
+  // ★ 行号在 .md-unit-edit 按钮上 → 从按钮反查围栏容器（铁律）
+  const btns = body.querySelectorAll('.md-unit-edit[data-start][data-end]');
+  for (let i = 0; i < btns.length; i += 1) {
+    const s = +btns[i].getAttribute('data-start'), e = +btns[i].getAttribute('data-end');
     if (!Number.isFinite(s) || !Number.isFinite(e) || !(s <= n && n <= e)) continue;
+    const unit = btns[i].closest('.md-unit') || btns[i];
     // ★ 命中围栏区块后不能再把整块外框交给闪烁：在框内按原文行序找出这一行的正文元素
-    const inner = noteLineByOrder(units[i], lines, n, s);
-    return inner ? noteConcreteLineEl(inner) : units[i];
+    const inner = noteLineByOrder(unit, lines, n, s);
+    return inner ? noteConcreteLineEl(inner) : unit;
   }
   const byOrder = noteLineByOrder(body, lines, n);
   return byOrder ? noteConcreteLineEl(byOrder) : null;
@@ -7163,7 +7282,15 @@ function consumePendingFocusUnit() {
   // 🆕 诊断：DevTools 里可确认主窗右击带来的 focusUnit 是否真的送达便利贴窗
   if (typeof console !== 'undefined' && console.log) console.log('[便利贴] 收到 focusUnit，准备滚动+闪烁：', u);
   // 等下一帧：确保 init/renderFlipPage 内的 restoreScrollPos 已完成，再滚动定位
-  requestAnimationFrame(() => noteScrollFlashUnit(u));
+  requestAnimationFrame(() => {
+    // ★ 返回点自带三栏 → 与手动定位点设定同一条「名称+日期+行号」定位链；
+    //   ⛔不再另发独立 IPC，仍只走 show-page → consume 这一条权威路径。
+    if (u && u.restoreLocate) {
+      noteLocateByFields(u.restoreLocate, { record: false }).catch(() => {});
+      return;
+    }
+    noteScrollFlashUnit(u);
+  });
 }
 // 同步「字体颜色 / 字重」选中态（菜单内色板 + 分段按钮）
 function syncTextAppearance() {

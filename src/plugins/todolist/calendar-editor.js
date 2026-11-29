@@ -4906,7 +4906,7 @@
             const titleEl = evCard && evCard.querySelector('.ev-title');
             const label = '主窗' + (titleEl && titleEl.textContent.trim()
               ? '「' + titleEl.textContent.trim().slice(0, 24) + '」' : '');
-            tlGpReturnPrepare('main', '', 0, { label: label, uid: uid, localUnit: tlRefLocalUnit(btn) });
+            tlGpReturnPrepare('main', '', 0, { label: label, uid: uid, localUnit: tlRefLocalUnit(btn), locate: tlLocateFromRef(btn) });
             if (isTerm) tlJumpToGpTerm(name); else tlJumpToGpName(name);
           });
         }
@@ -6449,6 +6449,50 @@
       }
       return null;
     }
+    // ★ 跳转层来源三栏的公共组装：名称(去 MD 标示) + 日期 + 1-based 行号。
+    function tlLocateFieldsOf(ev, line0) {
+      if (!ev || !Number.isFinite(+line0)) return null;
+      const title = String(ev.title || '').replace(/<\/?[A-Za-z][^>]*>/g, '')
+        .replace(/^\s*#{1,6}\s+/, '').replace(/^\s*>\s*/, '').replace(/\s+/g, ' ').trim();
+      const date = String(ev.date || '');
+      return (title && /^\d{4}-\d{2}-\d{2}$/.test(date))
+        ? { title: title, date: date, line: Math.max(1, +line0 + 1) }
+        : null;
+    }
+    function tlLocateEventsOfCard(card) {
+      const uid = card ? (card.getAttribute('data-uid') || '') : '';
+      const ta = document.getElementById('taskText');
+      const events = ta && typeof tlAllEvents === 'function' ? tlAllEvents(ta.value) : (tlCalEvents || []);
+      return (events || []).find((x) => x && String(x.uid || '') === String(uid)) || null;
+    }
+    // ★ 一般引用（名称/TERM/胶囊）：来源取被点引用所在的小事件/区块（用户先前实测口径）。
+    function tlLocateFromRef(ref) {
+      const unit = tlRefLocalUnit(ref);
+      if (!unit) return null;
+      const line0 = unit.kind === 'check' ? +unit.line : (unit.kind === 'block' ? +unit.start : NaN);
+      const card = ref.closest ? (ref.closest('.ev-item[data-uid]') || ref.closest('[data-uid]')) : null;
+      try { return tlLocateFieldsOf(tlLocateEventsOfCard(card), line0); }
+      catch (e) { return null; }
+    }
+    // ★★ whereuse 结果「定位」：来源行＝该结果框所属的 {whereuse ...} 指令行。
+    //   ⛔ 不用被点按钮所在 markdown 区块（实测 125）或画面顶端行（实测 146）。
+    //   复用 tlGpBoxAnchorForLine 的正向映射反向查找：原文每条 whereuse 指令行 → 渲染结果框，
+    //   命中「被点那个框」的行即为来源行；同名指令多条也按框精确定位。
+    function tlLocateFromWhereuseRef(ref) {
+      const box = ref && ref.closest ? ref.closest('.gp-whereuse-box') : null;
+      const card = ref && ref.closest ? (ref.closest('.ev-item[data-uid]') || ref.closest('[data-uid]')) : null;
+      if (!box || !card || typeof tlGpBoxAnchorForLine !== 'function') return null;
+      try {
+        const ev = tlLocateEventsOfCard(card);
+        if (!ev) return null;
+        const lines = String(ev.notes == null ? '' : ev.notes).replace(/\r\n/g, '\n').split('\n');
+        for (let i = 0; i < lines.length; i += 1) {
+          if (!/\{\s*whereuse\b/i.test(lines[i])) continue;
+          if (tlGpBoxAnchorForLine(card, i, lines) === box) return tlLocateFieldsOf(ev, i);
+        }
+      } catch (e) { /* 取不到原文就不记三栏，退回旧滚动返回 */ }
+      return null;
+    }
     // 🆕 便利贴来源：先把主窗校准到便利贴当前所在事件/小事件（对方不存在就放弃）。
     //   用 behavior:'auto' 瞬时定位，避免与紧随的跳转 smooth 动画叠加。
     function tlCalibrateMainToUnit(uid, localUnit) {
@@ -6472,6 +6516,7 @@
     //   origin.type='main' → 返回时主进程发 gp-return-restore → 这里用本地快照还原滚动。
     //   origin.type='sticky' → 返回时主进程 showStickyNoteAt(key,idx) 翻回来源便利贴（主窗滚动也一并还原）。
     let tlGpReturnOrigin = null;
+    let tlGpReturnLocate = null;        // ★ 本次跳转的来源三栏（与手动定位点设定同形）
     const tlGpReturnScrollStack = [];   // 与主进程 gpReturnStack 等长同步：每次 prepare push 一份，每次 restore pop 一份
     let tlGpLastManualLocate = null;    // 🆕 主进程广播的最后一组手动定位设定（两端表单互通）
     // 捕获主窗当前所有可滚动容器 + window 的 top（快照留本地，不 IPC）。
@@ -6539,11 +6584,13 @@
             label: x.label || ('便利贴 ' + ((+idx || 0) + 1))
           }
         : { type: 'main', label: x.label || '主窗', uid: x.uid || '', localUnit: x.localUnit || null };
+      tlGpReturnLocate = x.locate || null;
       tlGpReturnScrollStack.push(tlGpReturnCaptureScrolls());
     }
     // 本次 prepare 后没能真正跳转（找不到名称/取消清单）→ 回滚刚 push 的快照，保持栈同步。
     function tlGpReturnAbort() {
       tlGpReturnOrigin = null;
+      tlGpReturnLocate = null;
       if (tlGpReturnScrollStack.length) tlGpReturnScrollStack.pop();
     }
     // 真正跳转已发起 → arm 主进程（主进程同处广播 show，层数由唯一快照决定）。
@@ -6551,11 +6598,14 @@
     function tlGpReturnArmAndShow() {
       if (!tlGpReturnOrigin || !window.electronAPI || typeof window.electronAPI.invoke !== 'function') return;
       const origin = tlGpReturnOrigin;
+      const locate = tlGpReturnLocate;
       tlGpReturnOrigin = null;
+      tlGpReturnLocate = null;
       window.electronAPI.invoke('gp-return-arm', {
         origin: origin,
         label: origin.label || '',
         targetName: origin.targetName || '',
+        locate: locate,
         // 主窗操作：请主进程在跳转前把便利贴校准到「本条引用所在事件/小事件」
         calibrateSticky: (origin.type === 'main' && origin.uid)
           ? { key: origin.uid, idx: 0, unit: origin.localUnit || null }
@@ -6878,6 +6928,31 @@
         '<span class="gp-return-src-tag">' + m + '</span>');
       const jumps = entries.filter((en) => !en.manual);
       const manual = entries.filter((en) => en.manual);
+      // ★ 保存的定位内容：名称 / 日期 / 行号（手动定位点设定三栏）＋事件识别与事件内锚点
+      const describeAnchor = (a) => {
+        if (!a) return '';
+        if (a.kind === 'check') {
+          return 'check 第 ' + ((+a.line || 0) + 1) + ' 行' + (a.text ? ' · ' + esc(a.text) : '');
+        }
+        if (a.kind === 'block') {
+          return 'block ' + (+a.start || 0) + '\u2013' + (+a.end || 0) + (a.name ? ' 「' + esc(a.name) + '」' : '');
+        }
+        return esc(a.kind || 'card');
+      };
+      const locateDetailHtml = (en) => {
+        const loc = en.locate;
+        if (!loc) return '<div class="gp-return-locate-empty">未保存三栏（旧定位点），返回沿用旧锚点/滚动还原</div>';
+        const rows = [
+          '<span>名称</span><span>' + esc(loc.title) + '</span>',
+          '<span>日期</span><span>' + esc(loc.date) + '</span>',
+          '<span>行号</span><span>' + esc(loc.line) + '（备注正文，从 1 开始）</span>'
+        ];
+        if (en.anchor) rows.push('<span>锚点</span><span>' + describeAnchor(en.anchor) + '</span>');
+        if (en.eventKey) rows.push('<span>事件</span><span>' + esc(en.eventKey) + '</span>');
+        if (en.occDate) rows.push('<span>显示日</span><span>' + esc(en.occDate) + '</span>');
+        return '<div class="gp-return-locate-detail">' + rows.join('') + '</div>';
+      };
+      const openLocateToken = String(panel.dataset.gpReturnLocateOpen || '');
       // ★ 项次：显示在定位徽标前面；编号照清单实际显示顺序（跳转层在前、手动点在后，各自新到旧）。
       const rowHtml = (en, depth, isManual, ord) => {
         // ★ label 本身已带来源前缀，⛔不要再包一层，否则出现「便利贴「便利贴…」」
@@ -6888,8 +6963,18 @@
         const tag = '<span class="gp-return-list-depth">' + (isManual ? '\u{1F4CD}' : depth) + '</span>';
         // 手动点行尾 ✕：唯一删除入口；data-x-token 与行 data-token 分开，点击时 stopPropagation 防止误触返回
         const x = isManual ? '<span class="gp-return-mark-x" data-x-token="' + (+en.token || 0) + '" title="删除此手动定位点">✕</span>' : '';
-        return '<button type="button" class="gp-return-list-row' + (isManual ? ' is-manual' : '') + '" data-token="' + (+en.token || 0) + '">' +
-          ordTag + tag + '<span class="gp-return-list-text">' + src + dst + (isManual ? ' <span class="gp-return-manual-tag">手动</span>' : '') + '</span>' + x + '</button>';
+        const tk = +en.token || 0;
+        const lo = '<span class="gp-return-locate-btn" data-locate-token="' + tk + '" title="查看保存的定位内容">\u2315</span>';
+        const drawer = '<div class="gp-param-drawer gp-return-locate-drawer' + (String(tk) === openLocateToken ? ' is-open' : '') + '" data-drawer-token="' + tk + '">' +
+          '<div class="gp-param-drawer-panel">' +
+            '<div class="gp-param-drawer-head"><span>定位内容</span><button type="button" class="gp-param-drawer-close" title="收起">\u00D7</button></div>' +
+            '<div class="gp-param-drawer-body">' + locateDetailHtml(en) + '</div>' +
+          '</div>' +
+        '</div>';
+        return '<div class="gp-return-list-item">' +
+          '<button type="button" class="gp-return-list-row' + (isManual ? ' is-manual' : '') + '" data-token="' + tk + '">' +
+            ordTag + tag + '<span class="gp-return-list-text">' + src + dst + (isManual ? ' <span class="gp-return-manual-tag">手动</span>' : '') + '</span>' + lo + x + '</button>' +
+          drawer + '</div>';
       };
       const rows = jumps.slice().reverse().map((en, r) => rowHtml(en, remaining - r, false, r + 1))
         .concat(manual.slice().reverse().map((en, r) => rowHtml(en, 0, true, jumps.length + r + 1))).join('');
@@ -6956,6 +7041,27 @@
         row.addEventListener('click', (e) => {
           e.preventDefault(); e.stopPropagation();
           tlGpReturnBackInvoke(+row.getAttribute('data-token'));
+        });
+      });
+      // ★ 查看定位内容：抽屉复用 .gp-param-drawer 面板样式，切换不触发整行返回
+      panel.querySelectorAll('.gp-return-locate-btn').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.preventDefault(); e.stopPropagation();
+          const tk = String(btn.getAttribute('data-locate-token') || '');
+          const drawer = panel.querySelector('.gp-return-locate-drawer[data-drawer-token="' + tk + '"]');
+          if (!drawer) return;
+          const open = !drawer.classList.contains('is-open');
+          panel.querySelectorAll('.gp-return-locate-drawer').forEach((d) => d.classList.remove('is-open'));
+          if (open) { drawer.classList.add('is-open'); panel.dataset.gpReturnLocateOpen = tk; }
+          else delete panel.dataset.gpReturnLocateOpen;
+        });
+      });
+      panel.querySelectorAll('.gp-return-locate-drawer .gp-param-drawer-close').forEach((closeBtn) => {
+        closeBtn.addEventListener('click', (e) => {
+          e.preventDefault(); e.stopPropagation();
+          const drawer = closeBtn.closest('.gp-return-locate-drawer');
+          if (drawer) drawer.classList.remove('is-open');
+          delete panel.dataset.gpReturnLocateOpen;
         });
       });
       // ★ 行尾 ✕ 独立绑定：stopPropagation 阻止冒泡到整行的「返回」，只发删除
@@ -7047,13 +7153,15 @@
       });
       if (titleInput && titleInput.parentNode) titleInput.parentNode.insertBefore(box, titleInput.nextSibling);
     }
-    function tlGpManualLocateSubmit(panel) {
-      const titleInput = panel.querySelector('.gp-return-manual-title');
-      const dateInput = panel.querySelector('.gp-return-manual-date');
-      const lineInput = panel.querySelector('.gp-return-manual-line');
-      const title = String(titleInput && titleInput.value || '').trim();
-      const date = String(dateInput && dateInput.value || '').trim();
-      const lineNumber = Number(lineInput && lineInput.value);
+    // ★ 共用核心：按「名称 + 日期 + 备注正文行号(1-based)」定位。
+    //   表单提交（record=true）与返回点复用（record=false）走完全相同的定位链；
+    //   record=false 只滚＋闪，不再写 gp-return-mark、不联动便利贴，避免返回产生新定位点。
+    function tlLocateByFields(fields, opts) {
+      const o = opts || {};
+      const panel = o.panel || null;
+      const title = String((fields && fields.title) || '').trim();
+      const date = String((fields && fields.date) || '').trim();
+      const lineNumber = Number(fields && fields.line);
       if (!title) { showToast('请输入便利贴名称（日程事件标题）', 'danger'); return; }
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { showToast('日期请填 YYYY-MM-DD', 'danger'); return; }
       if (!Number.isInteger(lineNumber) || lineNumber < 1) { showToast('行号必须是大于 0 的整数', 'danger'); return; }
@@ -7119,7 +7227,7 @@
       }
       if (!visibleCard && tlCalMode !== 'list' && typeof tlSetMode === 'function') {
         tlSetMode('list');
-        setTimeout(() => tlGpManualLocateSubmit(panel), 0);
+        setTimeout(() => tlLocateByFields({ title: title, date: date, line: lineNumber }, o), 0);
         return;
       }
       const event = visibleCard
@@ -7157,6 +7265,8 @@
       const linkOnce = () => {
         if (linked) return;
         linked = true;
+        // ★ 返回点复用：只定位，不新增定位点（否则每按一次返回就多一条手动点）
+        if (!o.record) return;
         const api = window.electronAPI;
         if (!api || typeof api.invoke !== 'function') return;
         const anchor = {
@@ -7231,8 +7341,20 @@
       // 不可见卡的路径延后到渲染落地后，给 gpManualOnFallback 先更新的机会（只提示一次）。
       if (visibleCard) notifyFallback(effectiveLine);
       else setTimeout(() => { notifyFallback(effectiveLine); linkOnce(); }, 480);
-      panel.dataset.manualLocateOpen = 'false';
-      panel.style.display = 'none';
+      if (panel) {
+        panel.dataset.manualLocateOpen = 'false';
+        panel.style.display = 'none';
+      }
+    }
+    function tlGpManualLocateSubmit(panel) {
+      const titleInput = panel.querySelector('.gp-return-manual-title');
+      const dateInput = panel.querySelector('.gp-return-manual-date');
+      const lineInput = panel.querySelector('.gp-return-manual-line');
+      tlLocateByFields({
+        title: String(titleInput && titleInput.value || '').trim(),
+        date: String(dateInput && dateInput.value || '').trim(),
+        line: Number(lineInput && lineInput.value)
+      }, { panel: panel, record: true });
     }
     function tlGpReturnBtnShow(payload) {
       const entries = (payload && Array.isArray(payload.entries)) ? payload.entries : [];
@@ -7285,7 +7407,11 @@
       if (typeof window.electronAPI.onGpReturnHide === 'function') window.electronAPI.onGpReturnHide(() => tlGpReturnBtnHide());
       // 🆕 2026-11-21 清单点选手动点返回：主进程只送「事件识别 + 相对锚点」，⛔不再还原像素快照
       if (typeof window.electronAPI.onGpReturnRestoreAnchor === 'function') {
-        window.electronAPI.onGpReturnRestoreAnchor((p) => tlRestoreGpAnchor(p));
+        window.electronAPI.onGpReturnRestoreAnchor((p) => {
+          // ★ 返回点一律按保存的「名称+日期+行号」重走手动定位链；无三栏时退回旧锚点还原
+          if (p && p.locate) tlLocateByFields(p.locate, { record: false });
+          else tlRestoreGpAnchor(p);
+        });
       }
       if (typeof window.electronAPI.onGpReturnRestore === 'function') {
         window.electronAPI.onGpReturnRestore((p) => {
@@ -7389,7 +7515,7 @@
         const titleEl = evCard && evCard.querySelector('.ev-title');
         const label = '主窗' + (titleEl && titleEl.textContent.trim()
           ? '「' + titleEl.textContent.trim().slice(0, 24) + '」' : '');
-        tlGpReturnPrepare('main', '', 0, { label: label, uid: uid, localUnit: tlRefLocalUnit(ref) });
+        tlGpReturnPrepare('main', '', 0, { label: label, uid: uid, localUnit: tlRefLocalUnit(ref), locate: tlLocateFromRef(ref) });
         tlJumpToGpName(ref.getAttribute('data-gp-name-ref'));
       });
       // 🆕 2026-11-22：{list TERM} 花刮号术语胶囊左键 → 跳到 TERM 围栏（等同名称跳转）。
@@ -7406,7 +7532,7 @@
         const titleEl = evCard && evCard.querySelector('.ev-title');
         const label = '主窗' + (titleEl && titleEl.textContent.trim()
           ? '「' + titleEl.textContent.trim().slice(0, 24) + '」' : '');
-        tlGpReturnPrepare('main', '', 0, { label: label, uid: uid, localUnit: tlRefLocalUnit(cap) });
+        tlGpReturnPrepare('main', '', 0, { label: label, uid: uid, localUnit: tlRefLocalUnit(cap), locate: tlLocateFromRef(cap) });
         tlJumpToGpTerm(cap.getAttribute('data-gp-term-nav'));
       });
       // 🆕 2026-11-24：{whereuse TERM} 位置清单「定位」→ 记当前位置入返回栈，再跳到目标事件/便利贴。
@@ -7428,7 +7554,7 @@
         const titleEl = evCard && evCard.querySelector('.ev-title');
         const label = '主窗' + (titleEl && String(titleEl.textContent).trim()
           ? '「' + String(titleEl.textContent).trim().slice(0, 24) + '」' : '');
-        tlGpReturnPrepare('main', '', 0, { label: label, uid: uid, localUnit: tlRefLocalUnit(go) });
+        tlGpReturnPrepare('main', '', 0, { label: label, uid: uid, localUnit: tlRefLocalUnit(go), locate: tlLocateFromWhereuseRef(go) });
         tlWhereuseJump(hit);
       });
     }
@@ -7439,6 +7565,10 @@
       window.tlJumpToGpTerm = tlJumpToGpTerm;   // 🆕 便利贴 TERM 胶囊 IPC 入口
       window.tlCollectGpTermFences = tlCollectGpTermFences;
       window.tlGpReturnPrepare = tlGpReturnPrepare;   // 🆕 便利贴 IPC 入口记来源用
+      window.tlLocateFromRef = tlLocateFromRef;
+      window.tlLocateFromWhereuseRef = tlLocateFromWhereuseRef;
+      window.tlLocateByFields = tlLocateByFields;     // ★ 表单提交与返回点共用的三栏定位核心
+      window.tlGpReturnRenderPanel = tlGpReturnRenderPanel;
       window.tlWhereuseJump = tlWhereuseJump;        // 🆕 2026-11-24：便利贴 whereuse 定位 IPC 入口
       // 🆕 2026-11-27：whereuse 定位与手动定位点设定共用组件的测试/复用入口
       window.tlWhereuseManualAnchor = tlWhereuseManualAnchor;
@@ -7474,15 +7604,16 @@
       const raw = String(lines[n] == null ? '' : lines[n]);
       // ★ 纯围栏标记行 → 该围栏小事件整块（选行号区间最紧的那层）
       if (new RegExp('^\\s*\\x7b\\/?gp[A-Za-z0-9_]*(?:\\|[^\\x7b\\x7d]*)?\\x7d\\s*$').test(raw)) {
-        const units = row.querySelectorAll('.md-unit.is-gp[data-start][data-end]');
+        // ★★ data-start/data-end 在按钮上，不在 .md-unit 上（铁律）；旧版查 .md-unit[data-start] 永远为空。
+        const btns = row.querySelectorAll('.md-unit-edit[data-start][data-end]');
         let hit = null, span = Infinity;
-        for (let i = 0; i < units.length; i += 1) {
-          const s = +units[i].getAttribute('data-start'), e = +units[i].getAttribute('data-end');
+        for (let i = 0; i < btns.length; i += 1) {
+          const s = +btns[i].getAttribute('data-start'), e = +btns[i].getAttribute('data-end');
           if (Number.isFinite(s) && Number.isFinite(e) && s <= n && n <= e && (e - s) < span) {
-            hit = units[i]; span = e - s;
+            hit = btns[i]; span = e - s;
           }
         }
-        return hit ? (hit.querySelector('.md-unit-edit') || hit) : null;
+        return hit || null;
       }
       // ★ 花刮号指令行：按「行号所属围栏 + 指令出现序号」定位结果框。
       //   ⚠️ 绝不可按参数值/属性文字找：同一份备注里常有两条同名指令（不同行），
@@ -7492,11 +7623,12 @@
       const own = raw.match(dirRe);
       if (!own || !own.length) return null;
       let scope = row, start = 0, span = Infinity;
-      const units = row.querySelectorAll('.md-unit[data-start][data-end]');
-      for (let i = 0; i < units.length; i += 1) {
-        const s = +units[i].getAttribute('data-start'), e = +units[i].getAttribute('data-end');
+      // ★ 同上：行号在按钮上，必须从 .md-unit-edit[data-start] 反查容器。
+      const btns = row.querySelectorAll('.md-unit-edit[data-start][data-end]');
+      for (let i = 0; i < btns.length; i += 1) {
+        const s = +btns[i].getAttribute('data-start'), e = +btns[i].getAttribute('data-end');
         if (Number.isFinite(s) && Number.isFinite(e) && s <= n && n <= e && (e - s) < span) {
-          scope = units[i]; start = s; span = e - s;
+          scope = btns[i].closest('.md-unit') || row; start = s; span = e - s;
         }
       }
       const boxes = Array.prototype.slice.call(scope.querySelectorAll('.gp-include-box'));
@@ -7528,18 +7660,20 @@
         if (gpBox) return gpBox;
         const hit = row.querySelector('.ev-md-edit[data-line="' + line + '"], .ev-cb[data-line="' + line + '"]');
         if (hit) return hit;
-        const units = row.querySelectorAll('.md-unit[data-start][data-end]');
-        for (let i = 0; i < units.length; i++) {
-          const s = +units[i].getAttribute('data-start'), e = +units[i].getAttribute('data-end');
+        // ★★ 行号在按钮上（铁律）：从 .md-unit-edit[data-start] 反查容器
+        const btns = row.querySelectorAll('.md-unit-edit[data-start][data-end]');
+        for (let i = 0; i < btns.length; i++) {
+          const s = +btns[i].getAttribute('data-start'), e = +btns[i].getAttribute('data-end');
           if (Number.isFinite(s) && Number.isFinite(e) && s <= line && line <= e) {
+            const unit = btns[i].closest('.md-unit') || btns[i];
             // ★ 手动定位点：命中围栏后必须细化到「这一行」，不能返回整个外框——
             //   外框内含花刮号展开结果（{whereuse}/{list} 的 fieldset），滚/闪整个框会
             //   视觉上定位到展开结果第 N 项（用户回报）。与便利贴 noteManualLineUnit 同口径。
             if (Array.isArray(ref.gpManualLines) && typeof tlLineByOrder === 'function') {
-              const inner = tlLineByOrder(units[i], ref.gpManualLines, line, s);
+              const inner = tlLineByOrder(unit, ref.gpManualLines, line, s);
               if (inner) return inner;
             }
-            return units[i];
+            return unit;
           }
         }
         return null;
@@ -7548,9 +7682,11 @@
       if (!Number.isFinite(s) || !Number.isFinite(e)) return null;
       const btn = row.querySelector('.md-unit-edit[data-start="' + s + '"][data-end="' + e + '"]');
       if (btn) return btn.closest('.md-unit') || btn;
-      const units = row.querySelectorAll('.md-unit[data-start][data-end]');
-      for (let i = 0; i < units.length; i++) {
-        if (+units[i].getAttribute('data-start') === s && +units[i].getAttribute('data-end') === e) return units[i];
+      const btns2 = row.querySelectorAll('.md-unit-edit[data-start][data-end]');
+      for (let i = 0; i < btns2.length; i++) {
+        if (+btns2[i].getAttribute('data-start') === s && +btns2[i].getAttribute('data-end') === e) {
+          return btns2[i].closest('.md-unit') || btns2[i];
+        }
       }
       return null;
     }

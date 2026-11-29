@@ -2253,6 +2253,7 @@ ipcMain.handle('wake-main-from-note', (e, arg) => {
           },
           label: (arg && typeof arg.label === 'string') ? arg.label.slice(0, 80) : '便利贴',
           targetName: nm,
+          locate: gpLocateFields(arg),
           stickyPage: srcPage
         });
         broadcastGpReturnShow();
@@ -2301,7 +2302,8 @@ ipcMain.handle('wake-main-from-note', (e, arg) => {
         fromIdx: +((arg && arg.idx) || 0) || 0,
         fromScrollTop: (arg && typeof arg.scrollTop === 'number' && isFinite(arg.scrollTop)) ? Math.max(0, arg.scrollTop) : 0,
         fromLabel: (arg && typeof arg.label === 'string') ? arg.label.slice(0, 80) : '',
-        fromLocalUnit: (arg && arg.localUnit) ? arg.localUnit : null
+        fromLocalUnit: (arg && arg.localUnit) ? arg.localUnit : null,
+        fromLocate: gpLocateFields(arg)
       });
       return;
     }
@@ -2330,7 +2332,9 @@ ipcMain.handle('wake-main-from-note', (e, arg) => {
       text: (arg && typeof arg.text === 'string') ? arg.text : '',
       // 🆕 菜单「滚动」：便利贴当前第一行的 0-based 锚点，calendar 据此滚到同一行而不是整张卡中间。
       //   ★ 手动定位点还会带 gpManualPrevLines（向前回退候选），让主窗与便利贴闪同一行。
-      line: (arg && arg.line && typeof arg.line === 'object') ? arg.line : null
+      line: (arg && arg.line && typeof arg.line === 'object') ? arg.line : null,
+      // ★ 来源定位三栏（名称+日期+1-based 行号）：跳转层入栈与返回都复用
+      locate: gpLocateFields(arg)
     });
   };
   // 🆕 2026-11-20：calendar 被主动关闭后，便利贴点击会新建主窗。
@@ -2347,7 +2351,8 @@ ipcMain.handle('wake-main-from-note', (e, arg) => {
       fromIdx: +((arg && arg.idx) || 0) || 0,
       fromScrollTop: (arg && typeof arg.scrollTop === 'number' && isFinite(arg.scrollTop)) ? Math.max(0, arg.scrollTop) : 0,
       fromLabel: (arg && typeof arg.label === 'string') ? arg.label.slice(0, 80) : '',
-      fromLocalUnit: (arg && arg.localUnit) ? arg.localUnit : null   // 🆕 校准主窗用
+      fromLocalUnit: (arg && arg.localUnit) ? arg.localUnit : null,   // 🆕 校准主窗用
+      fromLocate: gpLocateFields(arg)   // ★ 来源三栏：与手动定位点设定同形
     });
   };
   // ★ 手动定位点的 action='scroll' 也要过就绪门：主窗刚被便利贴唤起时，
@@ -2396,6 +2401,24 @@ const gpManualMarks = [];     // 使用者主动设定的定位点（不参与�
 // 🆕 手动定位点设定的三项资料（名称/日期/行号）：随快照广播给两端，让另一端表单也能看到并直接再用
 let gpLastManualLocate = null;
 let gpReturnSeq = 0;
+// ★ 两个返回点共用的「手动定位点设定」三栏资料：名称 + 日期 + 备注正文行号（1-based）。
+//   aim：清单能逐条看到保存的定位内容；返回时两端都按这三栏重走手动定位逻辑。
+function gpLocateFields(arg) {
+  if (!arg) return null;
+  // 两种入口：跳转层带 locate:{title,date,line}；手动点表单是顶层 title/date/line
+  const src = (arg.locate && typeof arg.locate === 'object') ? arg.locate : arg;
+  const title = String(src.title == null ? '' : src.title).slice(0, 120).trim();
+  const date = String(src.date == null ? '' : src.date);
+  const line = Math.max(1, Math.floor(+src.line || 0));
+  return (title && /^\d{4}-\d{2}-\d{2}$/.test(date) && isFinite(+src.line))
+    ? { title: title, date: date, line: line }
+    : null;
+}
+// 把三栏资料挂在 focusUnit 上随翻页 payload 一次下发（⛔不再另发独立 IPC，避免双消息竞态）
+function gpFocusUnitForLocate(unit, locate) {
+  if (!locate) return unit || undefined;
+  return Object.assign({}, (unit && typeof unit === 'object') ? unit : {}, { restoreLocate: locate });
+}
 function gpReturnSnapshot() {
   const toEntry = (s, i, manual) => {
     const o = s.origin || {};
@@ -2409,6 +2432,7 @@ function gpReturnSnapshot() {
       label: s.label || (o.type === 'sticky' ? ('便利贴 ' + ((+o.idx || 0) + 1)) : '主窗'),
       targetName: s.targetName || '',
       manual: !!manual,
+      locate: s.locate || null,
       // ★ 手动点定位两键：事件识别 + 事件内相对锚点（跳转层没有就给 null）
       eventKey: o.key || '',
       eventIdx: +o.idx || 0,
@@ -2483,6 +2507,8 @@ ipcMain.handle('gp-return-arm', (e, arg) => {
     origin: origin,
     label: (arg && typeof arg.label === 'string') ? arg.label.slice(0, 80) : '',
     targetName: (arg && typeof arg.targetName === 'string') ? arg.targetName.slice(0, 80) : '',
+    // ★ 跳转层的来源定位三栏：与手动点同形，清单可查看、返回时按名称+日期+行号重新定位
+    locate: gpLocateFields(arg),
     // ★ 必须在 jump 前抓（renderer 先 arm 再发 focus-sticky-note），否则便利贴已翻到目标页就回不去了
     stickyPage: stickyPage
   });
@@ -2533,12 +2559,14 @@ ipcMain.handle('gp-return-mark', (e, arg) => {
     },
     label: (arg && typeof arg.label === 'string') ? arg.label.slice(0, 80) : (type === 'sticky' ? '便利贴手动定位点' : '主窗手动定位点'),
     targetName: '',
+    // ★ 每条手动点自带三栏（不再只靠全局 gpLastManualLocate），清单逐条可查看/返回
+    locate: gpLocateFields(arg),
     stickyPage,
     manual: true
   });
   // 🆕 把表单三项设定随这次标记广播出去；另一端表单可直接显示、再按「定位」即可复用
   if (arg && (typeof arg.title === 'string' || typeof arg.date === 'string' || Number.isFinite(+arg.line))) {
-    gpLastManualLocate = {
+    gpLastManualLocate = gpLocateFields(arg) || {
       title: String((arg && arg.title) || '').slice(0, 120),
       date: String((arg && arg.date) || ''),
       line: Math.max(1, +((arg && arg.line) || 0) || 0)
@@ -2588,11 +2616,13 @@ ipcMain.handle('gp-return-back', (e, arg) => {
       const evKey = mo.key || (m.stickyPage && m.stickyPage.key) || '';
       const evIdx = Number.isFinite(+mo.idx) ? +mo.idx : ((m.stickyPage && +m.stickyPage.idx) || 0);
       const anchor = mo.anchor || null;
-      if (evKey) showStickyNoteAt(evKey, evIdx, anchor || undefined);
+      // ★ 返回按保存的「名称+日期+行号」重走手动定位逻辑；focusUnit 仍走翻页唯一消息路径
+      if (evKey) showStickyNoteAt(evKey, evIdx, gpFocusUnitForLocate(anchor, m.locate));
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('gp-return-restore-anchor', {
           eventKey: evKey, eventIdx: evIdx,
-          occDate: mo.occDate || '', eventTitle: mo.eventTitle || '', anchor: anchor
+          occDate: mo.occDate || '', eventTitle: mo.eventTitle || '', anchor: anchor,
+          locate: m.locate || null
         });
       }
       return gpReturnSnapshot();   // 两容器都不变 → 此点仍留在清单里
@@ -2612,18 +2642,27 @@ ipcMain.handle('gp-return-back', (e, arg) => {
   //   主窗据此 pop 对应份数并还原最底那份；本地快照栈与主进程栈严格一一对应。
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('gp-return-restore', { count: restoreCount });
+    // ★ 跳转层也带三栏：主窗返回同样按「名称+日期+行号」重走手动定位逻辑（保留上面的滚动还原）
+    if (st.locate) {
+      mainWindow.webContents.send('gp-return-restore-anchor', {
+        eventKey: o.key || '', eventIdx: +o.idx || 0,
+        occDate: o.occDate || '', eventTitle: o.eventTitle || '',
+        anchor: o.anchor || o.localUnit || null, locate: st.locate
+      });
+    }
   }
   // sticky 来源：翻回来源便利贴那一页，并还原点击当时的滚动位置
+  const fu = gpFocusUnitForLocate(undefined, st.locate);
   if (o.type === 'sticky' && o.key) {
     const st2 = typeof o.scrollTop === 'number' ? o.scrollTop : undefined;
     // 离线跨贴跳转的来源页由主进程抓；若已不在当前顺序里（被隐藏/关掉）→ 退回快照里的那一页。
-    if (!showStickyNoteAt(o.key, +o.idx || 0, undefined, st2) && st.stickyPage && st.stickyPage.key) {
-      showStickyNoteAt(st.stickyPage.key, +st.stickyPage.idx || 0, undefined, st2);
+    if (!showStickyNoteAt(o.key, +o.idx || 0, fu, st2) && st.stickyPage && st.stickyPage.key) {
+      showStickyNoteAt(st.stickyPage.key, +st.stickyPage.idx || 0, fu, st2);
     }
   } else if (st.stickyPage && st.stickyPage.key) {
     // ★ 主窗来源：跳转把便利贴翻到了目标页 → 返回时也要翻回跳转前那一页
     //   （旧版只还原主窗滚动，便利贴画面留在目标页，用户以为「返回失效」）
-    showStickyNoteAt(st.stickyPage.key, +st.stickyPage.idx || 0);
+    showStickyNoteAt(st.stickyPage.key, +st.stickyPage.idx || 0, fu);
   }
   // 丢弃第 pos 层及以上（返回后这些「待返回」都不再存在），下层仍留栈中
   gpReturnStack.length = pos;

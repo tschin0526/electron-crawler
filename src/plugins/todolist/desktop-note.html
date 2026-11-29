@@ -436,6 +436,15 @@
       border-radius: 999px; color: #9a7b12; font-size: 11px; line-height: 1; cursor: pointer; -webkit-app-region: no-drag;
     }
     .gp-return-mark-x:hover { background: rgba(212,175,55,.3); color: #7a3a12; }
+    /* 返回定位点「查看定位内容」抽屉：复用 .gp-param-drawer 面板，不新造视觉方案 */
+    .gp-return-list-item { position: relative; }
+    .gp-return-locate-btn { flex: 0 0 auto; min-width: 17px; height: 17px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid rgba(212,175,55,.55); border-radius: 999px; color: #9a7b12; font-size: 11px; line-height: 1; cursor: pointer; -webkit-app-region: no-drag; }
+    .gp-return-locate-btn:hover { background: rgba(212,175,55,.28); }
+    .gp-return-locate-drawer .gp-param-drawer-panel { right: 0; top: 1.5em; z-index: 30; min-width: 16em; max-width: 24em; font-size: 11px; }
+    .gp-return-locate-detail { display: grid; grid-template-columns: auto 1fr; gap: .25em .6em; align-items: baseline; }
+    .gp-return-locate-detail > span:nth-child(odd) { color: #9a7b12; white-space: nowrap; }
+    .gp-return-locate-detail > span:nth-child(even) { overflow-wrap: anywhere; }
+    .gp-return-locate-empty { opacity: .8; }
     .note-close-menu .nami { padding: 7px 10px; font-size: 12.5px; }
     .note-close-menu .nami + .nami { border-top: 1px solid rgba(212,175,55,.45); }
     .note-close-menu .nami:hover { background: rgba(212,175,55,.18); }
