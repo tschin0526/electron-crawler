@@ -5633,9 +5633,10 @@
       if (!ok && typeof showToast === 'function') showToast('找不到该行程的日期：' + (title || uid), 'danger');
       return ok;
     }
-    function tlWhereuseLocateSticky(uid, anchor) {
+    function tlWhereuseLocateSticky(uid, anchor, opts) {
       const api = (typeof window !== 'undefined') ? window.electronAPI : null;
       if (!api || typeof api.invoke !== 'function' || !uid) return;
+      const o = opts || {};
       api.invoke('sticky-note-order').then((res) => {
         const notes = (res && Array.isArray(res.notes)) ? res.notes : [];
         const order = (res && Array.isArray(res.order)) ? res.order : [];
@@ -5651,12 +5652,15 @@
         // 标题命中只翻到该贴，不闪具体行（没有行号可闪）
         const unit = (anchor && anchor.kind === 'card') ? undefined : anchor;
         return ready.then(() => api.invoke('focus-sticky-note', {
-          key: key, idx: idx, focusUnit: unit
+          key: key, idx: idx, focusUnit: unit, noFocus: o.noFocus === true
         }));
       }).catch(() => {});
     }
-    function tlWhereuseJump(hit) {
+    // opts.syncStickyOnly＝便利贴来源的 IPC（主进程已先把来源贴置顶），这里只做 noFocus 的滚＋闪，
+    //   ⛔不要再 focus/moveTop 便利贴，否则会出现主窗→便利贴的图层切换。
+    function tlWhereuseJump(hit, opts) {
       if (!hit || !hit.uid) { showToast('位置信息不完整，无法定位', 'danger'); return; }
+      const o = opts || {};
       const anchor = tlWhereuseHitAnchor(hit);
       tlGpReturnArmAndShow();
       const list = (typeof tlActiveDetailList === 'function') ? tlActiveDetailList() : null;
@@ -5667,7 +5671,7 @@
         ) || null;
       }
       tlWhereuseLocateMain(hit.uid, hit.title || '', anchor, anchor.text || hit.text, list, card);
-      tlWhereuseLocateSticky(hit.uid, anchor);
+      tlWhereuseLocateSticky(hit.uid, anchor, { noFocus: o.syncStickyOnly === true });
     }
     // ========== 🆕 2026-11-25：{whereuse NAME="..."} 围栏小事件群名称清单 ==========
     // 语义：列出 NAME 属性符合 pattern 的「围栏小事件群名称」（⛔不是 TERM 出现位置，也不是围栏内文）。

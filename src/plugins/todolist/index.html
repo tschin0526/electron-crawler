@@ -8132,12 +8132,17 @@
           locate: payload.fromLocate || null
         });
       }
-      if (typeof tlWhereuseJump === 'function') tlWhereuseJump(hit);
+      // ★ 图层顺序由主进程在 wake-main-from-note 里已经处理：来源便利贴先置顶＋聚焦。
+      //   这里只 arm 返回栈并滚主窗；便利贴同步用 noFocus，绝不再事后 moveTop/focus。
+      if (typeof tlGpReturnArmAndShow === 'function') tlGpReturnArmAndShow();
+      if (typeof tlWhereuseJump === 'function') tlWhereuseJump(hit, { syncStickyOnly: true });
     }
     if (window.electronAPI && typeof window.electronAPI.onGpWhereuseRequest === 'function') {
       window.electronAPI.onGpWhereuseRequest(function (p) { tlOnGpWhereuseRequest(p); });
     }
     // 🆕 2026-11-30：便利贴 {locate STICKY/DATE/LINE} 点击 → 主窗记跳转层返回点 + 三栏定位（不写目标手动点）。
+    // ★ 图层顺序由主进程在 wake-main-from-note 里已经处理：来源便利贴先置顶＋聚焦；
+    //   这里只做主窗定位与 noFocus 的便利贴同步滚＋闪，绝不再事后 moveTop/focus。
     function tlOnGpLocateRequest(payload, retry) {
       const fields = payload && payload.fields;
       if (!fields || !fields.title || !/^\d{4}-\d{2}-\d{2}$/.test(String(fields.date || '')) || !(+fields.line > 0)) return;
@@ -8167,15 +8172,9 @@
       if (typeof tlGpReturnArmAndShow === 'function') tlGpReturnArmAndShow();
       // ★ 与 whereuse/TERM/围栏链接共用 tlLocateByFields 的双端链：两端同一次动作一起闪，
       //   ⛔ 不再在便利贴窗另跑 noteLocateByFields，否则会变成「一个闪完另一个才闪」。
+      //   ★ 图层由主进程先置顶来源贴；noFocusSticky 只让便利贴滚＋闪，⛔不再事后 moveTop。
       if (typeof tlLocateByFields === 'function') {
         tlLocateByFields(fields, { record: false, linkSticky: true, noFocusSticky: true });
-      }
-      // ★ wake-main-from-note 会 showMainWindow().focus()，locate 是双向定位：
-      //   便利贴点击后焦点必须留在便利贴，所以主窗定位完成后再把来源贴带回前台。
-      if (payload.fromKey && window.electronAPI && typeof window.electronAPI.invoke === 'function') {
-        setTimeout(function () {
-          window.electronAPI.invoke('focus-sticky-note', { key: payload.fromKey, idx: +payload.fromIdx || 0 }).catch(function () {});
-        }, 120);
       }
     }
     if (window.electronAPI && typeof window.electronAPI.onGpLocateRequest === 'function') {

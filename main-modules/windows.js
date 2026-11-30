@@ -2342,6 +2342,19 @@ ipcMain.handle('wake-main-from-note', (e, arg) => {
     : act === 'gp-whereuse-jump' ? 'gp-whereuse-jump'
     : act === 'gp-locate-jump' ? 'gp-locate-jump'
     : 'open-sticky-event';
+  // ★ 图层顺序铁律：whereuse / locate 与 TERM/名称链接一样，便利贴必须始终在最上层。
+  //   showMainWindow() 刚把主窗聚焦；这里立刻把「发起这次点击的那张便利贴」置顶＋聚焦，
+  //   renderer 后续只做主窗滚动与 noFocus 的便利贴同步闪烁，⛔不再事后 moveTop（会看到主窗先冒出来）。
+  if (channel === 'gp-whereuse-jump' || channel === 'gp-locate-jump') {
+    const sourceWin = (e && e.sender && !e.sender.isDestroyed())
+      ? BrowserWindow.fromWebContents(e.sender) : null;
+    if (sourceWin && !sourceWin.isDestroyed() && sourceWin !== mainWindow) {
+      if (sourceWin.isMinimized()) sourceWin.restore();
+      sourceWin.show();
+      sourceWin.moveTop();
+      sourceWin.focus();
+    }
+  }
   const notifySticky = () => {
     // 🆕 2026-11-30：{locate} 是跳转层定位——主窗先记「点击前来源」入返回栈，再按三栏定位目标。
     //   ⛔ 不写目标手动定位点，避免 combo button 多一个不该出现的 📍。
