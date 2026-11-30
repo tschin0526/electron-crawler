@@ -5360,6 +5360,10 @@ function notePlainForMatch(s) {
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/\[\[[^\]]*\]\]/g, ' ')
     .replace(/^[\s>#*+~-]+/, ' ')
+    // ★ checkbox 行（`- [ ] 文字` / `- [x] 文字`）：方框是独立 .ev-cb 元素，不在
+    //   .ev-md-check-text 的 textContent 里。⛔不去掉 "[ ]" 会让原文归一化后带前缀，
+    //   与 DOM 行序映射失配 → TERM/名称链接来源行退回围栏定义行（与主窗同口径）。
+    .replace(/^\s*\[[ xX]\]\s*/, ' ')
     .replace(/^\s*\d{1,9}[.)]\s*/, ' ')
     .replace(/[*_`~]/g, ' ')
     .replace(/\s+/g, ' ')
@@ -9265,8 +9269,11 @@ function noteMarkerDetectFromSelection(raw) {
     const kind = p.kind || (Object.prototype.hasOwnProperty.call(p.attrs, 'term') ? 'TERM' : 'NAME');
     const id = 'gp-' + head + '-' + (kind === 'TERM' ? 'term' : 'name');
     const preset = { pattern: p.attrs[kind.toLowerCase()] || '', showDirective: bool('showdirective'), folded: bool('folded') };
-    if (head === 'list') preset.showCount = bool('showcount');
-    else if (kind === 'TERM') preset.all = bool('all');
+    if (head === 'list') {
+      preset.showCount = bool('showcount');
+      // 🆕 2026-11-29：选区反查 {list TERM onlyFenced=true}。
+      if (kind === 'TERM') preset.onlyFenced = bool('onlyfenced');
+    } else if (kind === 'TERM') preset.all = bool('all');
     return { def: NOTE_MARKER_DEFS.find((d) => d.id === id), preset };
   }
   if (head === 'gp') {
@@ -9349,17 +9356,21 @@ function noteMarkerGpNameControl(f, kind, choices) {
   return wrap;
 }
 function noteMarkerListDirectiveDef(kind, id, label) {
+  // 🆕 2026-11-29：{list TERM onlyFenced=true} 只列有 TERM= 围栏详细说明者（NAME 无此概念，不加）。
+  const isTerm = kind === 'TERM';
+  const keys = isTerm
+    ? ['onlyFenced', 'showCount', 'showDirective', 'folded']
+    : ['showCount', 'showDirective', 'folded'];
+  const fields = [noteMarkerDirectivePatternField(kind)];
+  if (isTerm) fields.push(noteMarkerDirectiveBoolField('onlyFenced', '仅有详细说明', 'false'));
+  fields.push(noteMarkerDirectiveBoolField('showCount', '显示数量', 'false'));
+  fields.push(noteMarkerDirectiveBoolField('showDirective', '显示指令', 'true'));
+  fields.push(noteMarkerDirectiveBoolField('folded', '折叠', 'false'));
   return {
     id: id, label: label, forbid: '"}',
-    syntax: '{list ' + kind + '="*关键字*" showCount=true showDirective=true folded=false}',
-    fields: [
-      noteMarkerDirectivePatternField(kind),
-      noteMarkerDirectiveBoolField('showCount', '显示数量', 'false'),
-      noteMarkerDirectiveBoolField('showDirective', '显示指令', 'true'),
-      noteMarkerDirectiveBoolField('folded', '折叠', 'false'),
-    ],
-    build: (v) => noteMarkerDirectiveBuild('list', kind, v.pattern,
-      noteMarkerDirectiveBools(v, ['showCount', 'showDirective', 'folded']))
+    syntax: '{list ' + kind + '="*关键字*"' + (isTerm ? ' onlyFenced=true' : '') + ' showCount=true showDirective=true folded=false}',
+    fields: fields,
+    build: (v) => noteMarkerDirectiveBuild('list', kind, v.pattern, noteMarkerDirectiveBools(v, keys))
   };
 }
 function noteMarkerPmenuDirectiveDef(kind, id, label) {

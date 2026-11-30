@@ -673,7 +673,14 @@
 //       五处 ?v 刷为 lite-sticky-refresh-restored-20261124，APP_VERSION/manifest 1.10.107→1.10.108。
 // v297：刷新讯息统一 2 秒自动关闭；使用者点了讯息框则取消计时转常驻并显示 × 自行关闭。
 //       五处 ?v 刷为 lite-sticky-refresh-auto-close-2s-20261124，APP_VERSION/manifest 1.10.108→1.10.109。
-const CACHE_NAME = 'md-editor-lite-v298';
+// v298：whereuse/list NAME/TERM 等返回定位与隐藏 payload 修正（桌面/VIEW/LITE 同口径）。
+// v299：{list TERM onlyFenced=true} → 只列有 TERM= 围栏详细说明的术语；三端同口径。
+//       五处 ?v 刷为 lite-onlyfenced-20261129，APP_VERSION/manifest 1.10.110→1.10.111。
+// v300：属性调整抽屉加「↺ 原文初始化」按钮——读 .gp-include-directive 原文重置全部临时控件并立即执行；三端同口径。
+//       五处 ?v 刷为 lite-drawer-reset-20261130，APP_VERSION/manifest 1.10.111→1.10.112。
+// v301：属性抽屉加「文本中的指令」显示区与「保存设定」按钮；LITE 写回编辑缓冲仍需按保存落盘。
+//       五处 ?v 刷为 lite-drawer-save-20261130，APP_VERSION/manifest 1.10.112→1.10.113。
+const CACHE_NAME = 'md-editor-lite-v301';
 const ASSETS = [
   './',
   './index.html',

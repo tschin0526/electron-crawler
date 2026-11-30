@@ -322,6 +322,43 @@ function gpParamTempEsc(s) {
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
   })[c]);
 }
+// ★ 文本说了算：新文本下发时，剔除「原文指令里显式写出的参数」对应的旧临时缓存。
+//   只剔除显式写出的键（如 onlyFenced=true）；指令省略的参数仍沿用本会话临时值（如筛选关键字、
+//   用户临时勾选的开关），翻页/开窗仍可保持。否则「改了文本但旧缓存压着」会出现截图那种
+//   原文 onlyFenced=true、当前执行却 onlyFenced=false 的怪现象。
+function pruneGpParamTempByHtml(id, html) {
+  const state = gpParamTempState.get(id);
+  if (!state || !state.size || typeof html !== 'string') return;
+  let ord = -1;
+  html.replace(/(<fieldset class="gp-include-box[^"]*"[^>]*>[\s\S]*?<\/fieldset>)/g, (box) => {
+    const n = ++ord;
+    const rec = state.get(n);
+    if (!rec) return box;
+    const m = /<div class="gp-include-directive"[^>]*>([\s\S]*?)<\/div>/.exec(box);
+    if (!m) return box;
+    // .gp-include-directive 里的文字是 D.esc 过的；参数名本身是纯 ASCII，解码只需处理 &amp; 等实体。
+    const directive = String(m[1])
+      .replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+      .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+    const explicit = Object.create(null);
+    directive.replace(/([A-Za-z][\w-]*)\s*=/g, (_all, key) => {
+      explicit[String(key).toLowerCase()] = true;
+      return _all;
+    });
+    let changed = false;
+    Object.keys(rec).forEach((key) => {
+      if (!explicit[String(key).toLowerCase()]) return;
+      delete rec[key];
+      changed = true;
+    });
+    if (changed) {
+      if (Object.keys(rec).length) state.set(n, rec);
+      else state.delete(n);
+    }
+    return box;
+  });
+  if (!state.size) gpParamTempState.delete(id);
+}
 function applyGpParamTempToHtml(id, html) {
   if (typeof html !== 'string' || html.indexOf('data-gp-temp-param') < 0) return html;
   const state = gpParamTempState.get(id);
@@ -1110,6 +1147,8 @@ ipcMain.handle('open-sticky-notes', (e, arg) => {
     notes.forEach(n => {
       if (n && typeof n.key === 'string') {
         stickyNoteHtml.set(noteWinId(n.key, +n.idx || 0), typeof n.html === 'string' ? n.html : '');
+        // ★ 重开便利贴＝新会话：原文指令显式参数压过旧临时缓存（文本说了算）。
+        pruneGpParamTempByHtml(noteWinId(n.key, +n.idx || 0), n.html);
         stickyNoteTitleHtml.set(noteWinId(n.key, +n.idx || 0), typeof n.titleHtml === 'string' ? n.titleHtml : '');
         rememberStickyMeta(n);
       }
@@ -1522,6 +1561,8 @@ ipcMain.on('sticky-note-refresh', (e, arg) => {
   rememberStickyMeta(arg);
   if (typeof arg.html === 'string') {
     stickyNoteHtml.set(id, arg.html);                  // 缓存永远存原始 HTML（不含注入的 checked）
+    // ★ 文本更新 → 原文显式参数说了算；先剔除旧缓存再注入，避免 onlyFenced=true 被上次 false 盖掉。
+    pruneGpParamTempByHtml(id, arg.html);
     arg.html = applyNoteStateToHtml(id, arg.html);   // 🆕 只改下发副本，渲染端 innerHTML 即自带折叠态＋pmenu 选中态
   }
   if (typeof arg.titleHtml === 'string') stickyNoteTitleHtml.set(id, arg.titleHtml);
@@ -1551,7 +1592,11 @@ ipcMain.on('sticky-note-sync', (e, arg) => {
     nextIds.add(id);
     nextCatalog.push(normalized);
     rememberStickyMeta(normalized);
-    if (typeof note.html === 'string') stickyNoteHtml.set(id, note.html);
+    if (typeof note.html === 'string') {
+      stickyNoteHtml.set(id, note.html);
+      // ★ 整份同步同样带最新原文 → 原文显式参数优先于旧临时缓存。
+      pruneGpParamTempByHtml(id, note.html);
+    }
     if (typeof note.titleHtml === 'string') stickyNoteTitleHtml.set(id, note.titleHtml);
 
     if (stickyNoteMode === 'flip') {

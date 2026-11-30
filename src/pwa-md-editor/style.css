@@ -875,12 +875,20 @@ body {
 .gp-drawer-directive-wrap { display: flex; align-items: baseline; gap: .4em; margin-bottom: .4em; padding: .3em .4em; border: 1px solid var(--gp-border, currentColor); border-radius: 5px; }
 .gp-drawer-directive-label { font-size: .72em; opacity: .8; white-space: nowrap; }
 .gp-drawer-directive { flex: 1 1 auto; min-width: 0; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .82em; line-height: 1.35; word-break: break-word; user-select: text; cursor: text; }
+.gp-drawer-source-wrap { display: flex; align-items: baseline; gap: .4em; margin-bottom: .4em; padding: .3em .4em; border: 1px dashed var(--gp-border, currentColor); border-radius: 5px; opacity: .92; }
+.gp-drawer-source-label { font-size: .72em; opacity: .8; white-space: nowrap; }
+.gp-drawer-source-directive { flex: 1 1 auto; min-width: 0; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .82em; line-height: 1.35; word-break: break-word; user-select: text; cursor: text; }
 .gp-param-drawer-handle { position: absolute; right: -.55em; top: -.55em; z-index: 8; display: inline-flex; align-items: center; justify-content: center; width: 1.1em; height: 1.1em; padding: 0; border: 1px solid var(--gp-border, var(--gp-fg, var(--note-fg, var(--cal-sticky-fg, var(--ev-border, #888))))); border-radius: 999px; background: var(--gp-bg, var(--note-bg, var(--cal-sticky-bg, var(--ev-card, #fff)))); color: var(--gp-fg, var(--note-fg, var(--cal-sticky-fg, var(--ev-text, #333)))); font-size: .72em; cursor: pointer; box-shadow: 0 2px 6px rgba(0,0,0,.25); }
 .gp-param-drawer-panel { position: absolute; right: .4em; top: 1.8em; z-index: 20; display: none; min-width: 14em; max-width: 22em; padding: .45em .55em; border: 1px solid var(--gp-border, var(--gp-fg, var(--note-fg, var(--cal-sticky-fg, var(--ev-border, #888))))); border-radius: 8px; background: var(--gp-bg, var(--note-bg, var(--cal-sticky-bg, var(--ev-card, #fff)))); color: var(--gp-fg, var(--note-fg, var(--cal-sticky-fg, var(--ev-text, #333)))); box-shadow: 0 8px 22px rgba(0,0,0,.32), inset 0 1px 0 rgba(255,255,255,.35); }
 .gp-param-drawer-body .gp-temp-toggle, .gp-param-drawer-body .gp-temp-name, .gp-param-drawer-body .gp-list-filter-count, .gp-param-drawer-body .gp-pmenu-filter-count, .gp-param-drawer-body .gp-pmenu-all-toggle { color: inherit; }
 .gp-param-drawer-body .gp-list-filter-input, .gp-param-drawer-body .gp-pmenu-filter-input { background: var(--gp-bg, var(--note-bg, var(--cal-sticky-bg, var(--ev-card, #fff)))); color: inherit; border-color: var(--gp-border, var(--gp-fg, currentColor)); }
 .gp-param-drawer.is-open .gp-param-drawer-panel { display: block; }
 .gp-param-drawer-head { display: flex; align-items: center; justify-content: space-between; gap: 1em; cursor: move; user-select: none; font-weight: 600; font-size: .8em; margin-bottom: .35em; }
+.gp-param-drawer-head > span:first-child { flex: 1 1 auto; }
+.gp-param-drawer-reset { border: 1px solid var(--gp-border, var(--gp-fg, currentColor)); background: transparent; color: inherit; cursor: pointer; font-size: .75em; line-height: 1; padding: .25em .55em; border-radius: 4px; white-space: nowrap; }
+.gp-param-drawer-reset:hover { background: var(--gp-hover, rgba(127,127,127,.18)); }
+.gp-param-drawer-save { border: 1px solid var(--gp-border, var(--gp-fg, currentColor)); background: var(--gp-accent, rgba(127,127,127,.16)); color: inherit; cursor: pointer; font-size: .75em; line-height: 1; padding: .25em .55em; border-radius: 4px; white-space: nowrap; font-weight: 600; }
+.gp-param-drawer-save:hover { background: var(--gp-hover, rgba(127,127,127,.28)); }
 .gp-param-drawer-close { border: 0; background: transparent; color: inherit; cursor: pointer; font-size: 1.1em; line-height: 1; padding: 0 .15em; }
 .gp-param-drawer-body .gp-temp-param-bar, .gp-param-drawer-body .gp-list-filter-bar, .gp-param-drawer-body .gp-pmenu-filter-bar { margin-bottom: 0; }
 .gp-include-label-text[hidden], .gp-include-directive[hidden], .gp-exec-directive[hidden],

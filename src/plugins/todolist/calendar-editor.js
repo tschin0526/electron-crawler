@@ -3511,10 +3511,11 @@
       const blocks = tlSplitMdBlocks(raw);
       const uidAttr = tlEscapeHtml(uid);
       let out = '';
+      const payloadSink = [];   // ★ 隐藏 payload 延迟到所有渲染之后再还原（避免 corpus 里的 [[TERM]] 被误渲染）
       blocks.forEach((b) => {
         if (b.type === 'task') {
           // checkbox 行：保留既有「行內編輯小圓點」（編輯子事件），不加外層區塊圓點
-          out += tlRenderNameRefs(tlRenderTermDefs(tlTaskLineWithIncludes(lines[b.start], gpIncludeIndex, uid, b.start, forceEditable))) + '\n';
+          out += tlRenderNameRefs(tlRenderTermDefs(tlTaskLineWithIncludes(lines[b.start], gpIncludeIndex, uid, b.start, forceEditable, payloadSink))) + '\n';
           return;
         }
         // 🆕 只剝「顯示副本」的 {gp}；編輯對話框讀的是 ev.notes 原文，標記必須留著才能維持分組
@@ -3552,6 +3553,9 @@
           ' onclick="tlOpenEditBlockDialog(event,\'' + uidAttr + '\',' + b.start + ',' + b.end + ',\'' + b.type + '\')">\u270e</button>' +
           inner + '</div>';
       });
+      // ★ 统一还原隐藏 payload：此时 termDefs/nameRefs/renderMarkdown 都已结束，
+      //   payload JSON 里的 [[…]] 不会再被当 Markdown 渲染，data 属性引号保持完整。
+      payloadSink.forEach((p, n) => { out = out.split('%%TLGPPAYLOAD' + n + '_ZZ%%').join(p); });
       return out;
     }
     // 🆕「最小的 MD 表達單元」切分：回傳 [{start,end,type}]（行索引含頭尾）。
@@ -4076,7 +4080,10 @@
         '<button type="button" class="gp-param-drawer-handle" title="属性调整" aria-label="属性调整"><span class="gp-drawer-badge" aria-hidden="true">\u2699</span></button>' +
         '<div class="gp-param-drawer-panel">' +
           '<div class="gp-param-drawer-head"><span>属性调整</span>' +
+            '<button type="button" class="gp-param-drawer-reset" title="从原文指令初始化（丢弃临时调整，立即按文本最新指令执行）">\u21BB 原文初始化</button>' +
+            '<button type="button" class="gp-param-drawer-save" title="把当前设定写回文本中的指令并存档">\u2193 保存设定</button>' +
             '<button type="button" class="gp-param-drawer-close" title="收起">\u00D7</button></div>' +
+          '<div class="gp-drawer-source-wrap"><span class="gp-drawer-source-label">文本中的指令</span><code class="gp-drawer-source-directive"></code></div>' +
           '<div class="gp-drawer-directive-wrap"><span class="gp-drawer-directive-label">当前指令</span><code class="gp-drawer-directive"></code></div>' +
           '<div class="gp-param-drawer-body">' + inner + '</div>' +
         '</div></div>';
@@ -4127,6 +4134,8 @@
       if (box.classList.contains('gp-name-list-box')) {
         const kind = box.getAttribute('data-gp-term-list') === '1' ? 'TERM' : 'NAME';
         const parts = [pattern ? '{list ' + kind + '=' + q(pattern) : '{list ' + kind];
+        // ★ 2026-11-30：onlyFenced 只在 TERM 版存在（NAME 无 TERM= 围栏概念，不拼）。
+        if (kind === 'TERM') parts.push('onlyFenced=' + (b('onlyFenced') ? 'true' : 'false'));
         parts.push('showCount=' + (b('showCount') ? 'true' : 'false'));
         parts.push('showDirective=' + (b('showDirective') ? 'true' : 'false'));
         parts.push('folded=' + (b('folded') ? 'true' : 'false'));
@@ -4140,6 +4149,156 @@
         'showLabel=' + (b('showLabel') ? 'true' : 'false'),
         'showDirective=' + (b('showDirective') ? 'true' : 'false'),
         'folded=' + (b('folded') ? 'true' : 'false')].join(' ') + '}';
+    }
+    // 🆕 2026-11-30：从「原文指令」(.gp-include-directive) 重置全部临时控件，
+    //   让文本里改过的指令立即成为当前执行条件（⛔不写 .md，只重置临时参数并即时生效）。
+    //   ★ 写回控件后派发 change，复用现有委托链：syncDirective 组字 / ApplyGpParams 过滤 /
+    //     便利贴 noteGpParamWrite 写回缓存（否则翻页后旧缓存又覆盖原文值）。
+    function tlGpDrawerInitFromSource(box) {
+      if (!box || !box.querySelector) return false;
+      const dirEl = box.querySelector('.gp-include-directive');
+      const directive = String((dirEl && dirEl.textContent) || '').trim();
+      if (!directive) return false;
+      const doc = box.ownerDocument || (typeof document !== 'undefined' ? document : null);
+      const setCtrl = (key, val, isBool) => {
+        const c = tlGpDrawerCtrl(box, key);
+        if (!c) return;
+        if (isBool) c.checked = !!val;
+        else c.value = String(val == null ? '' : val);
+      };
+      const isWhere = box.classList.contains('gp-whereuse-box');
+      const isPmenu = box.classList.contains('gp-pmenu-box');
+      const isList = box.classList.contains('gp-name-list-box');
+      let whereQ = null;   // whereuse 查询词（清洗后）
+      if (isWhere) {
+        const kind = String(box.getAttribute('data-gp-whereuse-kind') || 'TERM').toUpperCase();
+        const p = kind === 'NAME' ? tlParseWhereuseNameToken(directive)
+          : kind === 'TEXT' ? tlParseWhereuseTextToken(directive)
+          : tlParseWhereuseToken(directive);
+        whereQ = kind === 'NAME' ? p.name : kind === 'TEXT' ? p.text : p.term;
+        setCtrl(kind === 'NAME' ? 'name' : kind === 'TEXT' ? 'text' : 'term', whereQ, false);
+        setCtrl('showCount', p.showCount, true);
+        setCtrl('showDirective', p.showDirective !== false, true);
+        setCtrl('folded', p.folded, true);
+      } else if (isPmenu) {
+        const kind = String(box.getAttribute('data-gp-pmenu-kind') || 'NAME').toUpperCase();
+        const p = tlParseListToken(directive, kind);
+        setCtrl('pattern', p.pattern, false);
+        if (kind === 'TERM') setCtrl('all', p.all, true);
+        setCtrl('showDirective', p.showDirective !== false, true);
+        setCtrl('folded', p.folded, true);
+      } else if (isList) {
+        const kind = box.getAttribute('data-gp-term-list') === '1' ? 'TERM' : 'NAME';
+        const p = tlParseListToken(directive, kind);
+        setCtrl('pattern', p.pattern, false);
+        if (kind === 'TERM') setCtrl('onlyFenced', p.onlyFenced, true);
+        setCtrl('showCount', p.showCount, true);
+        setCtrl('showDirective', p.showDirective !== false, true);
+        setCtrl('folded', p.folded, true);
+      } else {
+        // include：name/TERM/picture + showLabel/showDirective(省略=false)/folded
+        const p = tlParseIncludeToken(directive);
+        const nameCtrl = tlGpDrawerCtrl(box, 'includeName');
+        const chosen = String(p.name || '');
+        if (nameCtrl && chosen && nameCtrl.tagName === 'SELECT') {
+          let found = false;
+          Array.prototype.forEach.call(nameCtrl.options || [], (o) => { if (o.value === chosen) found = true; });
+          if (!found && doc) {
+            const o = doc.createElement('option');
+            o.value = chosen; o.textContent = chosen; nameCtrl.appendChild(o);
+          }
+          nameCtrl.value = chosen;
+        }
+        setCtrl('showLabel', p.showLabel, true);
+        setCtrl('showDirective', p.showDirective === true, true);
+        setCtrl('folded', p.folded === true, true);
+      }
+      // 立即生效：whereuse 用重渲染（重搜＋payload 更新，内部含 GpDrawerSync）；
+      //   其余走 ApplyGpParams（include 改名 / list / pmenu 过滤）＋ 组字同步。
+      if (isWhere) tlGpWhereuseRerender(box, whereQ || '');
+      else { tlApplyGpParams(box, tlCollectGpTempParams(box)); tlGpDrawerSync(box); }
+      // 派发 change 复用委托链：写回缓存＋抽屉/执行文字同步。
+      const EventCtor = doc && doc.defaultView && doc.defaultView.Event;
+      const ctrls = box.querySelectorAll('[data-gp-temp-param]') || [];
+      Array.prototype.forEach.call(ctrls, (c) => {
+        if (!EventCtor) return;
+        try { c.dispatchEvent(new EventCtor('change', { bubbles: true })); } catch (_) {}
+      });
+      return true;
+    }
+    // ===== 2026-11-30：把属性抽屉的当前设定写回「文本中的指令」并落盘 =====
+    // ★ 只替换原文里对应的那一个花刮号 token：按「同文字指令在 DOM 中的次序」定位原文中同次序的那一笔，
+    //   绝不按参数值全局 querySelector，也不整篇覆写（同一份备注常有同名指令多次出现）。
+    function tlGpDirectiveNorm(s) {
+      return String(s == null ? '' : s).replace(/[“”]/g, '"').replace(/[‘’]/g, "'").replace(/\s+/g, ' ').trim();
+    }
+    function tlGpDirectiveOrdinalOfBox(box) {
+      if (!box || !box.querySelector) return -1;
+      const dirEl = box.querySelector('.gp-include-directive');
+      if (!dirEl) return -1;
+      const want = tlGpDirectiveNorm(dirEl.textContent);
+      const boxes = document.querySelectorAll('.gp-include-box') || [];
+      let before = 0;
+      for (let i = 0; i < boxes.length; i++) {
+        if (boxes[i] === box) return before;
+        const d = boxes[i].querySelector ? boxes[i].querySelector('.gp-include-directive') : null;
+        if (d && tlGpDirectiveNorm(d.textContent) === want) before++;
+      }
+      return -1;
+    }
+    function tlGpDirectiveReplaceInNotes(notes, oldDir, newDir, ordinal) {
+      if (ordinal < 0 || !oldDir || !newDir) return null;
+      const re = /\{(?:include|whereuse|list|pmenu)\b[^\}]*\}/gi;
+      const want = tlGpDirectiveNorm(oldDir);
+      let seen = -1;
+      let replaced = false;
+      const out = String(notes == null ? '' : notes).replace(re, (m) => {
+        if (tlGpDirectiveNorm(m) !== want) return m;
+        seen++;
+        if (seen !== ordinal) return m;
+        replaced = true;
+        return newDir;
+      });
+      return replaced ? out : null;
+    }
+    async function tlGpDrawerSaveDirective(box) {
+      if (!box || !box.querySelector) return false;
+      const dirEl = box.querySelector('.gp-include-directive');
+      const oldDir = String((dirEl && dirEl.textContent) || '').trim();
+      const newDir = String(tlGpDrawerBuildDirective(box) || '').trim();
+      if (!oldDir || !newDir) return false;
+      if (!window.confirm('把当前设定写回文本中的指令并存档？\n\n原文：' + oldDir +
+          '\n写成：' + newDir + '\n\n只会替换对应的那一笔指令；确定要写入档案吗？')) return false;
+      const ordinal = tlGpDirectiveOrdinalOfBox(box);
+      if (ordinal < 0) { if (showToast) showToast('找不到对应的原文指令，已取消写入', 'danger'); return false; }
+      const notesEl = box.closest('.ev-notes, .notes, .ev-tip-notes');
+      const card = notesEl && notesEl.closest ? notesEl.closest('.ev-item, .ev-chip, .ev-block, .tl-repeat-ov-item') : null;
+      const uid = (card && card.getAttribute && card.getAttribute('data-uid')) || '';
+      if (!uid) { if (showToast) showToast('找不到指令所属行程，已取消写入', 'danger'); return false; }
+      const ta = document.getElementById('taskText');
+      tlCalEvents = tlAllEvents(ta ? ta.value : '');
+      const ev = tlCalEvents.find((x) => x && x.uid === uid);
+      if (!ev) { if (showToast) showToast('找不到该条行程（内容可能已被修改）', 'danger'); return false; }
+      const newNotes = tlGpDirectiveReplaceInNotes(ev.notes, oldDir, newDir, ordinal);
+      if (newNotes == null) { if (showToast) showToast('原文指令已变动，请重新打开属性调整后再保存', 'danger'); return false; }
+      let ok = false;
+      try {
+        if (ev.ro) {
+          const r = await tlSaveIncludedEventNotes(uid, newNotes, ev.src);
+          ok = !!(r && r.ok);
+          if (!ok && showToast) showToast((r && r.error) || '写入来源档失败', 'danger');
+        } else {
+          ev.notes = newNotes;
+          tlApplyEventsToBuffer();
+          ok = !!(await saveTask(false, true, true));
+          if (!ok && showToast) showToast('指令已写入缓冲，但存档未确认成功', 'danger');
+        }
+      } catch (err) {
+        if (showToast) showToast('写入失败：' + ((err && err.message) || err), 'danger');
+        return false;
+      }
+      if (ok && showToast) showToast('设定已写回文本并存档');
+      return ok;
     }
     // 把 include 索引对应的已渲染正文随 HTML 下发：便利贴窗没有主窗的内存 index，
     // 只能靠这段 JSON 在改名后重渲染正文。用 \u003c 转义避免 </script> 破坏注入。
@@ -4190,6 +4349,12 @@
       const text = tlGpDrawerBuildDirective(box);
       const out = box.querySelector('.gp-drawer-directive');
       if (out) out.textContent = text;
+      // ★ 抽屉内同时显示「文本中的指令」（来自 .gp-include-directive 原文，不是当前执行值）。
+      const src = box.querySelector('.gp-drawer-source-directive');
+      if (src) {
+        const dirEl = box.querySelector('.gp-include-directive');
+        src.textContent = dirEl ? String(dirEl.textContent || '').trim() : '';
+      }
       const exec = box.querySelector('.gp-exec-directive-code');
       if (exec) exec.textContent = text;
     }
@@ -4239,6 +4404,22 @@
           if (!drawer) return;
           drawer.classList.remove('is-open');
           tlDrawerStateSave(drawer.closest('.gp-include-box'), { open: 0 });
+          return;
+        }
+        // 🆕 2026-11-30：从原文指令初始化——重置全部临时控件并立即生效。
+        const reset = t.closest('.gp-param-drawer-reset');
+        if (reset) {
+          ev.preventDefault(); ev.stopPropagation();
+          const box = reset.closest('.gp-include-box');
+          if (box) tlGpDrawerInitFromSource(box);
+          return;
+        }
+        const save = t.closest('.gp-param-drawer-save');
+        if (save) {
+          ev.preventDefault(); ev.stopPropagation();
+          const box = save.closest('.gp-include-box');
+          if (box) tlGpDrawerSaveDirective(box);
+          return;
         }
       });
       const syncDirective = (ev) => {
@@ -4255,7 +4436,7 @@
       document.addEventListener('input', syncDirective);
       document.addEventListener('mousedown', (ev) => {
         const t = ev.target;
-        if (!t || !t.closest || t.closest('.gp-param-drawer-close')) return;
+        if (!t || !t.closest || t.closest('.gp-param-drawer-close, .gp-param-drawer-reset, .gp-param-drawer-save')) return;
         const head = t.closest('.gp-param-drawer-head');
         if (!head) return;
         const drawer = head.closest('.gp-param-drawer');
@@ -4358,7 +4539,8 @@
         return;
       }
       if (box.classList && box.classList.contains('gp-pmenu-box')) tlApplyPmenuFilter(box, p.pattern || '');
-      else if (box.classList && box.classList.contains('gp-name-list-box')) tlApplyListFilter(box, p.pattern || '');
+      // ★ 2026-11-29：onlyFenced 与 pattern 同走 list 过滤，勾选 toggle 时即时隐藏无围栏项。
+      else if (box.classList && box.classList.contains('gp-name-list-box')) tlApplyListFilter(box, p.pattern || '', p.onlyFenced === true);
     }
     // 把 {include} 命中的围栏内部 markdown 预渲染成「只读 HTML ＋ 淡化虚线外框」。
     //   · checkbox 行 → tlTaskLineHtml(uid=null) 只读 .ev-md-check（不挂编辑圆点、不挂 onclick）。
@@ -4470,9 +4652,9 @@
         });
       }
       if (hasTermList) {
-        prepared = tlExpandGpTermLists(prepared, (list, showCount, directive, folded, pattern, showDirective) => {
+        prepared = tlExpandGpTermLists(prepared, (list, showCount, directive, folded, pattern, showDirective, onlyFenced) => {
           const tok = '%%TLTERM_' + (seq++) + '_ZZ%%';
-          ph.set(tok, { list, showCount, directive, folded, pattern, showDirective, isTermList: true });
+          ph.set(tok, { list, showCount, directive, folded, pattern, showDirective, onlyFenced, isTermList: true });
           return tok;
         });
       }
@@ -4504,7 +4686,7 @@
           : v.isWhereuseName ? tlGpWhereuseBoxHtml(v.name, v.hits, v.showCount, v.directive, v.folded, v.showDirective, v.boxNo, 'NAME')
           : v.isWhereuse ? tlGpWhereuseBoxHtml(v.term, v.hits, v.showCount, v.directive, v.folded, v.showDirective, v.boxNo)
           : v.isPmenu ? tlGpPmenuBoxHtml(v.items, v.directive, v.folded, v.pattern, v.kind, v.showDirective)
-          : v.isTermList ? tlGpTermListBoxHtml(v.list, v.showCount, v.directive, v.folded, v.pattern, v.showDirective)
+          : v.isTermList ? tlGpTermListBoxHtml(v.list, v.showCount, v.directive, v.folded, v.pattern, v.showDirective, v.onlyFenced)
           : v.isList ? tlGpNameListBoxHtml(v.list, v.showCount, v.directive, v.folded, v.pattern, v.showDirective)
           : tlGpIncludeBoxHtml(v.raw, v.nm, v.showLabel, v.directive, v.showDirective, v.kind, v.folded, index, v.missing);
         if (v.isWhereuse || v.isWhereuseName || v.isWhereuseText) whereuseHits[v.boxNo] = v.hits;
@@ -4514,7 +4696,7 @@
     }
     // 独立 task 行里的 {include}：同样用占位符法在原文层展开、checkbox 行渲染后注入 box。
     //   （blocks.forEach 的 task 分支不走 tlRenderWithIncludes，需单独覆盖；gp 块内行已在 inner 链处理。）
-    function tlTaskLineWithIncludes(line, index, uid, i, forceEditable) {
+    function tlTaskLineWithIncludes(line, index, uid, i, forceEditable, payloadSink) {
       const hasPicture = /\{include\s+picture\s*=/i.test(String(line));
       const hasList = TL_LIST_RE_ANY.test(String(line));
       const hasPmenu = TL_PMENU_RE_ANY.test(String(line));
@@ -4550,9 +4732,9 @@
         });
       }
       if (hasTermList) {
-        prepared = tlExpandGpTermLists(prepared, (list, showCount, directive, folded, pattern, showDirective) => {
+        prepared = tlExpandGpTermLists(prepared, (list, showCount, directive, folded, pattern, showDirective, onlyFenced) => {
           const tok = '%%TLTERM_' + (seq++) + '_ZZ%%';
-          ph.set(tok, { list, showCount, directive, folded, pattern, showDirective, isTermList: true });
+          ph.set(tok, { list, showCount, directive, folded, pattern, showDirective, onlyFenced, isTermList: true });
           return tok;
         });
       }
@@ -4584,13 +4766,24 @@
           : v.isWhereuseName ? tlGpWhereuseBoxHtml(v.name, v.hits, v.showCount, v.directive, v.folded, v.showDirective, v.boxNo, 'NAME')
           : v.isWhereuse ? tlGpWhereuseBoxHtml(v.term, v.hits, v.showCount, v.directive, v.folded, v.showDirective, v.boxNo)
           : v.isPmenu ? tlGpPmenuBoxHtml(v.items, v.directive, v.folded, v.pattern, v.kind, v.showDirective)
-          : v.isTermList ? tlGpTermListBoxHtml(v.list, v.showCount, v.directive, v.folded, v.pattern, v.showDirective)
+          : v.isTermList ? tlGpTermListBoxHtml(v.list, v.showCount, v.directive, v.folded, v.pattern, v.showDirective, v.onlyFenced)
           : v.isList ? tlGpNameListBoxHtml(v.list, v.showCount, v.directive, v.folded, v.pattern, v.showDirective)
           : tlGpIncludeBoxHtml(v.raw, v.nm, v.showLabel, v.directive, v.showDirective, v.kind, v.folded, index, v.missing);
         if (v.isWhereuse || v.isWhereuseName || v.isWhereuseText) whereuseHits[v.boxNo] = v.hits;
         html = html.split(tok).join(box);
       });
-      return html + tlGpDrawerBodiesPayload(index) + tlGpWhereusePayload(whereuseHits);
+      // ★★ 隐藏 payload（data-gp-whereuse-hits / data-gp-include-bodies）里含全档案语料，
+      //   corpus.lines 可能出现 `[[TERM]]` 原文字串。若把 payload 直接拼在这里，外层
+      //   tlRenderTermDefs／tlRenderNameRefs 会把 JSON 里的 `[[…]]` 渲染成带真实双引号的 HTML，
+      //   使 data 属性值在 `class="…"` 处提前闭合 → 后半段 JSON 泄出成可见正文（2026-11-29 实测）。
+      //   修法：payload 改由 sink 收集，返回纯占位符；调用方在 termDefs/nameRefs/renderMarkdown
+      //   全部结束之后再统一还原（payload 是数据，绝不经过任何 Markdown/胶囊渲染）。
+      const payload = tlGpDrawerBodiesPayload(index) + tlGpWhereusePayload(whereuseHits);
+      if (Array.isArray(payloadSink)) {
+        payloadSink.push(payload);
+        return html + '%%TLGPPAYLOAD' + (payloadSink.length - 1) + '_ZZ%%';
+      }
+      return html + payload;
     }
     // ========== 🆕 2026-11-20：{list NAME} 列出「所有具名围栏」的名称清单 ==========
     // 语义：扫描全部行程中带 NAME="X" 的围栏（{gpJ|NAME="X"}…{/gpJ}），去重列出名称。
@@ -4617,8 +4810,10 @@
       // NAME/TERM="…"：万用字元查询（* 通配任意字符）。无该参数时为空＝列全部。名称类参数沿用混搭引号兼容口径。
       const pattern = readVal(s.match(new RegExp('(?:^|\\s)' + key + '\\s*=\\s*(?:"([^"\\n]*)"|\'([^\'\\n]*)\'|“([^”\\n]*)”|‘([^’\\n]*)’|([^\\s}]+))', 'i')));
       // 🆕 2026-11-22：{pmenu TERM all=true} → 列出全部术语（含只有 [[term]] 无围栏者），有围栏者带花刮号。
+      // 🆕 2026-11-29：{list TERM onlyFenced=true} → 只列有 TERM= 围栏详细说明的术语。
       return { showCount: boolTri('showCount') === true, folded: boolTri('folded'), pattern,
-        all: boolTri('all') === true, showDirective: boolTri('showDirective') };
+        all: boolTri('all') === true, showDirective: boolTri('showDirective'),
+        onlyFenced: boolTri('onlyFenced') === true };
     }
     // 万用字元匹配（list/pmenu 共用）：
     //   无 * → 完全符合；*便利贴* → 包含；*便利贴 → 结尾符合；便利贴* → 开头符合。
@@ -4650,11 +4845,12 @@
       return '<div class="gp-include-missing" role="status">找不到符合' + p + '的' + label + '：没有可显示的内容。</div>';
     }
     // 🆕 {gpG8}：list NAME/TERM 临时过滤——只切 li.hidden / 计数，⛔不写 .md、不写 store。
-    function tlApplyListFilter(box, userKw) {
+    function tlApplyListFilter(box, userKw, onlyFenced) {
       const list = box && box.querySelector ? box.querySelector('.gp-name-list') : null;
       if (!list || !list.children) return;
-      // 🆕 当前指令驱动：临时输入框的 pattern 是唯一过滤条件；清空＝列出全部。
-      //    ⛔不再叠加 data-gp-list-pattern 原始硬底，否则用户清空后仍被原指令收窄。
+      // 🆕 当前指令驱动：临时输入框的 pattern 是唯一关键字条件；清空＝不按关键字收窄。
+      //   ★ 2026-11-29：onlyFenced 是独立的第二道条件（只列有 TERM= 围栏详细说明者），
+      //     靠 li 的 data-gp-has-fence 判断；与 pattern 取 AND。⛔不叠加 data-gp-list-pattern 硬底。
       const kw = String(userKw == null ? '' : userKw).trim();
       let shown = 0, total = 0;
       for (let i = 0; i < list.children.length; i++) {
@@ -4662,7 +4858,8 @@
         const nm = String(li.getAttribute && li.getAttribute('data-list-item-name') || '');
         if (!nm) continue;
         total++;
-        const visible = !kw || tlGpNamePatternHit(nm, kw);
+        const hasFence = !!(li.getAttribute && li.getAttribute('data-gp-has-fence') === '1');
+        const visible = (!kw || tlGpNamePatternHit(nm, kw)) && (!onlyFenced || hasFence);
         li.hidden = !visible;
         if (visible) shown++;
       }
@@ -4974,11 +5171,13 @@
       });
       return out;
     }
-    function tlGpTermListBoxHtml(list, showCount, directive, folded, pattern, showDirective) {
+    function tlGpTermListBoxHtml(list, showCount, directive, folded, pattern, showDirective, onlyFenced) {
       const showDir = showDirective !== false;
       const entries = Array.from(list.values());
-      const initCount = entries.filter((it) => tlGpNamePatternHit(it.name, pattern)).length;
+      const visible = (it) => tlGpNamePatternHit(it.name, pattern) && (!onlyFenced || it.hasFence);
+      const initCount = entries.filter(visible).length;
       const filterBar = '<div class="gp-list-filter-bar"><input type="text" class="gp-list-filter-input" data-gp-temp-param="pattern" aria-label="临时关键字过滤" placeholder="输入关键字过滤（可用 * 通配，不写入文件）" value="' + tlEscapeHtml(pattern || '') + '">' +
+        tlGpTempToggle('onlyFenced', '仅有详细说明', !!onlyFenced, '只显示有 TERM= 围栏详细说明的术语（不写入文件）') +
         tlGpTempToggle('showCount', '显示数量', !!showCount, '临时切换 showCount') +
         tlGpTempToggle('showDirective', '显示指令', showDir, '临时切换 showDirective') +
         tlGpTempToggle('folded', '折叠', !!folded, '临时切换 folded（与折叠箭头同步）') +
@@ -4988,8 +5187,8 @@
             const cnt = ' <span class="gp-name-list-count"' + (showCount ? '' : ' hidden') + '>(' + it.count + ')</span>';
             const fenceBrace = it.hasFence ? '<span class="gp-brace-mark" title="有围栏详细说明">{ }</span> ' : '';
             const navAttr = it.hasFence ? ' data-gp-term-nav="' + tlEscapeHtml(it.name) + '"' : '';
-            const hide = tlGpNamePatternHit(it.name, pattern) ? '' : ' hidden';
-            return '<li' + hide + ' data-list-item-name="' + tlEscapeHtml(it.name) + '"><span class="tl-term-cap" data-term="' + tlEscapeHtml(it.name) + '"' + navAttr +
+            const hide = visible(it) ? '' : ' hidden';
+            return '<li' + hide + ' data-list-item-name="' + tlEscapeHtml(it.name) + '"' + (it.hasFence ? ' data-gp-has-fence="1"' : '') + '><span class="tl-term-cap" data-term="' + tlEscapeHtml(it.name) + '"' + navAttr +
               ' title="术语：' + tlEscapeHtml(it.name) + (it.hasFence ? '（点击定位到围栏）' : '') + '">📖 ' + fenceBrace + tlEscapeHtml(it.name) + '</span>' + cnt + '</li>';
           }).join('') + '</ul>'
         : tlGpListMissingHtml('term', pattern));
@@ -5000,7 +5199,8 @@
         '<span class="gp-include-badge is-term" title="术语清单">\u{1F4D6}</span>术语清单 <span class="gp-name-list-total"' + (showCount ? '' : ' hidden') + '>' + initCount + '</span></legend>';
       const dirHtml = '<div class="gp-include-directive"' + (showDir ? '' : ' hidden') + '>' + tlEscapeHtml(directive || '') + '</div>' + tlGpExecDirectiveHtml(showDir);
       return '<fieldset class="gp-include-box gp-name-list-box gp-term-list-box" data-gp-term-list="1"' +
-        ' data-gp-list-pattern="' + tlEscapeHtml(pattern || '') + '">' +
+        ' data-gp-list-pattern="' + tlEscapeHtml(pattern || '') + '"' +
+        (onlyFenced ? ' data-gp-only-fenced="1"' : '') + '>' +
         legend + dirHtml + tlGpDrawerHtml(filterBar) + '<div class="gp-include-body">' + body + '</div></fieldset>';
     }
     function tlExpandGpTermLists(text, renderInsert) {
@@ -5009,7 +5209,7 @@
       return src.replace(TL_TERM_LIST_RE_ONE, (m) => {
         const p = tlParseListToken(m, 'TERM');
         const list = tlCollectGpTermList('');
-        return renderInsert(list, p.showCount, m, p.folded, p.pattern, p.showDirective);
+        return renderInsert(list, p.showCount, m, p.folded, p.pattern, p.showDirective, p.onlyFenced);
       });
     }
     // ========== 🆕 2026-11-24：{whereuse TERM="..."} 全文位置清单 ==========
@@ -5299,7 +5499,8 @@
       const q = String(term == null ? '' : term).trim();
       const kind = String(box.getAttribute && box.getAttribute('data-gp-whereuse-kind') || 'TERM').toUpperCase();
       const isName = kind === 'NAME';
-      const hits = isName ? tlCollectGpWhereuseNameHits(q) : tlCollectGpWhereuseHits(q);
+      const isText = kind === 'TEXT';
+      const hits = isText ? tlCollectGpWhereuseTextHits(q) : isName ? tlCollectGpWhereuseNameHits(q) : tlCollectGpWhereuseHits(q);
       box.__whereuseHits = hits;
       box.setAttribute('data-gp-whereuse', q);
       const body = box.querySelector ? box.querySelector('.gp-include-body') : null;
@@ -10234,6 +10435,10 @@
         .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
         .replace(/\[\[[^\]]*\]\]/g, ' ')
         .replace(/^[\s>#*+~-]+/, ' ')
+        // ★ checkbox 行（`- [ ] 文字` / `- [x] 文字`）：方框是独立 .ev-cb 元素，不在
+        //   .ev-md-check-text 的 textContent 里。⛔不去掉 "[ ]" 会让原文归一化后带前缀，
+        //   与 DOM 行序映射失配 → TERM/名称链接来源行退回围栏定义行（实测83→82）。
+        .replace(/^\s*\[[ xX]\]\s*/, ' ')
         .replace(/^\s*\d{1,9}[.)]\s*/, ' ')
         .replace(/[*_`~]/g, ' ')
         .replace(/\s+/g, ' ')
