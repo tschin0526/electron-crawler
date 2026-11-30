@@ -170,6 +170,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('gp-whereuse-jump', (event, payload) => callback(payload));
   },
 
+  // 🆕 2026-11-30：便利贴 {locate STICKY/DATE/LINE} → 主窗记跳转层返回点并按三栏定位
+  onGpLocateRequest: (callback) => {
+    ipcRenderer.on('gp-locate-jump', (event, payload) => callback(payload));
+  },
+
   // 🆕 2026-11-22：calendar 关闭时，便利贴 TERM 胶囊本地查找围栏
   onGpLocalTermJump: (callback) => {
     ipcRenderer.on('gp-local-term-jump', (event, payload) => callback(payload));

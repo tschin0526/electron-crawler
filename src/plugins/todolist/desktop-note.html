@@ -424,12 +424,13 @@
     .gp-return-name-pick-sticky { flex: 0 0 auto; min-width: 14px; text-align: center; font-size: 10px; color: #999; }
     .gp-return-name-pick-sticky.has { color: #c8912a; }
     .gp-return-name-pick-lines { flex: 0 0 auto; min-width: 30px; text-align: right; font-size: 9.5px; color: #9a7b12; font-variant-numeric: tabular-nums; }
-    .gp-return-manual-actions { display: flex; justify-content: flex-end; gap: 6px; }
+    .gp-return-manual-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
     .gp-return-manual-actions button {
       padding: 3px 9px; border: 1px solid rgba(212,175,55,.65); border-radius: 6px;
       background: transparent; color: inherit; font: inherit; font-size: 11px; cursor: pointer;
       -webkit-app-region: no-drag;
     }
+    .gp-return-manual-actions .gp-return-manual-copy { margin-right: auto; }
     .gp-return-manual-actions button[type="submit"] { background: rgba(212,175,55,.28); font-weight: 700; }
     .gp-return-mark-x {
       flex: 0 0 auto; min-width: 17px; height: 17px; display: inline-flex; align-items: center; justify-content: center;
@@ -752,6 +753,8 @@
     /* 命中关键字反白（reverse）：前景/背景对调，覆盖 <mark> 预设黄底 */
     .gp-whereuse-hit { padding: 0 .15em; border-radius: .2em; background: var(--gp-fg, var(--note-fg, var(--cal-sticky-fg, var(--ev-text, #333)))); color: var(--gp-bg, var(--note-bg, var(--ev-card, #fffbe8))); }
     .gp-whereuse-go { flex: 0 0 auto; margin-left: auto; padding: .1em .55em; font-size: .8em; cursor: pointer; border: 1px solid var(--gp-border, currentColor); border-radius: .4em; background: var(--gp-bg, var(--note-bg, #fffbe8)); color: inherit; }
+    .gp-locate-go { display: inline-flex; align-items: center; margin: .1em .2em; padding: .1em .55em; font-size: .82em; cursor: pointer; border: 1px solid var(--gp-border, currentColor); border-radius: .4em; background: var(--gp-bg, var(--note-bg, #fffbe8)); color: inherit; }
+    .gp-locate-go:hover { filter: brightness(1.06); }
     .gp-name-list-empty { font-size: .85em; line-height: 1.4; color: var(--ev-muted, #888); }
     .gp-name-list-empty code { font-family: ui-monospace, Menlo, Consolas, monospace; }
     .gp-include-missing { font-size: .85em; line-height: 1.5; color: var(--ev-muted, #888); font-style: italic; }

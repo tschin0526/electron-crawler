@@ -4621,7 +4621,8 @@
       const hasWhereuse = TL_WHEREUSE_RE_ANY.test(srcText);
       const hasWhereuseName = TL_WHEREUSE_NAME_RE_ANY.test(srcText);
       const hasWhereuseText = TL_WHEREUSE_TEXT_RE_ANY.test(srcText);
-      if (!hasList && !hasPmenu && !hasTermList && !hasWhereuse && !hasWhereuseName && !hasWhereuseText && !/\{include\s+(?:name|TERM|picture)\s*=/i.test(srcText)) {
+      const hasLocate = TL_LOCATE_RE_ANY.test(srcText);
+      if (!hasList && !hasPmenu && !hasTermList && !hasWhereuse && !hasWhereuseName && !hasWhereuseText && !hasLocate && !/\{include\s+(?:name|TERM|picture)\s*=/i.test(srcText)) {
         return renderMarkdown(tlRenderNameRefs(tlRenderTermDefs(tlRenderNoteMarkersLines(text))));
       }
       // ⚠️ 占位符必须是普通 ASCII：真实 renderMarkdown 的后处理会剥离 NUL(\u0000) 控制字符，
@@ -4679,10 +4680,18 @@
           return tok;
         });
       }
+      if (hasLocate) {
+        prepared = tlExpandGpLocates(prepared, (p) => {
+          const tok = '%%GPLOC_' + (seq++) + '_ZZ%%';
+          ph.set(tok, Object.assign({ isLocate: true }, p));
+          return tok;
+        });
+      }
       let html = renderMarkdown(tlRenderNameRefs(tlRenderTermDefs(tlRenderNoteMarkersLines(prepared))));
       const whereuseHits = {};
       ph.forEach((v, tok) => {
-        const box = v.isWhereuseText ? tlGpWhereuseBoxHtml(v.text, v.hits, v.showCount, v.directive, v.folded, v.showDirective, v.boxNo, 'TEXT')
+        const box = v.isLocate ? tlGpLocateChipHtml(v)
+          : v.isWhereuseText ? tlGpWhereuseBoxHtml(v.text, v.hits, v.showCount, v.directive, v.folded, v.showDirective, v.boxNo, 'TEXT')
           : v.isWhereuseName ? tlGpWhereuseBoxHtml(v.name, v.hits, v.showCount, v.directive, v.folded, v.showDirective, v.boxNo, 'NAME')
           : v.isWhereuse ? tlGpWhereuseBoxHtml(v.term, v.hits, v.showCount, v.directive, v.folded, v.showDirective, v.boxNo)
           : v.isPmenu ? tlGpPmenuBoxHtml(v.items, v.directive, v.folded, v.pattern, v.kind, v.showDirective)
@@ -4704,7 +4713,8 @@
       const hasWhereuse = TL_WHEREUSE_RE_ANY.test(String(line));
       const hasWhereuseName = TL_WHEREUSE_NAME_RE_ANY.test(String(line));
       const hasWhereuseText = TL_WHEREUSE_TEXT_RE_ANY.test(String(line));
-      if (!hasList && !hasPmenu && !hasTermList && !hasWhereuse && !hasWhereuseName && !hasWhereuseText && !/\{include\s/.test(String(line))) {
+      const hasLocate = TL_LOCATE_RE_ANY.test(String(line));
+      if (!hasList && !hasPmenu && !hasTermList && !hasWhereuse && !hasWhereuseName && !hasWhereuseText && !hasLocate && !/\{include\s/.test(String(line))) {
         return tlTaskLineHtml(line, uid, i, forceEditable);
       }
       let seq = 0;
@@ -4759,10 +4769,18 @@
           return tok;
         });
       }
+      if (hasLocate) {
+        prepared = tlExpandGpLocates(prepared, (p) => {
+          const tok = '%%GPLOC_' + (seq++) + '_ZZ%%';
+          ph.set(tok, Object.assign({ isLocate: true }, p));
+          return tok;
+        });
+      }
       let html = tlTaskLineHtml(prepared, uid, i, forceEditable);
       const whereuseHits = {};
       ph.forEach((v, tok) => {
-        const box = v.isWhereuseText ? tlGpWhereuseBoxHtml(v.text, v.hits, v.showCount, v.directive, v.folded, v.showDirective, v.boxNo, 'TEXT')
+        const box = v.isLocate ? tlGpLocateChipHtml(v)
+          : v.isWhereuseText ? tlGpWhereuseBoxHtml(v.text, v.hits, v.showCount, v.directive, v.folded, v.showDirective, v.boxNo, 'TEXT')
           : v.isWhereuseName ? tlGpWhereuseBoxHtml(v.name, v.hits, v.showCount, v.directive, v.folded, v.showDirective, v.boxNo, 'NAME')
           : v.isWhereuse ? tlGpWhereuseBoxHtml(v.term, v.hits, v.showCount, v.directive, v.folded, v.showDirective, v.boxNo)
           : v.isPmenu ? tlGpPmenuBoxHtml(v.items, v.directive, v.folded, v.pattern, v.kind, v.showDirective)
@@ -4784,6 +4802,47 @@
         return html + '%%TLGPPAYLOAD' + (payloadSink.length - 1) + '_ZZ%%';
       }
       return html + payload;
+    }
+    // ========== 🆕 2026-11-30：{locate} 手动定位花刮号指令 ==========
+    // 语义：把 combo button「手动定位」的三项设定写进花刮号，点击执行结果标示即按同一核心定位。
+    //   参数：STICKY="日程名称"／DATE="YYYY-MM-DD"／LINE=N（1-based 备注正文行号）。参数名大小写不敏感；ROW= 仍兼容 LINE=。
+    //   ⛔ 不写回文件；只复用 tlLocateByFields 的 record=true 联动链。
+    const TL_LOCATE_RE_ANY = /\{locate\s+[^}]*\}/i;
+    const TL_LOCATE_RE_ONE = /\{locate\s+[^}]*\}/gi;
+    function tlLocateParam(s, keys) {
+      const src = String(s == null ? '' : s);
+      const names = (Array.isArray(keys) ? keys : [keys]).map((k) => String(k || '')).filter(Boolean).join('|');
+      if (!names) return '';
+      const m = src.match(new RegExp('(?:^|\\s)(?:' + names + ')\\s*=\\s*(?:"([^"\\n]*)"|\'([^\'\\n]*)\'|“([^”\\n]*)”|‘([^’\\n]*)’|([^\\s}]+))', 'i'));
+      if (!m) return '';
+      for (let i = 1; i < m.length; i += 1) if (m[i] != null) return String(m[i]).trim();
+      return '';
+    }
+    function tlParseLocateToken(token) {
+      const s = String(token == null ? '' : token);
+      const lineRaw = tlLocateParam(s, ['LINE', 'ROW']);
+      const line = /^\d+$/.test(lineRaw) ? +lineRaw : 0;
+      return { title: tlLocateParam(s, ['STICKY']), date: tlLocateParam(s, ['DATE']), line: line, directive: s };
+    }
+    function tlExpandGpLocates(text, renderInsert) {
+      return String(text == null ? '' : text).replace(TL_LOCATE_RE_ONE, (m) => {
+        const p = tlParseLocateToken(m);
+        return String(renderInsert(p));
+      });
+    }
+    function tlGpLocateChipHtml(p) {
+      const title = String(p && p.title || '').trim();
+      const date = String(p && p.date || '').trim();
+      const line = +((p && p.line) || 0);
+      const label = (title || '(未指定名称)') + ' · ' + (date || '(未指定日期)') + ' · 第' + (line || '?') + '行';
+      const directive = String(p && p.directive || '');
+      return '<button type="button" class="gp-locate-go"' +
+        ' data-gp-locate-title="' + tlEscapeHtml(title) + '"' +
+        ' data-gp-locate-date="' + tlEscapeHtml(date) + '"' +
+        ' data-gp-locate-line="' + (line || '') + '"' +
+        ' data-gp-locate-directive="' + tlEscapeHtml(directive) + '"' +
+        ' title="按手动定位逻辑定位：' + tlEscapeHtml(label) + '">' +
+        '\u2316 定位：' + tlEscapeHtml(label) + '</button>';
     }
     // ========== 🆕 2026-11-20：{list NAME} 列出「所有具名围栏」的名称清单 ==========
     // 语义：扫描全部行程中带 NAME="X" 的围栏（{gpJ|NAME="X"}…{/gpJ}），去重列出名称。
@@ -6500,10 +6559,8 @@
           }
           const anchorEl = (target && target.closest('.ev-md-check')) || target || cardEl;
           anchorEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          cardEl.classList.remove('tl-jump-flash');
-          void cardEl.offsetWidth;
-          cardEl.classList.add('tl-jump-flash');
-          setTimeout(() => cardEl.classList.remove('tl-jump-flash'), 5200);
+          // ★ 不再给整张事件卡加 .tl-jump-flash：那个 keyframe 带 scale(1.04)，
+          //   会让整块内容放大缩小（与返回定位／whereuse「定位」只闪目标行不一致）。
           if (target && typeof tlBlinkFound === 'function') tlBlinkFound(target);
           return;
         }
@@ -6540,11 +6597,10 @@
         // 用户要的是「标题的位置」→ 有 NAME 徽标就滚徽标；一次 smooth 到位
         const anchor = (wantName && targetUnit && targetUnit.querySelector('.gp-badge-name')) || targetUnit || cardEl;
         anchor.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        cardEl.classList.remove('tl-jump-flash');
-        void cardEl.offsetWidth;
-        cardEl.classList.add('tl-jump-flash');
-        setTimeout(() => cardEl.classList.remove('tl-jump-flash'), 5200);
+        // ★ 同上：⛔整卡 tl-jump-flash 会造成整屏缩放，只闪围栏内的具体行。
         if (targetUnit) {
+          // ★ 与便利贴同口径：闪整个围栏小事件群（.md-unit），而不是其中某一行。
+          //   ⛔整卡 .tl-jump-flash 已移除，所以缩放只发生在这个围栏本身，不会波及整屏。
           if (typeof tlBlinkFound === 'function') tlBlinkFound(targetUnit);
           else {
             targetUnit.classList.add('fs-found-blink');
@@ -6770,6 +6826,31 @@
       } catch (e) { /* 取不到原文就不记三栏，退回旧滚动返回 */ }
       return null;
     }
+    // ★★ {locate} 标示本身是执行结果，不是普通引用：来源行＝渲染出这个标示的 `{locate ...}` 指令行。
+    //   ⛔ 不用 tlLocateFromRef 的「区块兜底」——那会把围栏定义行（实测 171）当成来源，
+    //   正确行是被点指令行（实测 176）。复用 tlGpBoxAnchorForLine 的正向映射反向查找。
+    function tlLocateFromLocateRef(ref) {
+      const chip = ref && ref.closest ? ref.closest('.gp-locate-go') : null;
+      const card = ref && ref.closest ? (ref.closest('.ev-item[data-uid]') || ref.closest('[data-uid]')) : null;
+      if (!chip || !card || typeof tlGpBoxAnchorForLine !== 'function') return null;
+      try {
+        const uid = card.getAttribute('data-uid') || '';
+        // ★ include 档事件不在 taskText 里：优先用 tlLiveCalEvents（主档＋include），
+        //   否则退回 tlLocateEventsOfCard（旧测试/部分上下文仍可用）。
+        let ev = null;
+        if (typeof tlLiveCalEvents === 'function') {
+          ev = (tlLiveCalEvents() || []).find((x) => x && String(x.uid || '') === String(uid)) || null;
+        }
+        if (!ev) ev = tlLocateEventsOfCard(card);
+        if (!ev) return null;
+        const lines = String(ev.notes == null ? '' : ev.notes).replace(/\r\n/g, '\n').split('\n');
+        for (let i = 0; i < lines.length; i += 1) {
+          if (!/\{\s*locate\b/i.test(lines[i])) continue;
+          if (tlGpBoxAnchorForLine(card, i, lines) === chip) return tlLocateFieldsOf(ev, i);
+        }
+      } catch (e) { /* 取不到原文就不记三栏，退回旧滚动返回 */ }
+      return null;
+    }
     // 🆕 便利贴来源：先把主窗校准到便利贴当前所在事件/小事件（对方不存在就放弃）。
     //   用 behavior:'auto' 瞬时定位，避免与紧随的跳转 smooth 动画叠加。
     function tlCalibrateMainToUnit(uid, localUnit) {
@@ -6872,8 +6953,9 @@
     }
     // 真正跳转已发起 → arm 主进程（主进程同处广播 show，层数由唯一快照决定）。
     //   找不到名称/弹清单未选时不调用，避免空栈冒按钮。
-    function tlGpReturnArmAndShow() {
+    function tlGpReturnArmAndShow(opts) {
       if (!tlGpReturnOrigin || !window.electronAPI || typeof window.electronAPI.invoke !== 'function') return;
+      const o = opts || {};
       const origin = tlGpReturnOrigin;
       const locate = tlGpReturnLocate;
       tlGpReturnOrigin = null;
@@ -6884,7 +6966,8 @@
         targetName: origin.targetName || '',
         locate: locate,
         // 主窗操作：请主进程在跳转前把便利贴校准到「本条引用所在事件/小事件」
-        calibrateSticky: (origin.type === 'main' && origin.uid)
+        //   ★ {locate} 是双向定位（两端都要闪），不能再校准便利贴，否则 showStickyNoteAt 会把焦点抢到便利贴。
+        calibrateSticky: (!o.noCalibrate && origin.type === 'main' && origin.uid)
           ? { key: origin.uid, idx: 0, unit: origin.localUnit || null }
           : null
       }).then((snap) => { if (snap && snap.remaining) tlGpReturnBtnShow(snap); })
@@ -7266,7 +7349,7 @@
           '<label>便利贴名称（日程事件标题）<span class="gp-return-name-field"><input class="gp-return-manual-title" type="text" autocomplete="off" value="' + esc(titleValue) + '" required><button type="button" class="gp-return-name-caret" title="点此或双击输入框，列出可能的名称">\u25BC</button></span></label>' +
           '<label>日程日期（YYYY-MM-DD）<input class="gp-return-manual-date" type="text" inputmode="numeric" autocomplete="off" placeholder="2026-10-22" value="' + esc(dateValue) + '" required></label>' +
           '<label title="该日程备注正文内的行号，从 1 开始；不是整份 MD 档的绝对行号">定位点所在行号（备注正文，从 1 开始）<input class="gp-return-manual-line" type="number" min="1" step="1" value="' + esc(lineValue) + '" required></label>' +
-          '<div class="gp-return-manual-actions"><button type="button" class="gp-return-manual-cancel">取消</button><button type="submit">定位</button></div>' +
+          '<div class="gp-return-manual-actions"><button type="button" class="gp-return-manual-copy" title="按当前字段组字成 locate 指令并复制；不执行定位、不写档">复制 locate 指令</button><button type="button" class="gp-return-manual-cancel">取消</button><button type="submit">定位</button></div>' +
         '</form>';
       // 表单事件只在真实 DOM 上绑定（回归测试桩只校验产出的 HTML）；清单行的绑定照旧执行
       const manualLocateBtn = q('.gp-return-manual-locate');
@@ -7305,6 +7388,11 @@
           e.preventDefault(); e.stopPropagation();
           panel.dataset.manualLocateDirty = 'false';
           tlGpManualLocateSubmit(panel);
+        });
+        const copyBtn = manualLocateForm.querySelector('.gp-return-manual-copy');
+        if (copyBtn) copyBtn.addEventListener('click', (e) => {
+          e.preventDefault(); e.stopPropagation();
+          tlGpManualLocateCopy(panel);
         });
         const cancelBtn = manualLocateForm.querySelector('.gp-return-manual-cancel');
         if (cancelBtn) cancelBtn.addEventListener('click', (e) => {
@@ -7536,14 +7624,15 @@
         showToast('备注正文第 ' + lineNumber + ' 行没有可定位的段落（空行／纯标记／表格行等），' +
           (located.dir === 'down' ? '已向下找到第 ' : '已向前回退到第 ') + (+i + 1) + ' 行', 'success');
       };
-      // 🆕 双向联动：① 把这次设定写入共享手动定位点（两端 ▾ 清单都看得到、可点选回用）；
-      //    ② 把同一事件同一行同步到便利贴（翻页/开窗＋滚动闪烁）。只执行一次，取最终回退后的行。
+      // 🆕 双向联动：① record=true 时把这次设定写入共享手动定位点（两端 ▾ 清单都看得到）；
+      //    ② 同一事件同一行同步到便利贴（翻页/开窗＋滚动闪烁）。只执行一次，取最终回退后的行。
+      //    ★ linkSticky=true（{locate} 跳转层）：只做②，不写手动点；两端同一次动作一起闪。
       let linked = false;
       const linkOnce = () => {
         if (linked) return;
         linked = true;
         // ★ 返回点复用：只定位，不新增定位点（否则每按一次返回就多一条手动点）
-        if (!o.record) return;
+        if (!o.record && !o.linkSticky) return;
         const api = window.electronAPI;
         if (!api || typeof api.invoke !== 'function') return;
         const anchor = {
@@ -7552,6 +7641,7 @@
         };
         const label = '主窗「' + title + '」·「' + effectiveText + '」';
         const writeMark = (idx) => {
+          if (!o.record) return;   // ★ {locate} 只闪便利贴，绝不新增 📍 手动点
           api.invoke('gp-return-mark', {
             type: 'main', label: label,
             eventKey: String(event.uid || ''), eventIdx: +idx || 0,
@@ -7570,14 +7660,15 @@
           if (!target) return;
           const key = String(target.key || '');
           const inOrder = order.some((n) => n && String(n.key || '') === key && (+n.idx || 0) === idx);
+          const focusPayload = { key: key, idx: idx, focusUnit: anchor, noFocus: o.noFocusSticky === true };
           if (!inOrder && !target.isOpen) {
             api.invoke('toggle-sticky-note', { key: key, idx: idx })
-              .then(() => api.invoke('focus-sticky-note', { key: key, idx: idx, focusUnit: anchor }))
+              .then(() => api.invoke('focus-sticky-note', focusPayload))
               .catch(() => {});
           } else {
-            api.invoke('focus-sticky-note', { key: key, idx: idx, focusUnit: anchor }).catch(() => {});
+            api.invoke('focus-sticky-note', focusPayload).catch(() => {});
           }
-        }).catch(() => writeMark(0));
+        }).catch(() => { if (o.record) writeMark(0); });
       };
       if (visibleCard) {
         let target = null;
@@ -7623,6 +7714,35 @@
       if (panel) {
         panel.dataset.manualLocateOpen = 'false';
         panel.style.display = 'none';
+      }
+    }
+    // 手动定位视窗「复制 locate 指令」：只按当前三个栏位组字并复制到剪贴簿，
+    //   ⛔不执行定位、⛔不写 gp-return-mark、⛔不写回档案；与主窗/便利贴的 {locate} 解析同口径。
+    function tlGpManualLocateDirective(panel) {
+      const titleInput = panel.querySelector('.gp-return-manual-title');
+      const dateInput = panel.querySelector('.gp-return-manual-date');
+      const lineInput = panel.querySelector('.gp-return-manual-line');
+      const title = String((titleInput && titleInput.value) || '').trim();
+      const date = String((dateInput && dateInput.value) || '').trim();
+      const lineNumber = Number(lineInput && lineInput.value);
+      if (!title) { showToast('请输入便利贴名称（日程事件标题）', 'danger'); return ''; }
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { showToast('日期请填 YYYY-MM-DD', 'danger'); return ''; }
+      if (!Number.isInteger(lineNumber) || lineNumber < 1) { showToast('行号必须是大于 0 的整数', 'danger'); return ''; }
+      const attrTitle = title.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+      return '{locate STICKY="' + attrTitle + '" DATE="' + date + '" LINE=' + lineNumber + '}';
+    }
+    async function tlGpManualLocateCopy(panel) {
+      const directive = tlGpManualLocateDirective(panel);
+      if (!directive) return;
+      try {
+        if (!window.electronAPI || typeof window.electronAPI.writeTextToClipboard !== 'function') {
+          throw new Error('剪贴板功能不可用');
+        }
+        const result = await window.electronAPI.writeTextToClipboard(directive);
+        if (!result || result.success !== true) throw new Error((result && result.error) || '写入剪贴板失败');
+        showToast('已复制 locate 指令：' + directive, 'success');
+      } catch (error) {
+        showToast('复制 locate 指令失败：' + (error.message || error), 'danger');
       }
     }
     function tlGpManualLocateSubmit(panel) {
@@ -7836,6 +7956,34 @@
         tlGpReturnPrepare('main', '', 0, { label: label, uid: uid, localUnit: tlRefLocalUnit(go), locate: tlLocateFromWhereuseRef(go) });
         tlWhereuseJump(hit);
       });
+      // 🆕 2026-11-30：{locate} 执行结果标示 → 与 TERM/围栏名称链接同款「跳转层」：
+      //   先记点击前位置入返回栈，再以 record:false 定位；⛔不把目标另存成手动定位点。
+      document.addEventListener('click', function (e) {
+        if (e.target && e.target.closest && e.target.closest('#tlGpReturnDock')) return;
+        const go = e.target && e.target.closest && e.target.closest('.gp-locate-go[data-gp-locate-title]');
+        if (!go) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const fields = {
+          title: String(go.getAttribute('data-gp-locate-title') || '').trim(),
+          date: String(go.getAttribute('data-gp-locate-date') || '').trim(),
+          line: Number(go.getAttribute('data-gp-locate-line'))
+        };
+        if (!fields.title || !/^\d{4}-\d{2}-\d{2}$/.test(fields.date) || !Number.isInteger(fields.line) || fields.line < 1) {
+          tlLocateByFields(fields, { record: false });   // 交给核心显示参数错误提示
+          return;
+        }
+        const evCard = go.closest('.ev-item') || go.closest('[data-uid]');
+        const uid = (evCard && evCard.getAttribute('data-uid')) || '';
+        const titleEl = evCard && evCard.querySelector('.ev-title');
+        const label = '主窗' + (titleEl && String(titleEl.textContent).trim()
+          ? '「' + String(titleEl.textContent).trim().slice(0, 24) + '」' : '');
+        tlGpReturnPrepare('main', '', 0, { label: label, uid: uid, localUnit: tlRefLocalUnit(go), locate: tlLocateFromLocateRef(go) });
+        // ★ 不让 gp-return-arm 校准便利贴：否则 showStickyNoteAt 会把焦点从主窗抢走。
+        tlGpReturnArmAndShow({ noCalibrate: true });
+        // ★ 走共享双端定位链：同一次动作同时闪主窗与便利贴，不另写第二套。
+        tlLocateByFields(fields, { record: false, linkSticky: true, noFocusSticky: true });
+      });
     }
     if (typeof window !== 'undefined') {
       window.tlRenderNameRefs = tlRenderNameRefs;
@@ -7847,6 +7995,7 @@
       window.tlLocateFromRef = tlLocateFromRef;
       window.tlLocateFromWhereuseRef = tlLocateFromWhereuseRef;
       window.tlLocateByFields = tlLocateByFields;     // ★ 表单提交与返回点共用的三栏定位核心
+      window.tlParseLocateToken = tlParseLocateToken; // 🆕 {locate} 指令解析入口（便于三端一致性验证）
       window.tlGpReturnRenderPanel = tlGpReturnRenderPanel;
       window.tlWhereuseJump = tlWhereuseJump;        // 🆕 2026-11-24：便利贴 whereuse 定位 IPC 入口
       // 🆕 2026-11-27：whereuse 定位与手动定位点设定共用组件的测试/复用入口
@@ -7899,7 +8048,7 @@
       //   ⚠️ 绝不可按参数值/属性文字找：同一份备注里常有两条同名指令（不同行），
       //   从头遍历 data-gp-include 会先命中前面那行，用户实测第13行错跳到第5行。
       //   占位符按原文顺序注入 → DOM 里 box 顺序 === 原文指令出现顺序，故可用序号精确定位。
-      const dirRe = new RegExp('\\x7b(?:include|whereuse|list|pmenu)\\b[^\\x7d]*\\x7d', 'gi');
+      const dirRe = new RegExp('\\x7b(?:include|whereuse|list|pmenu|locate)\\b[^\\x7d]*\\x7d', 'gi');
       const own = raw.match(dirRe);
       if (!own || !own.length) return null;
       let scope = row, start = 0, span = Infinity;
@@ -7911,7 +8060,7 @@
           scope = btns[i].closest('.md-unit') || row; start = s; span = e - s;
         }
       }
-      const boxes = Array.prototype.slice.call(scope.querySelectorAll('.gp-include-box'));
+      const boxes = Array.prototype.slice.call(scope.querySelectorAll('.gp-include-box, .gp-locate-go'));
       if (!boxes.length) return null;
       let before = 0;
       for (let i = start; i <= n; i += 1) {
@@ -7925,7 +8074,8 @@
       const want = norm(own[0]);
       for (let i = 0; i < boxes.length; i += 1) {
         const d = boxes[i].querySelector('.gp-include-directive');
-        if (d && norm(d.textContent) === want) return boxes[i];
+        const rawDir = d ? d.textContent : (boxes[i].getAttribute('data-gp-locate-directive') || '');
+        if (rawDir && norm(rawDir) === want) return boxes[i];
       }
       // 序号与原文都对不上 → 宁可交给回退链，也⛔不闪一个不相干的框
       return null;

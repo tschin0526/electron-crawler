@@ -2066,7 +2066,8 @@ function calRenderWithIncludes(text, index) {
   const hasWhereuse = CAL_WHEREUSE_RE_ANY.test(srcText);
   const hasWhereuseName = CAL_WHEREUSE_NAME_RE_ANY.test(srcText);
   const hasWhereuseText = CAL_WHEREUSE_TEXT_RE_ANY.test(srcText);
-  if (!hasList && !hasPmenu && !hasTermList && !hasWhereuse && !hasWhereuseName && !hasWhereuseText && !/\{include\s+(?:name|TERM)\s*=/i.test(srcText)) {
+  const hasLocate = CAL_LOCATE_RE_ANY.test(srcText);
+  if (!hasList && !hasPmenu && !hasTermList && !hasWhereuse && !hasWhereuseName && !hasWhereuseText && !hasLocate && !/\{include\s+(?:name|TERM)\s*=/i.test(srcText)) {
     return renderMarkdown(calRenderNameRefs(calRenderTermDefs(calRenderNoteMarkersLines(text))));
   }
   // 占位符用普通 ASCII（真 renderer 会剥离 NUL 控制字符 → 裸露 GI0、注入失败）；%%TLINC_n_ZZ%% 已真引擎验证可原样穿过。
@@ -2122,10 +2123,18 @@ function calRenderWithIncludes(text, index) {
       return tok;
     });
   }
+  if (hasLocate) {
+    prepared = calExpandGpLocates(prepared, (p) => {
+      const tok = '%%GPLOC_' + (seq++) + '_ZZ%%';
+      ph.set(tok, Object.assign({ isLocate: true }, p));
+      return tok;
+    });
+  }
   let html = renderMarkdown(calRenderNameRefs(calRenderTermDefs(calRenderNoteMarkersLines(prepared))));
   const whereuseHits = {};
   ph.forEach((v, tok) => {
-    const box = v.isWhereuseText ? calGpWhereuseBoxHtml(v.text, v.hits, v.showCount, v.directive, v.folded, v.showDirective, v.boxNo, 'TEXT')
+    const box = v.isLocate ? calGpLocateChipHtml(v)
+      : v.isWhereuseText ? calGpWhereuseBoxHtml(v.text, v.hits, v.showCount, v.directive, v.folded, v.showDirective, v.boxNo, 'TEXT')
       : v.isWhereuseName ? calGpWhereuseBoxHtml(v.name, v.hits, v.showCount, v.directive, v.folded, v.showDirective, v.boxNo, 'NAME')
       : v.isWhereuse ? calGpWhereuseBoxHtml(v.term, v.hits, v.showCount, v.directive, v.folded, v.showDirective, v.boxNo)
       : v.isPmenu ? calGpPmenuBoxHtml(v.items, v.directive, v.folded, v.pattern, v.kind, undefined, v.showDirective)
@@ -2144,7 +2153,8 @@ function calTaskLineWithIncludes(line, index, uid, i, canEdit, opts) {
   const hasTermList = CAL_TERM_LIST_RE_ANY.test(String(line));
   const hasWhereuse = CAL_WHEREUSE_RE_ANY.test(String(line));
   const hasWhereuseName = CAL_WHEREUSE_NAME_RE_ANY.test(String(line));
-  if (!hasList && !hasPmenu && !hasTermList && !hasWhereuse && !hasWhereuseName && !/\{include\s/.test(String(line))) {
+  const hasLocate = CAL_LOCATE_RE_ANY.test(String(line));
+  if (!hasList && !hasPmenu && !hasTermList && !hasWhereuse && !hasWhereuseName && !hasLocate && !/\{include\s/.test(String(line))) {
     return calNoteCheckLineHtml(line, uid, i, canEdit, opts);
   }
   let seq = 0;
@@ -2189,6 +2199,13 @@ function calTaskLineWithIncludes(line, index, uid, i, canEdit, opts) {
     prepared = calExpandGpWhereuseNames(prepared, (name, hits, showCount, directive, folded, showDirective) => {
       const tok = '%%TLWHEREN_' + (seq++) + '_ZZ%%';
       ph.set(tok, { name, hits, showCount, directive, folded, showDirective, isWhereuseName: true, boxNo: ++_calWhereuseBoxSeq });
+      return tok;
+    });
+  }
+  if (hasLocate) {
+    prepared = calExpandGpLocates(prepared, (p) => {
+      const tok = '%%GPLOC_' + (seq++) + '_ZZ%%';
+      ph.set(tok, Object.assign({ isLocate: true }, p));
       return tok;
     });
   }
@@ -2702,6 +2719,44 @@ const CAL_WHEREUSE_NAME_RE_ONE = /\{whereuse\s+NAME\b[^}]*\}/gi;
 const CAL_WHEREUSE_TEXT_RE_ANY = /\{whereuse\s+TEXT\b[^}]*\}/i;
 const CAL_WHEREUSE_TEXT_RE_ONE = /\{whereuse\s+TEXT\b[^}]*\}/gi;
 const CAL_WHEREUSE_TEXT_MAX = 160;  // 结果清单每行显示上限（原 80，加倍以露出命中关键字）
+// 🆕 2026-11-30：{locate} 手动定位花刮号指令（与桌面 tl / VIEW gp 同口径；LITE 就地定位）。
+const CAL_LOCATE_RE_ANY = /\{locate\s+[^}]*\}/i;
+const CAL_LOCATE_RE_ONE = /\{locate\s+[^}]*\}/gi;
+function calLocateParam(s, keys) {
+  const src = String(s == null ? '' : s);
+  const names = (Array.isArray(keys) ? keys : [keys]).map((k) => String(k || '')).filter(Boolean).join('|');
+  if (!names) return '';
+  const m = src.match(new RegExp('(?:^|\\s)(?:' + names + ')\\s*=\\s*(?:"([^"\\n]*)"|\'([^\'\\n]*)\'|“([^”\\n]*)”|‘([^’\\n]*)’|([^\\s}]+))', 'i'));
+  if (!m) return '';
+  for (let i = 1; i < m.length; i += 1) if (m[i] != null) return String(m[i]).trim();
+  return '';
+}
+function calParseLocateToken(token) {
+  const s = String(token == null ? '' : token);
+  const lineRaw = calLocateParam(s, ['LINE', 'ROW']);
+  const line = /^\d+$/.test(lineRaw) ? +lineRaw : 0;
+  return { title: calLocateParam(s, ['STICKY']), date: calLocateParam(s, ['DATE']), line: line, directive: s };
+}
+function calExpandGpLocates(text, renderInsert) {
+  return String(text == null ? '' : text).replace(CAL_LOCATE_RE_ONE, (m) => {
+    const p = calParseLocateToken(m);
+    return String(renderInsert(p));
+  });
+}
+function calGpLocateChipHtml(p) {
+  const title = String(p && p.title || '').trim();
+  const date = String(p && p.date || '').trim();
+  const line = +((p && p.line) || 0);
+  const label = (title || '(未指定名称)') + ' · ' + (date || '(未指定日期)') + ' · 第' + (line || '?') + '行';
+  const directive = String(p && p.directive || '');
+  return '<button type="button" class="gp-locate-go"' +
+    ' data-gp-locate-title="' + escapeHtml(title) + '"' +
+    ' data-gp-locate-date="' + escapeHtml(date) + '"' +
+    ' data-gp-locate-line="' + (line || '') + '"' +
+    ' data-gp-locate-directive="' + escapeHtml(directive) + '"' +
+    ' title="按手动定位逻辑定位：' + escapeHtml(label) + '">' +
+    '\u2316 定位：' + escapeHtml(label) + '</button>';
+}
 let _calWhereuseBoxSeq = 0;   // 同一页多个 whereuse 框 → payload 序号必须全局唯一
 // ★ TERM 可能被贴进渲染后的术语胶囊 HTML → 还原纯词条名（与桌面/VIEW 同口径）。
 function calWhereuseCleanTerm(v) {
@@ -7433,6 +7488,125 @@ if (typeof window !== 'undefined' && !window.__calTermNavBound) {
   }, true);
 }
 
+// ===== 🆕 2026-11-30：{locate} 手动定位花刮号 → LITE 就地滚动到「名称+日期+行号」 =====
+//   LITE 没有主窗/便利贴与返回栈，故不写 mark；定位与闪烁仍沿用same字段口径。
+function calNormManualTitle(s) {
+  return String(s == null ? '' : s)
+    .replace(/<\/?[A-Za-z][^>]*>/g, '')
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[\[([^\]]*)\]\]/g, '$1')
+    .replace(/^\s*#{1,6}\s+/, '')
+    .replace(/^\s*>\s*/, '')
+    .replace(/[*_`~]/g, '')
+    .replace(/\s+/g, '')
+    .trim()
+    .toLocaleLowerCase();
+}
+function calLocatePlain(s) {
+  return String(s == null ? '' : s)
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[\[[^\]]*\]\]/g, ' ')
+    .replace(/^[\s>#*+~-]+/, ' ')
+    .replace(/^\s*\[[ xX]\]\s*/, ' ')
+    .replace(/^\s*\d{1,9}[.)]\s*/, ' ')
+    .replace(/[*_`~]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+function calLocateFlash(target) {
+  if (!target) return;
+  target.classList.remove('tl-jump-flash');
+  void target.offsetWidth;
+  target.classList.add('tl-jump-flash');
+  setTimeout(() => target.classList.remove('tl-jump-flash'), 5200);
+}
+function calLocateByFields(fields, sourceEl, retried) {
+  const title = String((fields && fields.title) || '').trim();
+  const date = String((fields && fields.date) || '').trim();
+  const line = Number(fields && fields.line);
+  if (!title) { if (typeof showToast === 'function') showToast('请输入日程名称（日程事件标题）', 'danger'); return; }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { if (typeof showToast === 'function') showToast('日期请填 YYYY-MM-DD', 'danger'); return; }
+  if (!Number.isInteger(line) || line < 1) { if (typeof showToast === 'function') showToast('行号必须是大于 0 的整数', 'danger'); return; }
+  const wanted = calNormManualTitle(title);
+  const today = new Date();
+  const todayStr = today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0') + '-' + String(today.getDate()).padStart(2, '0');
+  const rank = (ev) => {
+    const start = String(ev && ev.date || '');
+    const end = String(ev && ev.endDate || '');
+    if (start === date) return 0;
+    if (end && end === date) return 1;
+    if (start && end && date >= start && date <= end) return 2;
+    const sd = String(ev && ev.spanDisplay || '');
+    const shown = sd === 'today' ? todayStr : (sd === 'last' && end ? end : start);
+    if (shown === date) return 3;
+    return -1;
+  };
+  const ev = (state.calEvents || [])
+    .map((x, i) => ({ x, i, r: (x && calNormManualTitle(x.title) === wanted) ? rank(x) : -1 }))
+    .filter((z) => z.r >= 0)
+    .sort((a, b) => (a.r - b.r) || (a.i - b.i))
+    .map((z) => z.x)[0];
+  if (!ev) { if (typeof showToast === 'function') showToast('找不到日程事件：' + title + '（' + date + '）', 'danger'); return; }
+  let card = null;
+  Array.prototype.some.call(document.querySelectorAll('[data-uid]'), (el) => {
+    if (String(el.getAttribute('data-uid') || '') === String(ev.uid || '')) { card = el; return true; }
+    return false;
+  });
+  if (!card && !retried) {
+    calScrollToEventByUid(ev.uid);
+    setTimeout(() => calLocateByFields(fields, sourceEl, true), 320);
+    return;
+  }
+  if (!card) { if (typeof showToast === 'function') showToast('当前视图未显示该事件：' + title, 'danger'); return; }
+  const line0 = line - 1;
+  const lines = String(ev.notes || '').replace(/\r\n/g, '\n').split('\n');
+  if (line0 >= lines.length) {
+    if (typeof showToast === 'function') showToast('「' + title + '」只有 ' + lines.length + ' 行，找不到第 ' + line + ' 行', 'danger');
+    return;
+  }
+  let target = null;
+  if (sourceEl && card.contains(sourceEl) && sourceEl.classList && sourceEl.classList.contains('gp-locate-go') && +sourceEl.getAttribute('data-gp-locate-line') === line) {
+    target = sourceEl;
+  }
+  const byLine = (i) => {
+    const hit = card.querySelector('.ev-cb[data-line="' + i + '"], .ev-md-edit[data-line="' + i + '"]');
+    if (!hit) return null;
+    return hit.closest('.ev-md-check, li, p, tr, blockquote, .md-unit') || hit;
+  };
+  const byText = (i) => {
+    const txt = calLocatePlain(lines[i]);
+    if (!txt) return null;
+    const cands = Array.prototype.slice.call(card.querySelectorAll('.ev-md-check, li, p, h1, h2, h3, tr, blockquote, .md-unit'));
+    return cands.find((n) => calLocatePlain(n.textContent) === txt) ||
+      cands.find((n) => txt.length >= 4 && calLocatePlain(n.textContent).indexOf(txt) >= 0) || null;
+  };
+  if (!target) {
+    for (let i = line0; i >= 0 && !target; i -= 1) target = byLine(i) || byText(i);
+  }
+  if (!target) {
+    for (let i = line0 + 1; i < lines.length && !target; i += 1) target = byLine(i) || byText(i);
+  }
+  target = target || card;
+  const scrollEl = target.closest ? (target.closest('.ev-md-check, li, p, tr, blockquote, .md-unit') || target) : target;
+  if (scrollEl && typeof scrollEl.scrollIntoView === 'function') scrollEl.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+  calLocateFlash(target);
+}
+if (typeof window !== 'undefined' && !window.__calLocateBound) {
+  window.__calLocateBound = true;
+  document.addEventListener('click', function (e) {
+    const go = e.target && e.target.closest && e.target.closest('.gp-locate-go[data-gp-locate-title]');
+    if (!go) return;
+    e.preventDefault();
+    e.stopPropagation();
+    calLocateByFields({
+      title: String(go.getAttribute('data-gp-locate-title') || '').trim(),
+      date: String(go.getAttribute('data-gp-locate-date') || '').trim(),
+      line: Number(go.getAttribute('data-gp-locate-line'))
+    }, go);
+  }, true);
+}
 // ===== 🆕 2026-11-24：{whereuse TERM} 位置清单「定位」→ LITE 就地滚动到该事件/行 =====
 //   LITE 是单页应用、没有便利贴窗与返回栈 → 只做定位与闪烁（桌面端则复用内容定位小盒子的返回机制）。
 function calWhereuseNav(hit) {

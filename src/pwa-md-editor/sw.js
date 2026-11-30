@@ -680,7 +680,9 @@
 //       五处 ?v 刷为 lite-drawer-reset-20261130，APP_VERSION/manifest 1.10.111→1.10.112。
 // v301：属性抽屉加「文本中的指令」显示区与「保存设定」按钮；LITE 写回编辑缓冲仍需按保存落盘。
 //       五处 ?v 刷为 lite-drawer-save-20261130，APP_VERSION/manifest 1.10.112→1.10.113。
-const CACHE_NAME = 'md-editor-lite-v301';
+// v302：新增 {locate STICKY/DATE/LINE} 手动定位花刮号；三端共用解析/渲染口径，LITE 就地定位。calendar-editor.js/style.css 改，
+//       五处 ?v 刷为 lite-gp-locate-20261130，APP_VERSION/manifest 1.10.113→1.10.114。
+const CACHE_NAME = 'md-editor-lite-v302';
 const ASSETS = [
   './',
   './index.html',

@@ -826,6 +826,8 @@ body {
 /* 命中关键字反白（reverse）：前景/背景对调，覆盖 <mark> 预设黄底 */
 .gp-whereuse-hit { padding: 0 .15em; border-radius: .2em; background: var(--gp-fg, var(--note-fg, var(--cal-sticky-fg, var(--ev-text, #333)))); color: var(--gp-bg, var(--note-bg, var(--cal-sticky-bg, var(--ev-card, #fff)))); }
 .gp-whereuse-go { flex: 0 0 auto; margin-left: auto; padding: .1em .55em; font-size: .8em; cursor: pointer; border: 1px solid var(--gp-border, currentColor); border-radius: .4em; background: var(--gp-bg, var(--ev-card, #fff)); color: inherit; }
+.gp-locate-go { display: inline-flex; align-items: center; margin: .1em .2em; padding: .1em .55em; font-size: .82em; cursor: pointer; border: 1px solid var(--gp-border, currentColor); border-radius: .4em; background: var(--gp-bg, var(--ev-card, #fff)); color: inherit; }
+.gp-locate-go:hover { filter: brightness(1.06); }
 .gp-name-list-empty { font-size: .85em; line-height: 1.4; color: var(--ev-muted, #888); }
 .gp-name-list-empty code { font-family: ui-monospace, Menlo, Consolas, monospace; }
 .gp-include-missing { font-size: .85em; line-height: 1.5; color: var(--ev-muted, #888); font-style: italic; }

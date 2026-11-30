@@ -1414,7 +1414,7 @@ ipcMain.handle('sticky-note-menu-close-result', (event, payload) => {
 //   「下拉清单点名称」「新建便利贴后跳到新贴」共用这一处（唯一入口，避免两套显示逻辑漂移）
 //   focusUnit：🆕 主窗右击某笔小事件(群)后「跳转到便利贴」顺带要滚动定位+闪烁的目标单元描述。
 //   restoreScrollTop：🆕 返回时还原「点击名称引用当时」的滚动位置（翻页走 show-page，分体走独立 IPC）。
-function showStickyNoteAt(key, idx, focusUnit, restoreScrollTop) {
+function showStickyNoteAt(key, idx, focusUnit, restoreScrollTop, opts) {
   const i = +idx || 0;
   if (typeof key !== 'string' || !key) return false;
   let win;
@@ -1438,10 +1438,14 @@ function showStickyNoteAt(key, idx, focusUnit, restoreScrollTop) {
     win = stickyNoteWindows.get(noteWinId(key, i));
     if (!win || win.isDestroyed()) return false;
   }
-  if (win.isMinimized()) win.restore();
-  win.show();
-  win.moveTop();
-  win.focus();
+  // ★ noFocus：{locate} 这类双向定位只需要便利贴同步定位/闪烁，不能抢走发起端焦点。
+  //   ⛔ 不改这里的 show/focus 会让主窗点 locate 后焦点跳到便利贴（与用户要求相反）。
+  if (!(opts && opts.noFocus)) {
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.moveTop();
+    win.focus();
+  }
   // 🆕 分体模式：翻页走 show-page payload，分体走独立 IPC（窗口已 show，内容多半已渲染；
   //    若刚新建还在 loadFile，等 did-finish-load 再发，renderer 会暂存早到请求）。
   // ★ 2026-11-28：⛔翻页模式绝不能再用独立 IPC 发 focusUnit！
@@ -1467,7 +1471,7 @@ function showStickyNoteAt(key, idx, focusUnit, restoreScrollTop) {
 }
 ipcMain.handle('focus-sticky-note', (event, arg) => {
   if (!arg || typeof arg.key !== 'string') return { success: false };
-  return { success: showStickyNoteAt(arg.key, +arg.idx || 0, arg.focusUnit) };
+  return { success: showStickyNoteAt(arg.key, +arg.idx || 0, arg.focusUnit, undefined, arg) };
 });
 // 建完便利贴立刻「翻到那一页」：sync（更新 stickyNoteOrder）与 create-result（回包）是两条 IPC，
 //   同一渲染端保序，理论上 sync 先到；但翻页窗的重绘是异步的，且清单偶尔还在路上 →
@@ -2336,8 +2340,23 @@ ipcMain.handle('wake-main-from-note', (e, arg) => {
     : act === 'gp-name-jump' ? 'gp-name-ref-jump'
     : isTermJump ? 'gp-term-ref-jump'
     : act === 'gp-whereuse-jump' ? 'gp-whereuse-jump'
+    : act === 'gp-locate-jump' ? 'gp-locate-jump'
     : 'open-sticky-event';
   const notifySticky = () => {
+    // 🆕 2026-11-30：{locate} 是跳转层定位——主窗先记「点击前来源」入返回栈，再按三栏定位目标。
+    //   ⛔ 不写目标手动定位点，避免 combo button 多一个不该出现的 📍。
+    if (channel === 'gp-locate-jump') {
+      win.webContents.send(channel, {
+        fields: (arg && arg.fields && typeof arg.fields === 'object') ? arg.fields : null,
+        fromKey: (arg && typeof arg.key === 'string') ? arg.key : '',
+        fromIdx: +((arg && arg.idx) || 0) || 0,
+        fromScrollTop: (arg && typeof arg.scrollTop === 'number' && isFinite(arg.scrollTop)) ? Math.max(0, arg.scrollTop) : 0,
+        fromLabel: (arg && typeof arg.label === 'string') ? arg.label.slice(0, 80) : '',
+        fromLocalUnit: (arg && arg.localUnit) ? arg.localUnit : null,
+        fromLocate: gpLocateFields(arg)
+      });
+      return;
+    }
     // 🆕 2026-11-24：{whereuse} 定位直接带命中位置数据（uid + 事件内锚点），不靠名称索引。
     //   来源仍是便利贴 key/idx + 点击当时滚动位置，供返回清单还原。
     if (channel === 'gp-whereuse-jump') {
@@ -2403,7 +2422,7 @@ ipcMain.handle('wake-main-from-note', (e, arg) => {
   // ★ 手动定位点的 action='scroll' 也要过就绪门：主窗刚被便利贴唤起时，
   //    did-finish-load 不等于 init() 已读入 calendar.md，此时送 scroll-sticky-event
   //    会在空 taskText 上查不到 uid → 主窗毫不动弹（用户回报）。
-  if ((channel === 'gp-name-ref-jump' || channel === 'gp-whereuse-jump' || channel === 'scroll-sticky-event') && stickyCalendarReadyWindowId !== win.webContents.id) {
+  if ((channel === 'gp-name-ref-jump' || channel === 'gp-whereuse-jump' || channel === 'gp-locate-jump' || channel === 'scroll-sticky-event') && stickyCalendarReadyWindowId !== win.webContents.id) {
     const pending = {
       webContentsId: win.webContents.id,
       sent: false,

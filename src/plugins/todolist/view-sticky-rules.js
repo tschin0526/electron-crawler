@@ -769,6 +769,39 @@
   }
   const GP_INCLUDE_RE_ANY = /\{include\s[^}]*\}/i;
   const GP_INCLUDE_RE_ONE = /\{include\s[^}]*\}/gi;
+  // 🆕 2026-11-30：{locate} 手动定位花刮号指令（与桌面 tl / LITE cal 同口径）。
+  const GP_LOCATE_RE_ANY = /\{locate\s+[^}]*\}/i;
+  const GP_LOCATE_RE_ONE = /\{locate\s+[^}]*\}/gi;
+  function gpLocateParam(s, keys) {
+    const src = String(s == null ? '' : s);
+    const names = (Array.isArray(keys) ? keys : [keys]).map((k) => String(k || '')).filter(Boolean).join('|');
+    if (!names) return '';
+    const m = src.match(new RegExp('(?:^|\\s)(?:' + names + ')\\s*=\\s*(?:"([^"\\n]*)"|\'([^\'\\n]*)\'|“([^”\\n]*)”|‘([^’\\n]*)’|([^\\s}]+))', 'i'));
+    if (!m) return '';
+    for (let i = 1; i < m.length; i += 1) if (m[i] != null) return String(m[i]).trim();
+    return '';
+  }
+  function gpParseLocateToken(token) {
+    const s = String(token == null ? '' : token);
+    const lineRaw = gpLocateParam(s, ['LINE', 'ROW']);
+    const line = /^\d+$/.test(lineRaw) ? +lineRaw : 0;
+    return { title: gpLocateParam(s, ['STICKY']), date: gpLocateParam(s, ['DATE']), line: line, directive: s };
+  }
+  function gpLocateChipHtml(p, D) {
+    const esc = D && typeof D.esc === 'function' ? D.esc : (v) => String(v == null ? '' : v);
+    const title = String(p && p.title || '').trim();
+    const date = String(p && p.date || '').trim();
+    const line = +((p && p.line) || 0);
+    const label = (title || '(未指定名称)') + ' · ' + (date || '(未指定日期)') + ' · 第' + (line || '?') + '行';
+    const directive = String(p && p.directive || '');
+    return '<button type="button" class="gp-locate-go"' +
+      ' data-gp-locate-title="' + esc(title) + '"' +
+      ' data-gp-locate-date="' + esc(date) + '"' +
+      ' data-gp-locate-line="' + (line || '') + '"' +
+      ' data-gp-locate-directive="' + esc(directive) + '"' +
+      ' title="按手动定位逻辑定位：' + esc(label) + '">' +
+      '\u2316 定位：' + esc(label) + '</button>';
+  }
   // 2026-11-18：名称类恢复兼容读取；写回仍统一输出 NAME="X"。
   function gpQuotedVal(raw) {
     const s = String(raw == null ? '' : raw).trim();
@@ -1425,7 +1458,8 @@
     const hasWhereuse = GP_WHEREUSE_RE_ANY.test(String(rawText || ''));
     const hasWhereuseName = GP_WHEREUSE_NAME_RE_ANY.test(String(rawText || ''));
     const hasWhereuseText = GP_WHEREUSE_TEXT_RE_ANY.test(String(rawText || ''));
-    if (!hasList && !hasPmenu && !hasTermList && !hasWhereuse && !hasWhereuseName && !hasWhereuseText && !GP_INCLUDE_RE_ANY.test(rawText)) return renderText(rawText);
+    const hasLocate = GP_LOCATE_RE_ANY.test(String(rawText || ''));
+    if (!hasList && !hasPmenu && !hasTermList && !hasWhereuse && !hasWhereuseName && !hasWhereuseText && !hasLocate && !GP_INCLUDE_RE_ANY.test(rawText)) return renderText(rawText);
     // 占位符用普通 ASCII（真 renderer 剥 NUL 控制字符 → 裸露标记、注入失败）；%%TLINC_n_ZZ%% 真引擎验证可原样穿过。
     let seq = 0;
     const ph = new Map();
@@ -1495,10 +1529,19 @@
         return tok;
       });
     }
+    if (hasLocate) {
+      prepared = String(prepared).replace(GP_LOCATE_RE_ONE, (m) => {
+        const p = gpParseLocateToken(m);
+        const tok = '%%GPLOC_' + (seq++) + '_ZZ%%';
+        ph.set(tok, Object.assign({ isLocate: true }, p));
+        return tok;
+      });
+    }
     let out = renderText(prepared);
     const whereuseHits = {};
     ph.forEach((v, tok) => {
-      const box = v.isWhereuseText ? gpGpWhereuseBoxHtml(v.text, v.hits, v.showCount, v.directive, v.folded, v.showDirective, v.boxNo, D, 'TEXT')
+      const box = v.isLocate ? gpLocateChipHtml(v, D)
+        : v.isWhereuseText ? gpGpWhereuseBoxHtml(v.text, v.hits, v.showCount, v.directive, v.folded, v.showDirective, v.boxNo, D, 'TEXT')
         : v.isWhereuseName ? gpGpWhereuseBoxHtml(v.name, v.hits, v.showCount, v.directive, v.folded, v.showDirective, v.boxNo, D, 'NAME')
         : v.isWhereuse ? gpGpWhereuseBoxHtml(v.term, v.hits, v.showCount, v.directive, v.folded, v.showDirective, v.boxNo, D)
         : v.isPmenu ? gpPmenuBoxHtml(v.directive, v.folded, v.pattern, D, v.kind, v.all, v.showDirective)
