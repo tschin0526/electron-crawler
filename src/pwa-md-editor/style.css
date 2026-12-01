@@ -2550,17 +2550,34 @@ table.md-tg-table { width: 100%; border-collapse: collapse; }
   position: absolute; top: -8px; right: 8px; min-width: 16px; height: 16px; padding: 0 4px;
   border-radius: 9px; background: var(--gold); color: #3b2a00; font-size: 10px; line-height: 16px; text-align: center;
 }
-.cal-return-badge-manual { right: -10px; top: -11px; background: #c0392b; color: #fff; }
+.cal-return-badge-manual { right: -34px; top: -11px; background: #c0392b; color: #fff; }
 .cal-return-list {
   display: none; flex-direction: column; gap: 3px; min-width: 240px; max-width: min(86vw, 360px);
   max-height: 45vh; overflow: auto; padding: 6px; border: 1px solid var(--gold); border-radius: 10px;
   background: var(--bg-secondary); color: var(--text); box-shadow: 0 8px 26px rgba(0,0,0,.24);
 }
 .cal-return-empty { padding: 8px 6px; color: var(--text-secondary); font-size: 11px; }
-.cal-return-item { display: grid; grid-template-columns: 24px minmax(0,1fr) auto; align-items: center; gap: 4px; padding: 4px 2px; border-bottom: 1px solid var(--border); }
+.cal-return-item {
+  display: grid; grid-template-columns: 24px minmax(0,1fr) auto; align-items: center; gap: 4px;
+  width: 100%; padding: 4px 2px; border: 0; border-bottom: 1px solid var(--border);
+  background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
 .cal-return-item:last-child { border-bottom: 0; }
-.cal-return-go { border: 0; border-radius: 5px; background: transparent; color: var(--gold); cursor: pointer; font-size: 14px; padding: 3px; }
-.cal-return-go:hover { background: rgba(212,175,55,.2); }
+.cal-return-item:hover { background: rgba(212,175,55,.12); }
+.cal-return-item.is-manual { background: rgba(212,175,55,.08); }
+.cal-return-item.is-manual:hover { background: rgba(212,175,55,.18); }
+.cal-return-go {
+  flex: 0 0 auto; min-width: 20px; height: 20px; display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid var(--gold); border-radius: 999px; background: transparent; color: var(--gold);
+  font-size: 11px; line-height: 1; padding: 0;
+}
+.cal-return-item.is-manual .cal-return-go { border-color: #c0392b; color: #c0392b; background: rgba(192,57,43,.08); }
+.cal-return-src-tag, .cal-return-manual-tag {
+  display: inline-block; margin-right: 3px; padding: 0 5px;
+  border: 1px solid rgba(212,175,55,.55); border-radius: 999px; color: var(--gold);
+  font-size: 10px; line-height: 1.5;
+}
+.cal-return-manual-tag { margin-left: 2px; margin-right: 0; }
 .cal-return-item-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 .cal-return-item-where { grid-column: 2 / 4; color: var(--text-secondary); font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cal-return-del { grid-column: 3; grid-row: 1; cursor: pointer; color: #c0392b; padding: 0 4px; }
@@ -2573,5 +2590,5 @@ table.md-tg-table { width: 100%; border-collapse: collapse; }
   .cal-return-btn { font-size: 11px; padding-left: 10px; }
   .cal-return-btn, .cal-return-mark-btn, .cal-return-list-btn { padding-top: 6px; padding-bottom: 6px; }
   .cal-return-badge { right: 5px; }
-  .cal-return-badge-manual { right: -7px; }
+  .cal-return-badge-manual { right: -32px; }
 }

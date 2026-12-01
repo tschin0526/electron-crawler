@@ -707,7 +707,20 @@
 // v312：返回点来源行号不再取 DOM 前一个带行号元素，改为按 data-gp-locate-directive /
 //       {whereuse ...} 指令原文在 note.notes 中精确反查 1-based 行，消除「返回偏上几行」。
 //       五处 ?v 刷为 lite-return-source-20261201，APP_VERSION/manifest 1.10.123→1.10.124。
-const CACHE_NAME = 'md-editor-lite-v312';
+// v313：右下角 combo 的手动定位点角标移到 + 按钮上方，与返回点角标水平分离，避免两个数字互相遮挡。
+//       五处 ?v 刷为 lite-badge-sep-20261201，APP_VERSION/manifest 1.10.124→1.10.125。
+// v314：返回清单按桌面口径用徽标区分——返回点显示连续编号，手动点显示图钉 +「手動」标签与来源胶囊。
+//       五处 ?v 刷为 lite-return-list-badge-20261201，APP_VERSION/manifest 1.10.125→1.10.126。
+// v315：返回清单整行可点击（桌面 gp-return-list-row 同口径），不再只认徽标按钮；✕ 删除仍优先且不触发返回。
+//       五处 ?v 刷为 lite-return-row-click-20261201，APP_VERSION/manifest 1.10.126→1.10.127。
+// v316：返回目标行按记录行号精确命中围栏内 {locate} 指令 chip（对齐桌面 tl/noteGpBoxAnchorForLine），
+//       ⛔不再因指令行无 data-line 而回退到上一个有行号的行（实测 180→175）。
+//       五处 ?v 刷为 lite-locate-target-line-20261201，APP_VERSION/manifest 1.10.127→1.10.128。
+// v317：v316 的序号推断在便利贴可编辑分支失效（.md-unit-edit 无 data-start/data-end），
+//       越界后走原文兜底误命中第192行。改为渲染时把指令自身行号写成 data-gp-src-line，
+//       返回时直接按行号命中 chip；可编辑分支同步补 data-start/data-end。
+//       五处 ?v 刷为 lite-locate-src-line-20261201，APP_VERSION/manifest 1.10.128→1.10.129。
+const CACHE_NAME = 'md-editor-lite-v317';
 const ASSETS = [
   './',
   './index.html',

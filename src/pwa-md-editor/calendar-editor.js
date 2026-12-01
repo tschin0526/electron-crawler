@@ -2060,8 +2060,9 @@ function calGpIncludeBoxHtml(raw, name, showLabel, directive, showDirective, fol
     '<div class="gp-include-body">' + html + '</div></fieldset>';
 }
 // 包装整个 notes 渲染链：renderMarkdown 之前把 {include} token 换成占位符，渲染完成后再注入 box HTML（杜绝二次 render 拆散结构）。
-function calRenderWithIncludes(text, index) {
+function calRenderWithIncludes(text, index, baseLine) {
   const srcText = String(text == null ? '' : text);
+  const locateBaseLine = Number(baseLine) || 0;   // ★ v317：本块首行在整份 notes 里的 0-based 行号
   const hasList = CAL_LIST_RE_ANY.test(srcText);
   const hasPmenu = CAL_PMENU_RE_ANY.test(srcText);
   const hasTermList = CAL_TERM_LIST_RE_ANY.test(srcText);
@@ -2130,7 +2131,7 @@ function calRenderWithIncludes(text, index) {
       const tok = '%%GPLOC_' + (seq++) + '_ZZ%%';
       ph.set(tok, Object.assign({ isLocate: true }, p));
       return tok;
-    });
+    }, locateBaseLine);
   }
   let html = renderMarkdown(calRenderNameRefs(calRenderTermDefs(calRenderNoteMarkersLines(prepared))));
   const whereuseHits = {};
@@ -2209,7 +2210,7 @@ function calTaskLineWithIncludes(line, index, uid, i, canEdit, opts) {
       const tok = '%%GPLOC_' + (seq++) + '_ZZ%%';
       ph.set(tok, Object.assign({ isLocate: true }, p));
       return tok;
-    });
+    }, i);
   }
   let html = calNoteCheckLineHtml(prepared, uid, i, canEdit, opts);
   const whereuseHits = {};
@@ -2740,9 +2741,14 @@ function calParseLocateToken(token) {
   const line = /^\d+$/.test(lineRaw) ? +lineRaw : 0;
   return { title: calLocateParam(s, ['STICKY']), date: calLocateParam(s, ['DATE']), line: line, directive: s };
 }
-function calExpandGpLocates(text, renderInsert) {
-  return String(text == null ? '' : text).replace(CAL_LOCATE_RE_ONE, (m) => {
+function calExpandGpLocates(text, renderInsert, baseLine) {
+  const src = String(text == null ? '' : text);
+  const base = Number(baseLine) || 0;
+  return src.replace(CAL_LOCATE_RE_ONE, (m, offset) => {
     const p = calParseLocateToken(m);
+    // ★ v317：把「这条 locate 指令自身在第几行」随渲染写进 chip。
+    //   offset 是 replace 回调里的原文偏移；token 替换不产生换行，行数不会漂移。
+    p.srcLine = base + src.slice(0, offset).split('\n').length - 1;   // 0-based
     return String(renderInsert(p));
   });
 }
@@ -2752,10 +2758,13 @@ function calGpLocateChipHtml(p) {
   const line = +((p && p.line) || 0);
   const label = (title || '(未指定名称)') + ' · ' + (date || '(未指定日期)') + ' · 第' + (line || '?') + '行';
   const directive = String(p && p.directive || '');
+  const srcLine = Number(p && p.srcLine);
   return '<button type="button" class="gp-locate-go"' +
     ' data-gp-locate-title="' + escapeHtml(title) + '"' +
     ' data-gp-locate-date="' + escapeHtml(date) + '"' +
     ' data-gp-locate-line="' + (line || '') + '"' +
+    // ★ srcLine 是「指令所在行」(1-based)，和 data-gp-locate-line「跳转目标行」完全不同，别混用。
+    ' data-gp-src-line="' + (Number.isFinite(srcLine) && srcLine >= 0 ? (srcLine + 1) : '') + '"' +
     ' data-gp-locate-directive="' + escapeHtml(directive) + '"' +
     ' title="按手动定位逻辑定位：' + escapeHtml(label) + '">' +
     '\u2316 定位：' + escapeHtml(label) + '</button>';
@@ -3484,18 +3493,18 @@ function calRenderNotes(notes, uid, forceEditable) {
     const seqByLine = new Map();
     allBlocks.forEach((b, idx) => { seqByLine.set(b.start, idx + 1); });
     const display = calNotesWithChecks(calStripGpMarkers(raw), uid, false, roDot ? { roDot: true, seqByLine: seqByLine } : undefined);
-    const renderChunk = (s) => calRenderWithIncludes(s, gpIncludeIndex);
+    const renderChunk = (s, base) => calRenderWithIncludes(s, gpIncludeIndex, base);
     const wrapBlocks = roDot ? allBlocks : allBlocks.filter((b) => b.type === 'gp' || b.type === 'hr');
     if (!wrapBlocks.length) return renderChunk(display);
     const dLines = display.split('\n');
     let out = '', cursor = 0;
     wrapBlocks.forEach((b) => {
-      if (cursor < b.start) out += renderChunk(dLines.slice(cursor, b.start).join('\n'));
+      if (cursor < b.start) out += renderChunk(dLines.slice(cursor, b.start).join('\n'), cursor);
       const isGp = b.type === 'gp';
       const chunkRaw = dLines.slice(b.start, b.end + 1).join('\n');
       // task 行沿用 calNotesWithChecks 已挂好的行内 roDot，不再套 .md-unit（与 canEdit 分支同构）。
       if (b.type === 'task') {
-        out += renderChunk(chunkRaw);
+        out += renderChunk(chunkRaw, b.start);
         cursor = b.end + 1;
         return;
       }
@@ -3517,10 +3526,10 @@ function calRenderNotes(notes, uid, forceEditable) {
         (isGp && b.railStyle ? ' data-gp-rail="' + b.railStyle + '"' : '') +
         (isGp && b.name ? ' data-gp-name="' + escapeHtml(b.name) + '"' : '') +
         (isGp && b.termName ? ' data-gp-term="' + escapeHtml(b.termName) + '"' : '') +
-        (isGp ? calGpInlineStyle(b) : '') + '>' + roBtn + renderChunk(chunkHtml) + '</div>';
+        (isGp ? calGpInlineStyle(b) : '') + '>' + roBtn + renderChunk(chunkHtml, b.start) + '</div>';
       cursor = b.end + 1;
     });
-    if (cursor < dLines.length) out += renderChunk(dLines.slice(cursor).join('\n'));
+    if (cursor < dLines.length) out += renderChunk(dLines.slice(cursor).join('\n'), cursor);
     return out;
   }
   const lines = raw.split('\n');
@@ -3561,9 +3570,12 @@ function calRenderNotes(notes, uid, forceEditable) {
       (b.type === 'gp' && b.termName ? ' data-gp-term="' + escapeHtml(b.termName) + '"' : '') +
       gpStyle + '>' + gpBadges + '<button type="button" class="md-unit-edit' + (b.type === 'hr' ? ' gp-edit-hr' : '') + '"' +
       (seq ? ' data-gp-seq="' + seq + '" style="counter-set: gp-edit-item ' + (seq - 1) + '"' : '') +
+      // ★ v317：可编辑分支过去只在 onclick 参数里带 b.start/b.end，没有属性；
+      //   calGpBoxAnchorForLine 找不到 .md-unit-edit[data-start][data-end] 就退化成整张贴扫描 → 闪错行。
+      ' data-start="' + b.start + '" data-end="' + b.end + '" data-type="' + b.type + '"' +
       ' title="編輯' + calMdUnitTypeName(b.type) + '" onclick="calOpenEditBlockDialog(event,\'' + escapeHtml(uid) +
       '\',' + b.start + ',' + b.end + ',\'' + b.type + '\')">' + seqText + '✎</button>' +
-      calRenderWithIncludes(prepared, gpIncludeIndex) + '</div>';
+      calRenderWithIncludes(prepared, gpIncludeIndex, b.start) + '</div>';
   });
   return out;
 }
@@ -7574,6 +7586,60 @@ function calLocateFlash(target) {
   target.classList.add('cal-jump-flash');
   setTimeout(() => target.classList.remove('cal-jump-flash'), 5200);
 }
+// ★ 2026-12-01 v316：对齐桌面 tlGpBoxAnchorForLine / noteGpBoxAnchorForLine。
+//   {locate}/{whereuse}/{list}/{pmenu}/{include} 等花刮号指令渲染成结果 chip/box，原文行没有
+//   行级 data-line，box 的 textContent 又被展开结果污染。必须按「行号所属围栏 + 指令出现序号」
+//   精确命中结果框；序号对不上再用 data-gp-locate-directive / .gp-include-directive 原文兜底。
+//   ⛔ 不能靠 textContent 猜，否则回退到上一个有行号的行（用户实测目标180→175）。
+function calGpBoxAnchorForLine(root, line, lines) {
+  if (!root || !Array.isArray(lines) || !Number.isFinite(+line)) return null;
+  const n = +line;
+  const raw = String(lines[n] == null ? '' : lines[n]);
+  // 纯围栏标记行 → 选行号区间最紧的那层围栏整块。
+  if (new RegExp('^\\s*\\x7b\\/?gp[A-Za-z0-9_]*(?:\\|[^\\x7b\\x7d]*)?\\x7d\\s*$').test(raw)) {
+    const btns = root.querySelectorAll('.md-unit-edit[data-start][data-end]');
+    let hit = null, span = Infinity;
+    for (let i = 0; i < btns.length; i += 1) {
+      const s = +btns[i].getAttribute('data-start'), e = +btns[i].getAttribute('data-end');
+      if (Number.isFinite(s) && Number.isFinite(e) && s <= n && n <= e && (e - s) < span) {
+        hit = btns[i]; span = e - s;
+      }
+    }
+    return hit ? (hit.closest('.md-unit') || hit) : null;
+  }
+  const dirRe = new RegExp('\\x7b(?:include|whereuse|list|pmenu|locate)\\b[^\\x7d]*\\x7d', 'gi');
+  const own = raw.match(dirRe);
+  if (!own || !own.length) return null;
+  let scope = root, start = 0, span = Infinity;
+  // ★ 行号在 .md-unit-edit 按钮上，不在 .md-unit 容器上（项目铁律）；必须从按钮反查容器。
+  const btns = root.querySelectorAll('.md-unit-edit[data-start][data-end]');
+  for (let i = 0; i < btns.length; i += 1) {
+    const s = +btns[i].getAttribute('data-start'), e = +btns[i].getAttribute('data-end');
+    if (Number.isFinite(s) && Number.isFinite(e) && s <= n && n <= e && (e - s) < span) {
+      scope = btns[i].closest('.md-unit') || root; start = s; span = e - s;
+    }
+  }
+  const boxes = Array.prototype.slice.call(scope.querySelectorAll('.gp-include-box, .gp-locate-go'));
+  if (!boxes.length) return null;
+  let before = 0;
+  for (let i = start; i <= n; i += 1) {
+    const ms = String(lines[i] == null ? '' : lines[i]).match(dirRe);
+    if (ms) before += ms.length;
+  }
+  const idx = before - own.length;
+  if (idx >= 0 && idx < boxes.length) return boxes[idx];
+  // 原文兜底：同一份备注里同名指令可能重复，序号失效时用指令原文精确定位。
+  const norm = (s) => String(s == null ? '' : s)
+    .replace(/[“”]/g, '"').replace(/[‘’]/g, "'").replace(/\s+/g, ' ').trim();
+  const want = norm(own[0]);
+  for (let i = 0; i < boxes.length; i += 1) {
+    const d = boxes[i].querySelector('.gp-include-directive');
+    const rawDir = d ? d.textContent : (boxes[i].getAttribute('data-gp-locate-directive') || '');
+    if (rawDir && norm(rawDir) === want) return boxes[i];
+  }
+  // 序号与原文都对不上 → 宁可交给回退链，也⛔不闪一个不相干的框。
+  return null;
+}
 function calLocateByFields(fields, sourceEl, retried, opts) {
   opts = opts || {};
   const scope = opts.scope || calReturnScope();
@@ -7671,8 +7737,20 @@ function calLocateByFields(fields, sourceEl, retried, opts) {
     return cands.find((n) => calLocatePlain(n.textContent) === txt) ||
       cands.find((n) => txt.length >= 4 && calLocatePlain(n.textContent).indexOf(txt) >= 0) || null;
   };
+  // ★ v317：chip 渲染时已把「指令自身行号」写成 data-gp-src-line（1-based），这是最权威的锚点，
+  //   完全不需要靠指令序号/原文去猜。⛔ data-gp-locate-line 是「跳转目标行」，两者不可混用。
+  const bySrcLine = (i) => {
+    const n = i + 1;
+    return card.querySelector('.gp-locate-go[data-gp-src-line="' + n + '"]') ||
+      card.querySelector('.gp-include-box[data-gp-src-line="' + n + '"]');
+  };
+  // ★ 先精确消费记录行本身。顺序＝行级 data-line → 渲染时写入的指令行 → 围栏指令锚点 → 原文文字。
+  //   v316 只做到围栏序号推断：便利贴可编辑分支没有 data-start/data-end，scope 退化为整张贴，
+  //   序号越界后走原文兜底命中了第 192 行（用户实测 180 → 192）。现在优先用写入的行号。
+  if (!target) target = byLine(line0) || bySrcLine(line0) || calGpBoxAnchorForLine(card, line0, lines) || byText(line0);
+  // 精确行完全无锚点时才谨慎向上/向下回退（保留旧行为，免得轻微行号漂移全部失败）。
   if (!target) {
-    for (let i = line0; i >= 0 && !target; i -= 1) target = byLine(i) || byText(i);
+    for (let i = line0 - 1; i >= 0 && !target; i -= 1) target = byLine(i) || byText(i);
   }
   if (!target) {
     for (let i = line0 + 1; i < lines.length && !target; i += 1) target = byLine(i) || byText(i);
@@ -8032,9 +8110,10 @@ function calReturnEnsureDock() {
       calReturnSync();
       return;
     }
-    const go = e.target.closest && e.target.closest('.cal-return-go');
-    if (!go) return;
-    const token = +go.getAttribute('data-token') || 0;
+    // ★ 与桌面 gp-return-list-row 同口径：整行都能点，不只徽标。
+    const row = e.target.closest && e.target.closest('.cal-return-item[data-token]');
+    if (!row) return;
+    const token = +row.getAttribute('data-token') || 0;
     const st = CAL_RETURN_STORE[calReturnScope()];
     const ji = st.jump.findIndex((x) => x.token === token);
     let entry = null;
@@ -8055,13 +8134,20 @@ function calReturnRenderList(scope) {
     list.innerHTML = '<div class="cal-return-empty">尚無定位點；點 ＋ 可把目前位置加入。</div>';
     return;
   }
+  // ★ 与桌面 tl/noteGpReturnRenderPanel 同口径：返回点显示连续编号，手动点显示图钉 + 「手動」标签。
+  const srcTag = (s) => String(s).replace(/^(便利貼|便利贴|主窗)(?=[「\s])/, (m) =>
+    '<span class="cal-return-src-tag">' + m + '</span>');
   list.innerHTML = rows.map((r) => {
     const f = r.e.locate || {};
     const safe = escapeHtml(r.e.label || f.title || '定位點');
+    const label = srcTag(safe) + (r.manual ? ' <span class="cal-return-manual-tag">手動</span>' : '');
     const where = escapeHtml(String(f.title || '') + ' · ' + String(f.date || '') + ' · 第 ' + (+f.line || 1) + ' 行');
     const del = r.manual ? '<span class="cal-return-del" data-token="' + r.e.token + '" title="刪除此手動定位點">✕</span>' : '';
-    return '<div class="cal-return-item"><button type="button" class="cal-return-go" data-token="' + r.e.token + '">⌕</button>' +
-      '<span class="cal-return-item-label">' + safe + '</span><span class="cal-return-item-where">' + where + '</span>' + del + '</div>';
+    const badge = r.manual ? '\u{1F4CD}' : String(r.idx);
+    return '<button type="button" class="cal-return-item' + (r.manual ? ' is-manual' : '') + '"' +
+      ' data-token="' + r.e.token + '" title="' + (r.manual ? '返回此手動定位點' : '返回此定位點') + '">' +
+      '<span class="cal-return-go">' + badge + '</span>' +
+      '<span class="cal-return-item-label">' + label + '</span><span class="cal-return-item-where">' + where + '</span>' + del + '</button>';
   }).join('');
 }
 function calReturnSync() {
