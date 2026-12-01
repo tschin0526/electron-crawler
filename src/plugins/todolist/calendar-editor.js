@@ -3525,7 +3525,8 @@
             (isGp && b.railStyle ? ' data-gp-rail="' + b.railStyle + '"' : '') +
             (isGp && b.name ? ' data-gp-name="' + tlEscapeHtml(b.name) + '"' : '') +
             (isGp && b.termName ? ' data-gp-term="' + tlEscapeHtml(b.termName) + '"' : '') +
-            (isGp ? tlGpInlineStyle(b) + tlGpBadgesHtml(b) : '') + '>' + roBtn +
+            (isGp ? tlGpInlineStyle(b) : '') + '>' +
+            (isGp ? tlGpBadgesHtml(b) : '') + roBtn +
             renderChunk(isGp ? tlSeparateGpHorizontalRules(chunkHtml) : chunkHtml) + '</div>';
           cursor = b.end + 1;
         });

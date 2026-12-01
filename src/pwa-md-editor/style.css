@@ -1691,11 +1691,13 @@ body {
   font-size: 14px;
   opacity: 0;
   transition: all 0.3s ease;
-  z-index: 1000;
-  white-space: nowrap;
+  /* ★ 必须高于便利贴覆层(2500)与返回 combo(2600)，否则便利贴视图内看不到提示。 */
+  z-index: 2700;
+  white-space: normal;          /* ★ 长讯息换行，不再被 nowrap 裁掉 */
+  text-align: center;
   display: flex;
   align-items: center;
-  max-width: 92vw;
+  max-width: min(92vw, 34em);
   box-sizing: border-box;
 }
 
@@ -2527,3 +2529,49 @@ table.md-tg-table { width: 100%; border-collapse: collapse; }
 
 .ev-toolbar-combo-sep { height: 1px; margin: 5px 2px; background: var(--border); }
 .ev-toolbar-combo-action-row { padding: 2px; }
+
+/* 🆕 2026-12-01：LITE 本地「返回原位」工具组（主窗／便利贴各一份栈，不跨视图联动）。
+   金色胶囊沿用 LITE 既有 --gold / --gold-wash tokens，层级高于便利贴覆层（2500）。 */
+.cal-return-dock {
+  position: fixed; right: max(10px, env(safe-area-inset-right)); bottom: max(10px, env(safe-area-inset-bottom));
+  z-index: 2600; display: flex; flex-direction: column; align-items: flex-end; gap: 6px;
+  font-size: 12px; line-height: 1.2;
+}
+.cal-return-combo { display: inline-flex; align-items: stretch; border: 1px solid var(--gold); border-radius: 999px; background: var(--gold-wash); box-shadow: 0 2px 10px rgba(0,0,0,.18); }
+.cal-return-btn, .cal-return-mark-btn, .cal-return-list-btn {
+  border: 0; background: transparent; color: var(--text); cursor: pointer; font: inherit; padding: 7px 10px;
+}
+.cal-return-btn { position: relative; border-radius: 999px 0 0 999px; display: inline-flex; align-items: center; gap: 4px; padding-left: 14px; }
+.cal-return-mark-btn { border-left: 1px solid var(--gold); border-right: 1px solid var(--gold); font-size: 15px; padding: 5px 10px; }
+.cal-return-list-btn { border-radius: 0 999px 999px 0; padding: 7px 11px; }
+.cal-return-btn:hover, .cal-return-mark-btn:hover, .cal-return-list-btn:hover { background: rgba(212,175,55,.24); }
+.cal-return-btn:disabled { opacity: .55; cursor: default; }
+.cal-return-badge {
+  position: absolute; top: -8px; right: 8px; min-width: 16px; height: 16px; padding: 0 4px;
+  border-radius: 9px; background: var(--gold); color: #3b2a00; font-size: 10px; line-height: 16px; text-align: center;
+}
+.cal-return-badge-manual { right: -10px; top: -11px; background: #c0392b; color: #fff; }
+.cal-return-list {
+  display: none; flex-direction: column; gap: 3px; min-width: 240px; max-width: min(86vw, 360px);
+  max-height: 45vh; overflow: auto; padding: 6px; border: 1px solid var(--gold); border-radius: 10px;
+  background: var(--bg-secondary); color: var(--text); box-shadow: 0 8px 26px rgba(0,0,0,.24);
+}
+.cal-return-empty { padding: 8px 6px; color: var(--text-secondary); font-size: 11px; }
+.cal-return-item { display: grid; grid-template-columns: 24px minmax(0,1fr) auto; align-items: center; gap: 4px; padding: 4px 2px; border-bottom: 1px solid var(--border); }
+.cal-return-item:last-child { border-bottom: 0; }
+.cal-return-go { border: 0; border-radius: 5px; background: transparent; color: var(--gold); cursor: pointer; font-size: 14px; padding: 3px; }
+.cal-return-go:hover { background: rgba(212,175,55,.2); }
+.cal-return-item-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.cal-return-item-where { grid-column: 2 / 4; color: var(--text-secondary); font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cal-return-del { grid-column: 3; grid-row: 1; cursor: pointer; color: #c0392b; padding: 0 4px; }
+.cal-return-del:hover { background: rgba(192,57,43,.14); border-radius: 4px; }
+
+/* 🆕 2026-12-01：窄屏把便利贴「翻页」列左移，给右下角返回的 combo 预留空间，避免两者重叠。
+   只改排版，不改翻页行为；宽屏维持原本居中。 */
+@media (max-width: 720px) {
+  .cal-sticky-foot { justify-content: flex-start; padding-right: 196px; }
+  .cal-return-btn { font-size: 11px; padding-left: 10px; }
+  .cal-return-btn, .cal-return-mark-btn, .cal-return-list-btn { padding-top: 6px; padding-bottom: 6px; }
+  .cal-return-badge { right: 5px; }
+  .cal-return-badge-manual { right: -7px; }
+}

@@ -690,7 +690,24 @@
 //       APP_VERSION/manifest 1.10.116→1.10.117。
 // v306：修复 {whereuse TEXT=...} 渲染时调用不存在的 calTermsFingerprint() 导致启动「讀取失敗」；改用 LITE 既有的
 //       calTermListFingerprint()；五处 ?v 刷为 lite-whereuse-text-fix-20261201，APP_VERSION/manifest 1.10.117→1.10.118。
-const CACHE_NAME = 'md-editor-lite-v306';
+// v307：LITE 本地「返回原位／手动定位点」combo——主窗与便利贴各一份栈、只在当下视图定位、不跨视图联动；
+//       找不到目标时显示明确提示引导去另一个视图。calendar-editor.js/sticky-notes.js/style.css/app.js 改，
+//       五处 ?v 刷为 lite-return-stack-20261201，APP_VERSION/manifest 1.10.118→1.10.119。
+// v308：返回工具组讯息统一改走全局轻提示 toast（.toast 提高 z-index 到便利贴之上并允许长讯息换行）；
+//       窄屏便利贴翻页列左移预留 combo 宽度，避免重叠。style.css/calendar-editor.js 改，
+//       五处 ?v 刷为 lite-toast-layout-20261201，APP_VERSION/manifest 1.10.119→1.10.120。
+// v309：修复两处 LITE 定位失效——canEdit 分支补 data-gp-name/data-gp-term（便利贴内围栏名称链接可定位）；
+//       删除 calLocateByFields 中「把定位按钮自己当目标」的错误捷径（{locate} 点击不再只闪按钮）。
+//       五处 ?v 刷为 lite-nav-fix-20261201，APP_VERSION/manifest 1.10.120→1.10.121。
+// v310：{locate} 在便利贴视图内先翻到目标那张便利贴再按行号定位（过去只在当前贴乱找相似行）；
+//       找不到目标贴时显示明确讯息。五处 ?v 刷为 lite-locate-flip-20261201，APP_VERSION/manifest 1.10.121→1.10.122。
+// v311：闪烁 class 改用 LITE 实际定义的 .cal-jump-flash（原 tl-jump-flash 无样式）；
+//       返回点来源行号按 DOM 文档序回推（locate/whereuse 按钮不再一律记第 1 行）。
+//       五处 ?v 刷为 lite-flash-return-20261201，APP_VERSION/manifest 1.10.122→1.10.123。
+// v312：返回点来源行号不再取 DOM 前一个带行号元素，改为按 data-gp-locate-directive /
+//       {whereuse ...} 指令原文在 note.notes 中精确反查 1-based 行，消除「返回偏上几行」。
+//       五处 ?v 刷为 lite-return-source-20261201，APP_VERSION/manifest 1.10.123→1.10.124。
+const CACHE_NAME = 'md-editor-lite-v312';
 const ASSETS = [
   './',
   './index.html',

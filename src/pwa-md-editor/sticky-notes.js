@@ -1235,6 +1235,7 @@ function calStickyRenderPage(target, options) {
     calStickyApplyViewSortAfterRender(bodyEl, note);
     if (options.resetScroll !== false) bodyEl.scrollTop = 0;
   }
+  if (typeof calReturnSync === 'function') calReturnSync();   // 🆕 翻页后返回 combo 仍指向便利贴作用域
   // 🆕 定位高亮：渲染模式（非編輯）下，若定位開關生效，把搜尋詞以 <mark> 標示在標題與內容
   if (calStickyLocateEffective() && !calStickyEditMode) {
     const q = calStickyGetQuery();
@@ -1722,6 +1723,7 @@ function calStickyOpen(ev) {
   overlay.style.display = 'flex';
   calStickyCloseSheet();
   calStickyRebuild();
+  if (typeof calReturnSync === 'function') calReturnSync();   // 🆕 返回工具组切到便利贴作用域
   // 指定行程：以「標題|日期|0」認領它的第一張（身分口徑同 calStickyIdentityOf）
   let idx = -1;
   if (ev) idx = calStickyPages.findIndex((n) => n.identity === calStickyIdentityOf(ev, 0));
@@ -1852,6 +1854,7 @@ function calStickyClose(skipDirtyGuard) {
   calStickySyncEditBtn();
   const overlay = calStickyEl('calStickyOverlay');
   if (overlay) overlay.style.display = 'none';
+  if (typeof calReturnSync === 'function') calReturnSync();   // 🆕 返回工具组切回主窗作用域
   calStickyCloseAddCheckMenu();
   calStickyCloseSheet();
 }

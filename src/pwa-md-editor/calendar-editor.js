@@ -1338,13 +1338,15 @@ function calQuotedVal(raw) {
 //   兼容任意成对/混搭引号与裸值（复用 calQuotedVal）；跳过代码围栏；不改底稿原文。
 function calRenderNameRefs(text) {
   let inFence = false;
-  return String(text == null ? '' : text).split('\n').map(function (line) {
+  return String(text == null ? '' : text).split('\n').map(function (line, lineIdx) {
     if (/^\s*(```|~~~)/.test(line)) { inFence = !inFence; return line; }
     if (inFence) return line;
     return line.replace(/\{NAME=([^{}\n]+)\}/g, function (m, rawVal) {
       const nm = calQuotedVal(rawVal);
       if (!nm) return m;
+      // ★ 与桌面 tlRenderNameRefs 同口径：带来源行号，返回点记「被点引用那一行」而非整块围栏。
       return '<span class="gp-name-ref" data-gp-name-ref="' + escapeHtml(nm) + '"' +
+        ' data-gp-src-line="' + lineIdx + '"' +
         ' title="围栏名称：' + escapeHtml(nm) + '"><span class="gp-brace-mark">{ }</span> ' + escapeHtml(nm) + '</span>';
     });
   }).join('\n');
@@ -2489,28 +2491,29 @@ function calExpandGpPmenus(text, renderInsert) {
 // 单一委派；与桌面共用 window.__gpPmenuBound 名称，避免引擎同时载入时重复绑定。
 // 🆕 2026-11-22：LITE 就地围栏定位（TERM/NAME 共用），等同桌面花刮号名称/术语胶囊跳转。
 //   LITE 为单页应用 → 直接滚到同页 .md-unit.is-gp[data-gp-term|data-gp-name] 并闪烁。
-function calGpNavToFence(name, kind) {
+function calGpNavToFence(name, kind, opts) {
   const nm = String(name == null ? '' : name).trim().toLowerCase();
-  if (!nm) return;
+  if (!nm) return false;
+  opts = opts || {};
+  const scope = opts.scope || calReturnScope();
   const attr = String(kind || '').toUpperCase() === 'TERM' ? 'data-gp-term' : 'data-gp-name';
   const selector = '.md-unit.is-gp[' + attr + ']';
-  const scopes = [document];
-  if (typeof elements !== 'undefined' && elements && elements.preview) scopes.unshift(elements.preview);
-  let target = null;
-  for (const scope of scopes) {
-    const found = Array.prototype.slice.call(scope.querySelectorAll(selector));
-    target = found.find((u) => String(u.getAttribute(attr) || '').trim().toLowerCase() === nm);
-    if (target) break;
-  }
+  // ★ 2026-12-01：只在「当下操作的那个视图」里找，绝不跨视图查询（便利贴不碰主窗 DOM）。
+  const root = calReturnRoot(scope);
+  const found = Array.prototype.slice.call((root && root.querySelectorAll) ? root.querySelectorAll(selector) : []);
+  const target = found.find((u) => String(u.getAttribute(attr) || '').trim().toLowerCase() === nm);
   if (!target) {
-    if (typeof showToast === 'function') showToast('当前页面找不到围栏：' + nm, 'info');
-    return;
+    calReturnMsg(scope, scope === 'sticky'
+      ? '這張便利貼內找不到圍欄「' + nm + '」，請到日程事件視窗使用'
+      : '當前日程事件視窗找不到圍欄：' + nm);
+    return false;
   }
   target.scrollIntoView({ behavior: 'smooth', block: 'center' });
   target.classList.remove('cal-jump-flash');
   void target.offsetWidth;
   target.classList.add('cal-jump-flash');
   setTimeout(() => target.classList.remove('cal-jump-flash'), 5200);
+  return true;
 }
 // 🆕 {gpG8}：临时参数过滤——只切 option.hidden / 计数，⛔不写 .md、不写 store。
 function calApplyPmenuFilter(box, userKw) {
@@ -2558,7 +2561,7 @@ function calGpPmenuInstall() {
         if (!box || !name) return;
         e.preventDefault();
         e.stopPropagation();
-        calGpNavToFence(name, box.getAttribute('data-gp-pmenu-kind') === 'TERM' ? 'TERM' : 'NAME');
+        calReturnJumpWith(btn, 'pmenu', () => calGpNavToFence(name, box.getAttribute('data-gp-pmenu-kind') === 'TERM' ? 'TERM' : 'NAME'));
       });
     }
   }
@@ -3552,6 +3555,10 @@ function calRenderNotes(notes, uid, forceEditable) {
     out += '<div class="md-unit' + gpCls + '"' +
       (b.type === 'gp' && b.anim ? ' data-gp-anim="' + b.anim + '"' : '') +
       (b.type === 'gp' && b.railStyle ? ' data-gp-rail="' + b.railStyle + '"' : '') +
+      // ★ 与桌面 tlRenderNotes canEdit 分支同口径：便利贴是 forceEditable=true，若这里不输出
+      //   data-gp-name/data-gp-term，calGpNavToFence 在贴内永远找不到围栏，会误报「请到日程事件视窗」。
+      (b.type === 'gp' && b.name ? ' data-gp-name="' + escapeHtml(b.name) + '"' : '') +
+      (b.type === 'gp' && b.termName ? ' data-gp-term="' + escapeHtml(b.termName) + '"' : '') +
       gpStyle + '>' + gpBadges + '<button type="button" class="md-unit-edit' + (b.type === 'hr' ? ' gp-edit-hr' : '') + '"' +
       (seq ? ' data-gp-seq="' + seq + '" style="counter-set: gp-edit-item ' + (seq - 1) + '"' : '') +
       ' title="編輯' + calMdUnitTypeName(b.type) + '" onclick="calOpenEditBlockDialog(event,\'' + escapeHtml(uid) +
@@ -7521,13 +7528,14 @@ function applyEventsToEditor() {
 if (typeof window !== 'undefined' && !window.__calTermNavBound) {
   window.__calTermNavBound = true;
   document.addEventListener('click', function (e) {
+    if (e.target && e.target.closest && e.target.closest('#calReturnDock')) return;
     const cap = e.target && e.target.closest && e.target.closest('.tl-term-cap[data-gp-term-nav]');
     if (!cap) return;
     const tm = String(cap.getAttribute('data-gp-term-nav') || '').trim();
     if (!tm) return;
     e.preventDefault();
     e.stopPropagation();
-    calGpNavToFence(tm, 'TERM');   // ★ 与 pmenu 定位按钮共用同一就地跳转口径
+    calReturnJumpWith(cap, 'term', () => calGpNavToFence(tm, 'TERM'));   // ★ 与 pmenu 定位按钮共用同一就地跳转口径
   }, true);
 }
 
@@ -7560,18 +7568,26 @@ function calLocatePlain(s) {
 }
 function calLocateFlash(target) {
   if (!target) return;
-  target.classList.remove('tl-jump-flash');
+  // ★ LITE 的动画类是 .cal-jump-flash（style.css:1370），原本误用桌面的 tl-jump-flash → 没有动画。
+  target.classList.remove('cal-jump-flash');
   void target.offsetWidth;
-  target.classList.add('tl-jump-flash');
-  setTimeout(() => target.classList.remove('tl-jump-flash'), 5200);
+  target.classList.add('cal-jump-flash');
+  setTimeout(() => target.classList.remove('cal-jump-flash'), 5200);
 }
-function calLocateByFields(fields, sourceEl, retried) {
+function calLocateByFields(fields, sourceEl, retried, opts) {
+  opts = opts || {};
+  const scope = opts.scope || calReturnScope();
+  const root = calReturnRoot(scope);
+  const inSticky = scope === 'sticky';
+  const needMain = (text) => inSticky
+    ? text + '，請到日程事件視窗使用'
+    : text;
   const title = String((fields && fields.title) || '').trim();
   const date = String((fields && fields.date) || '').trim();
   const line = Number(fields && fields.line);
-  if (!title) { if (typeof showToast === 'function') showToast('请输入日程名称（日程事件标题）', 'danger'); return; }
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { if (typeof showToast === 'function') showToast('日期请填 YYYY-MM-DD', 'danger'); return; }
-  if (!Number.isInteger(line) || line < 1) { if (typeof showToast === 'function') showToast('行号必须是大于 0 的整数', 'danger'); return; }
+  if (!title) { calReturnMsg(scope, '請輸入行程名稱（日程事件標題）'); return false; }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { calReturnMsg(scope, '日期請填 YYYY-MM-DD'); return false; }
+  if (!Number.isInteger(line) || line < 1) { calReturnMsg(scope, '行號必須是大於 0 的整數'); return false; }
   const wanted = calNormManualTitle(title);
   const today = new Date();
   const todayStr = today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0') + '-' + String(today.getDate()).padStart(2, '0');
@@ -7586,33 +7602,63 @@ function calLocateByFields(fields, sourceEl, retried) {
     if (shown === date) return 3;
     return -1;
   };
-  const ev = (state.calEvents || [])
+  let ev = (state.calEvents || [])
     .map((x, i) => ({ x, i, r: (x && calNormManualTitle(x.title) === wanted) ? rank(x) : -1 }))
     .filter((z) => z.r >= 0)
     .sort((a, b) => (a.r - b.r) || (a.i - b.i))
     .map((z) => z.x)[0];
-  if (!ev) { if (typeof showToast === 'function') showToast('找不到日程事件：' + title + '（' + date + '）', 'danger'); return; }
-  let card = null;
-  Array.prototype.some.call(document.querySelectorAll('[data-uid]'), (el) => {
-    if (String(el.getAttribute('data-uid') || '') === String(ev.uid || '')) { card = el; return true; }
-    return false;
-  });
-  if (!card && !retried) {
-    calScrollToEventByUid(ev.uid);
-    setTimeout(() => calLocateByFields(fields, sourceEl, true), 320);
-    return;
+  // VIEW 便利贴等投影贴没有对应事件对象 → 用「当前这一张便利贴」当作定位语料。
+  if (!ev && inSticky && typeof calStickyPages !== 'undefined') {
+    const note = calStickyPages[calStickyIndex];
+    if (note && calNormManualTitle(note.title) === wanted) ev = note;
   }
-  if (!card) { if (typeof showToast === 'function') showToast('当前视图未显示该事件：' + title, 'danger'); return; }
+  if (!ev) { calReturnMsg(scope, needMain('找不到行程事件：' + title + '（' + date + '）')); return false; }
+  // ★ 2026-12-01：便利贴视图内允许「翻页」到目标那张（仍只在这个视图里，绝不打开/聚焦主窗）。
+  //   过去直接用当前 calStickyBody 当 card，目标不是当前贴时会在当前贴里乱找相似文字并闪错行。
+  if (inSticky && typeof calStickyPages !== 'undefined' && Array.isArray(calStickyPages)) {
+    let pageIdx = calStickyPages.findIndex((n) => n &&
+      String(n.uid || '') === String(ev.uid || '') &&
+      calNormManualTitle(n.title) === wanted);
+    if (pageIdx < 0) pageIdx = calStickyPages.findIndex((n) => n &&
+      calNormManualTitle(n.title) === wanted && String(n.date || '') === String(ev.date || ''));
+    if (pageIdx < 0) {
+      calReturnMsg(scope, '找不到便利貼「' + title + '」（' + date + '），請到日程事件視窗使用');
+      return false;
+    }
+    if (pageIdx !== calStickyIndex) {
+      if (typeof calStickyGuardDirtyForNav === 'function' && !calStickyGuardDirtyForNav()) return false;
+      if (typeof calStickyRenderPage !== 'function') {
+        calReturnMsg(scope, '便利貼翻頁尚未就緒，請稍後重試');
+        return false;
+      }
+      calStickyRenderPage(pageIdx, { resetScroll: false });
+    }
+  }
+  let card = null;
+  if (inSticky) {
+    card = root;   // ★ 已翻到目标张；仍只在便利贴体内定位，绝不跨到主窗 DOM。
+  } else {
+    Array.prototype.some.call(root.querySelectorAll('[data-uid]'), (el) => {
+      if (String(el.getAttribute('data-uid') || '') === String(ev.uid || '')) { card = el; return true; }
+      return false;
+    });
+    if (!card && !retried) {
+      calScrollToEventByUid(ev.uid);
+      setTimeout(() => calLocateByFields(fields, sourceEl, true, opts), 320);
+      return 'pending';   // ★ 还在异步滚动重试：别把刚压入的返回点误删
+    }
+  }
+  if (!card) { calReturnMsg(scope, needMain('当前视图未显示该事件：' + title)); return false; }
   const line0 = line - 1;
   const lines = String(ev.notes || '').replace(/\r\n/g, '\n').split('\n');
   if (line0 >= lines.length) {
-    if (typeof showToast === 'function') showToast('「' + title + '」只有 ' + lines.length + ' 行，找不到第 ' + line + ' 行', 'danger');
-    return;
+    calReturnMsg(scope, needMain('「' + title + '」只有 ' + lines.length + ' 行，找不到第 ' + line + ' 行'));
+    return false;
   }
+  // ★ 原本这里有一条「sourceEl 是 .gp-locate-go 且 data-gp-locate-line===line 就把 target 设成按钮自己」
+  //   的捷径；对被点的定位按钮而言该条件恒成立，导致只闪按钮、不跳目标行（用户实测「没反应」）。
+  //   桌面版无此分支；统一改为按行号/文字找真正的目标行。
   let target = null;
-  if (sourceEl && card.contains(sourceEl) && sourceEl.classList && sourceEl.classList.contains('gp-locate-go') && +sourceEl.getAttribute('data-gp-locate-line') === line) {
-    target = sourceEl;
-  }
   const byLine = (i) => {
     const hit = card.querySelector('.ev-cb[data-line="' + i + '"], .ev-md-edit[data-line="' + i + '"]');
     if (!hit) return null;
@@ -7631,10 +7677,15 @@ function calLocateByFields(fields, sourceEl, retried) {
   if (!target) {
     for (let i = line0 + 1; i < lines.length && !target; i += 1) target = byLine(i) || byText(i);
   }
+  if (!target && inSticky) {
+    calReturnMsg(scope, '這張便利貼內找不到「' + title + '」第 ' + line + ' 行，請到日程事件視窗使用');
+    return false;
+  }
   target = target || card;
   const scrollEl = target.closest ? (target.closest('.ev-md-check, li, p, tr, blockquote, .md-unit') || target) : target;
   if (scrollEl && typeof scrollEl.scrollIntoView === 'function') scrollEl.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
   calLocateFlash(target);
+  return true;
 }
 if (typeof window !== 'undefined' && !window.__calLocateBound) {
   window.__calLocateBound = true;
@@ -7643,19 +7694,36 @@ if (typeof window !== 'undefined' && !window.__calLocateBound) {
     if (!go) return;
     e.preventDefault();
     e.stopPropagation();
-    calLocateByFields({
+    const fields = {
       title: String(go.getAttribute('data-gp-locate-title') || '').trim(),
       date: String(go.getAttribute('data-gp-locate-date') || '').trim(),
       line: Number(go.getAttribute('data-gp-locate-line'))
-    }, go);
+    };
+    calReturnJumpWith(go, 'locate', () => calLocateByFields(fields, go));
   }, true);
 }
 // ===== 🆕 2026-11-24：{whereuse TERM} 位置清单「定位」→ LITE 就地滚动到该事件/行 =====
 //   LITE 是单页应用、没有便利贴窗与返回栈 → 只做定位与闪烁（桌面端则复用内容定位小盒子的返回机制）。
-function calWhereuseNav(hit) {
-  if (!hit || !hit.uid || typeof document === 'undefined') return;
-  const card = document.querySelector('[data-uid="' + hit.uid + '"]');
-  if (!card) { if (typeof showToast === 'function') showToast('当前视图未显示该事件', 'danger'); return; }
+function calWhereuseNav(hit, opts) {
+  opts = opts || {};
+  const scope = opts.scope || calReturnScope();
+  if (!hit || !hit.uid || typeof document === 'undefined') return false;
+  const root = calReturnRoot(scope);
+  let card = null;
+  if (scope === 'sticky') {
+    const note = (typeof calStickyPages !== 'undefined' && calStickyPages && calStickyPages[calStickyIndex]) || null;
+    if (!note || String(note.uid || '') !== String(hit.uid || '')) {
+      calReturnMsg(scope, '這個定位結果不在這張便利貼中，請到日程事件視窗使用');
+      return false;
+    }
+    card = root;
+  } else {
+    card = root.querySelector('[data-uid="' + hit.uid + '"]');
+  }
+  if (!card) {
+    calReturnMsg(scope, scope === 'sticky' ? '這張便利貼找不到該定位結果，請到日程事件視窗使用' : '当前视图未显示该事件');
+    return false;
+  }
   const a = hit.anchor || {};
   let target = null;
   if (a.kind === 'check' && Number.isFinite(+a.line)) {
@@ -7673,11 +7741,12 @@ function calWhereuseNav(hit) {
       cands.find((n) => want.length >= 4 && norm(n.textContent).indexOf(want) >= 0) || null;
   }
   const anchor = (target && target.closest('.ev-md-check')) || target || card;
-  anchor.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  card.classList.remove('tl-jump-flash');
+  if (anchor.scrollIntoView) anchor.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  card.classList.remove('cal-jump-flash');
   void card.offsetWidth;
-  card.classList.add('tl-jump-flash');
-  setTimeout(() => card.classList.remove('tl-jump-flash'), 5200);
+  card.classList.add('cal-jump-flash');
+  setTimeout(() => card.classList.remove('cal-jump-flash'), 5200);
+  return true;
 }
 if (typeof window !== 'undefined' && !window.__calWhereuseBound) {
   window.__calWhereuseBound = true;
@@ -7691,6 +7760,338 @@ if (typeof window !== 'undefined' && !window.__calWhereuseBound) {
     const all = calGpWhereuseHitsRead() || {};
     const live = box && box.__whereuseHits;
     const hit = (live || (all.hits && all.hits[boxNo]) || [])[+go.getAttribute('data-hit-idx')];
-    if (hit) calWhereuseNav(hit);
+    if (hit) calReturnJumpWith(go, 'whereuse', () => calWhereuseNav(hit));
   }, true);
 }
+
+// ===== 🆕 2026-12-01：LITE 本地返回工具组（主窗／便利贴各自独立，⛔不跨视图联动） =====
+//   桌面靠 Electron 主进程 gpReturnStack/gpManualMarks + IPC 在两窗共享；LITE 是单页 PWA，
+//   这里改为「每个视图一份本地栈」：sticky 只管便利贴体，main 只管 #preview。
+const CAL_RETURN_STORE = {
+  main: { jump: [], manual: [], token: 0 },
+  sticky: { jump: [], manual: [], token: 0 }
+};
+function calReturnScope() {
+  try {
+    const ov = document.getElementById('calStickyOverlay');
+    if (ov && ov.style.display !== 'none' && typeof calStickyIsOpen !== 'undefined' && calStickyIsOpen) return 'sticky';
+    if (ov && ov.classList && ov.classList.contains('cal-sticky-view')) return 'sticky';
+  } catch (_) {}
+  return 'main';
+}
+function calReturnRoot(scope) {
+  const s = scope || calReturnScope();
+  if (s === 'sticky') return document.getElementById('calStickyBody') || document.getElementById('calStickyOverlay') || document.body;
+  return (typeof elements !== 'undefined' && elements && elements.preview) || document.getElementById('preview') || document.body;
+}
+function calReturnMsg(scope, text) {
+  // ★ 2026-12-01：两视图统一走「轻提示 toast」。便利贴专用的 #calStickyToast 是 24px/nowrap 居中大字，
+  //   长讯息会被裁掉；全局 .toast 已提高 z-index 到便利贴之上并允许换行。
+  if (typeof showToast === 'function') showToast(text, 'info', 3500);
+}
+function calReturnLineOf(ref) {
+  if (!ref || !ref.getAttribute) return 1;
+  const a = ref.getAttribute('data-gp-src-line');
+  if (a != null && /^\d+$/.test(a)) return (+a) + 1;
+  const b = ref.closest && ref.closest('[data-line]');
+  if (b) { const n = +b.getAttribute('data-line'); if (Number.isFinite(n)) return n + 1; }
+  // ★ {locate}/{whereuse} 结果按钮所在的结果框没有 data-gp-src-line，data-line 也常落在兄弟节点而非祖先。
+  //   按 DOM 文档序取「被点元素之前最后一个带行号的元素」→ 该元素所在行就是引用所在行。
+  //   这样返回点不会一律记成第 1 行（用户实测「返回不到出发前位置」的根因）。
+  try {
+    const root = calReturnRoot(calReturnScope());
+    const cands = Array.prototype.slice.call(root.querySelectorAll('[data-line], [data-start]'));
+    let best = null;
+    for (const el of cands) {
+      if (!el.compareDocumentPosition) break;
+      // DOCUMENT_POSITION_FOLLOWING(4)：ref 在 el 之后 → el 是候选来源行。
+      if (el.compareDocumentPosition(ref) & 4) best = el; else break;
+    }
+    if (best) {
+      const n = best.hasAttribute('data-line') ? +best.getAttribute('data-line') : +best.getAttribute('data-start');
+      if (Number.isFinite(n)) return n + 1;
+    }
+  } catch (_) {}
+  return 1;
+}
+function calNormGpDirective(s) {
+  return String(s == null ? '' : s)
+    .replace(/[“”]/g, '"')
+    .replace(/[‘’]/g, "'")
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+function calReturnLinesForRef(ref, scope, hint) {
+  const s = scope || calReturnScope();
+  if (s === 'sticky') {
+    const note = (typeof calStickyPages !== 'undefined' && calStickyPages && calStickyPages[calStickyIndex]) || null;
+    return String((note && note.notes) || '').replace(/\r\n/g, '\n').split('\n');
+  }
+  const uidEl = ref && ref.closest && ref.closest('[data-uid]');
+  const uid = uidEl ? String(uidEl.getAttribute('data-uid') || '') : '';
+  let ev = uid && (state.calEvents || []).find((x) => String((x && x.uid) || '') === uid);
+  if (!ev && hint && hint.title) {
+    const wanted = calNormManualTitle(hint.title);
+    ev = (state.calEvents || []).find((x) => x &&
+      calNormManualTitle(x.title) === wanted && String(x.date || '') === String(hint.date || ''));
+  }
+  return String((ev && ev.notes) || '').replace(/\r\n/g, '\n').split('\n');
+}
+// ★ {locate}/{whereuse} 结果按钮的来源行＝渲染出它的指令行，不是 DOM 里前一个带行号的元素。
+//   桌面用 tl/noteLocateFromLocateRef 反查；LITE 用指令原文精确匹配，失败才退回 calReturnLineOf。
+function calGpDirectiveLineFromRef(ref, scope, hint) {
+  if (!ref || !ref.getAttribute) return 0;
+  const root = calReturnRoot(scope || calReturnScope());
+  const chip = ref.closest && ref.closest('.gp-locate-go');
+  const box = ref.closest && ref.closest('.gp-whereuse-box');
+  let want = '', kind = '', sibs = [];
+  if (chip) {
+    const raw = chip.getAttribute('data-gp-locate-directive');
+    if (raw == null || !String(raw).trim()) return 0;
+    want = calNormGpDirective(raw);
+    kind = 'locate';
+    sibs = root && root.querySelectorAll
+      ? Array.prototype.slice.call(root.querySelectorAll('.gp-locate-go')) : [];
+  } else if (box) {
+    const d = box.querySelector ? box.querySelector('.gp-include-directive') : null;
+    if (!d || !String(d.textContent || '').trim()) return 0;
+    want = calNormGpDirective(d.textContent);
+    kind = 'whereuse';
+    sibs = root && root.querySelectorAll
+      ? Array.prototype.slice.call(root.querySelectorAll('.gp-whereuse-box')) : [];
+  } else return 0;
+  const ord = Math.max(0, sibs.indexOf(chip || box));
+  const dirPattern = '\\x7b\\s*' + kind + '\\b[^\\x7d]*\\x7d';
+  const re = () => new RegExp(dirPattern, 'gi');
+  const lines = calReturnLinesForRef(ref, scope, hint);
+  let seen = 0;
+  for (let i = 0; i < lines.length; i += 1) {
+    const tokens = String(lines[i] == null ? '' : lines[i]).match(re()) || [];
+    for (let j = 0; j < tokens.length; j += 1) {
+      if (calNormGpDirective(tokens[j]) !== want) continue;
+      if (seen === ord) return i + 1;
+      seen += 1;
+    }
+  }
+  // 指令原文被临时参数改写过时，退回同名指令出现序号；宁可不猜也不返回无关行。
+  let any = 0;
+  for (let i = 0; i < lines.length; i += 1) {
+    const tokens = String(lines[i] == null ? '' : lines[i]).match(re()) || [];
+    if (any === ord && tokens.length) return i + 1;
+    any += tokens.length;
+  }
+  return 0;
+}
+function calReturnCurrentFields(scope) {
+  const s = scope || calReturnScope();
+  const root = calReturnRoot(s);
+  if (s === 'sticky') {
+    const note = (typeof calStickyPages !== 'undefined' && calStickyPages && calStickyPages[calStickyIndex]) || null;
+    let line = 1;
+    if (root && root.getBoundingClientRect) {
+      const top = root.getBoundingClientRect().top;
+      const first = Array.prototype.slice.call(root.querySelectorAll('[data-line]'))
+        .find((el) => el.getBoundingClientRect().top >= top - 4);
+      if (first) line = (+first.getAttribute('data-line') || 0) + 1;
+    }
+    const title = String((note && note.title) || '');
+    return {
+      title: title, date: String((note && note.date) || ''), line: Math.max(1, line),
+      identity: (note && note.identity) || '', uid: (note && note.uid) || '',
+      label: '便利貼「' + title.trim().slice(0, 24) + '」'
+    };
+  }
+  let card = root && root.querySelector ? root.querySelector('.ev-item[data-uid]') : null;
+  if (root && root.getBoundingClientRect) {
+    const top = root.getBoundingClientRect().top;
+    card = Array.prototype.slice.call(root.querySelectorAll('.ev-item[data-uid]'))
+      .find((el) => el.getBoundingClientRect().top >= top - 4) || card;
+  }
+  let uid = card ? String(card.getAttribute('data-uid') || '') : '';
+  let ev = uid && (state.calEvents || []).find((x) => String((x && x.uid) || '') === uid);
+  // 结果框（{list NAME}/{whereuse} 等）不一定挂在事件卡内 → 退回第一则事件，仍记到本视图的三栏。
+  if (!ev && (state.calEvents || []).length) ev = state.calEvents[0];
+  if (!uid && ev) uid = String(ev.uid || '');
+  const titleEl = card && card.querySelector('.ev-title');
+  const title = String((ev && ev.title) || (titleEl && titleEl.textContent) || '');
+  return {
+    title: title, date: String((ev && ev.date) || ''), line: 1, identity: '', uid: uid,
+    label: '主窗「' + title.trim().slice(0, 24) + '」'
+  };
+}
+function calReturnFieldsFromRef(ref, scope) {
+  const s = scope || calReturnScope();
+  const f = calReturnCurrentFields(s);
+  f.line = calGpDirectiveLineFromRef(ref, s, f) || calReturnLineOf(ref);
+  if (s === 'main') {
+    const uidEl = ref.closest && ref.closest('[data-uid]');
+    const uid = uidEl ? String(uidEl.getAttribute('data-uid') || '') : '';
+    const ev = uid && (state.calEvents || []).find((x) => String((x && x.uid) || '') === uid);
+    if (ev) {
+      f.title = String(ev.title || ''); f.date = String(ev.date || ''); f.uid = uid;
+      f.label = '主窗「' + String(ev.title || '').trim().slice(0, 24) + '」';
+    }
+  }
+  return f;
+}
+function calReturnPrepare(ref, kind) {
+  const s = calReturnScope();
+  const f = calReturnFieldsFromRef(ref, s);
+  const st = CAL_RETURN_STORE[s];
+  st.token += 1;
+  const entry = {
+    token: st.token, scope: s, kind: kind || 'jump', label: f.label,
+    locate: { title: f.title, date: f.date, line: f.line },
+    identity: f.identity, uid: f.uid,
+    scrollTop: (calReturnRoot(s).scrollTop || 0)
+  };
+  st.jump.push(entry);
+  calReturnSync();
+  return entry;
+}
+// 统一跳转壳：定位失败就撤销刚压入的返回点（异步重试返回 'pending'，不撤销）。
+function calReturnJumpWith(ref, kind, run) {
+  const entry = calReturnPrepare(ref, kind);
+  let result;
+  try { result = run(); } catch (_) { result = false; }
+  if (result === false && entry) {
+    const st = CAL_RETURN_STORE[entry.scope];
+    const i = st.jump.indexOf(entry);
+    if (i >= 0) st.jump.splice(i, 1);
+    calReturnSync();
+  }
+  return result !== false;
+}
+function calReturnAddManual() {
+  const s = calReturnScope();
+  const f = calReturnCurrentFields(s);
+  const st = CAL_RETURN_STORE[s];
+  st.token += 1;
+  st.manual.push({
+    token: st.token, scope: s, kind: 'manual', label: f.label,
+    locate: { title: f.title, date: f.date, line: f.line },
+    identity: f.identity, uid: f.uid
+  });
+  calReturnSync();
+  calReturnMsg(s, '已加定位點：' + f.label + ' 第 ' + f.line + ' 行');
+}
+function calReturnRestore(entry) {
+  if (!entry) return;
+  const s = entry.scope || calReturnScope();
+  // 便利貼：只有「回到同一张贴」才算本视图内定位；必要时翻页，绝不打开主窗。
+  if (s === 'sticky' && entry.identity && typeof calStickyPages !== 'undefined') {
+    const idx = calStickyPages.findIndex((n) => n.identity === entry.identity);
+    if (idx >= 0 && idx !== calStickyIndex) {
+      if (typeof calStickyGuardDirtyForNav === 'function' && !calStickyGuardDirtyForNav()) return;
+      calStickyRenderPage(idx, { resetScroll: false });
+    }
+  }
+  const ok = calLocateByFields(entry.locate, null, false, { scope: s });
+  if (ok) calReturnMsg(s, '已返回原位：' + (entry.label || String(entry.locate.title || '')));
+}
+function calReturnBack() {
+  const s = calReturnScope();
+  const st = CAL_RETURN_STORE[s];
+  if (!st.jump.length) { calReturnMsg(s, '目前沒有可返回的定位點'); return; }
+  const entry = st.jump.pop();
+  calReturnRestore(entry);
+  calReturnSync();
+}
+function calReturnEnsureDock() {
+  let dock = document.getElementById('calReturnDock');
+  if (dock) return dock;
+  dock = document.createElement('div');
+  dock.id = 'calReturnDock';
+  dock.className = 'cal-return-dock';
+  dock.innerHTML =
+    '<div class="cal-return-list" id="calReturnList"></div>' +
+    '<div class="cal-return-combo">' +
+      '<button type="button" class="cal-return-btn" id="calReturnBackBtn" title="返回本视图上一个定位点">↩ 返回原位' +
+        '<span class="cal-return-badge" id="calReturnBadge">0</span>' +
+        '<span class="cal-return-badge cal-return-badge-manual" id="calReturnManualBadge">📍0</span></button>' +
+      '<button type="button" class="cal-return-mark-btn" id="calReturnMarkBtn" title="把当前位置加为手动定位点">＋</button>' +
+      '<button type="button" class="cal-return-list-btn" id="calReturnListBtn" title="返回清单">▾</button>' +
+    '</div>';
+  document.body.appendChild(dock);
+  dock.querySelector('#calReturnBackBtn').addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); calReturnBack(); });
+  dock.querySelector('#calReturnMarkBtn').addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); calReturnAddManual(); });
+  dock.querySelector('#calReturnListBtn').addEventListener('click', (e) => {
+    e.preventDefault(); e.stopPropagation();
+    const list = dock.querySelector('#calReturnList');
+    list.style.display = (list.style.display === 'flex') ? 'none' : 'flex';
+  });
+  dock.querySelector('#calReturnList').addEventListener('click', (e) => {
+    e.preventDefault(); e.stopPropagation();
+    const del = e.target.closest && e.target.closest('.cal-return-del');
+    if (del) {
+      if (typeof window !== 'undefined' && window.confirm && !window.confirm('確定刪除這個手動定位點？')) return;
+      const st = CAL_RETURN_STORE[calReturnScope()];
+      const token = +del.getAttribute('data-token') || 0;
+      const i = st.manual.findIndex((x) => x.token === token);
+      if (i >= 0) st.manual.splice(i, 1);
+      calReturnSync();
+      return;
+    }
+    const go = e.target.closest && e.target.closest('.cal-return-go');
+    if (!go) return;
+    const token = +go.getAttribute('data-token') || 0;
+    const st = CAL_RETURN_STORE[calReturnScope()];
+    const ji = st.jump.findIndex((x) => x.token === token);
+    let entry = null;
+    if (ji >= 0) { st.jump.length = ji + 1; entry = st.jump[ji]; }
+    else entry = st.manual.find((x) => x.token === token);
+    calReturnRestore(entry);
+    calReturnSync();
+  });
+  return dock;
+}
+function calReturnRenderList(scope) {
+  const list = document.getElementById('calReturnList');
+  if (!list) return;
+  const st = CAL_RETURN_STORE[scope];
+  const rows = st.jump.map((e, i) => ({ e: e, idx: i + 1, manual: false }))
+    .concat(st.manual.map((e, i) => ({ e: e, idx: i + 1, manual: true })));
+  if (!rows.length) {
+    list.innerHTML = '<div class="cal-return-empty">尚無定位點；點 ＋ 可把目前位置加入。</div>';
+    return;
+  }
+  list.innerHTML = rows.map((r) => {
+    const f = r.e.locate || {};
+    const safe = escapeHtml(r.e.label || f.title || '定位點');
+    const where = escapeHtml(String(f.title || '') + ' · ' + String(f.date || '') + ' · 第 ' + (+f.line || 1) + ' 行');
+    const del = r.manual ? '<span class="cal-return-del" data-token="' + r.e.token + '" title="刪除此手動定位點">✕</span>' : '';
+    return '<div class="cal-return-item"><button type="button" class="cal-return-go" data-token="' + r.e.token + '">⌕</button>' +
+      '<span class="cal-return-item-label">' + safe + '</span><span class="cal-return-item-where">' + where + '</span>' + del + '</div>';
+  }).join('');
+}
+function calReturnSync() {
+  const dock = calReturnEnsureDock();
+  if (!dock) return;
+  let ready = true;
+  try { if (typeof isCalendarMd === 'function') ready = !!isCalendarMd(); } catch (_) {}
+  dock.style.display = ready ? 'flex' : 'none';
+  if (!ready) return;
+  const s = calReturnScope();
+  const st = CAL_RETURN_STORE[s];
+  dock.setAttribute('data-scope', s);
+  const back = dock.querySelector('#calReturnBackBtn');
+  dock.querySelector('#calReturnBadge').textContent = String(st.jump.length);
+  dock.querySelector('#calReturnManualBadge').textContent = '📍' + st.manual.length;
+  if (back) back.dataset.jumpCount = String(st.jump.length);
+  calReturnRenderList(s);
+}
+// 名称胶囊：LITE 原本没有点击委托（桌面由 tlJumpToGpName / 便利贴 IPC 处理）→ 这里补上本视图版本。
+if (typeof window !== 'undefined' && !window.__calReturnNameBound) {
+  window.__calReturnNameBound = true;
+  document.addEventListener('click', function (e) {
+    if (e.target && e.target.closest && e.target.closest('#calReturnDock')) return;
+    const ref = e.target && e.target.closest && e.target.closest('.gp-name-ref[data-gp-name-ref]');
+    if (!ref) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const nm = String(ref.getAttribute('data-gp-name-ref') || '').trim();
+    if (nm) calReturnJumpWith(ref, 'name', () => calGpNavToFence(nm, 'NAME'));
+  }, true);
+}
+// 首屏建好 combo（空栈也能 ＋ 加定位点）；便利贴开/关/翻页由 sticky-notes.js 调 calReturnSync 更新作用域。
+if (typeof window !== 'undefined') setTimeout(function () { calReturnSync(); }, 0);
