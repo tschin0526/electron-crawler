@@ -720,7 +720,10 @@
 //       越界后走原文兜底误命中第192行。改为渲染时把指令自身行号写成 data-gp-src-line，
 //       返回时直接按行号命中 chip；可编辑分支同步补 data-start/data-end。
 //       五处 ?v 刷为 lite-locate-src-line-20261201，APP_VERSION/manifest 1.10.128→1.10.129。
-const CACHE_NAME = 'md-editor-lite-v317';
+// v318：备注/子事件编辑弹窗(.cal-md-edit-overlay) 与返回 combo 同为 z-index 2600，
+//       combo 后插入 body → 盖住底部「保存」钮。弹窗层级提到 2650（combo 2600 < 弹窗 2650 < toast 2700）。
+//       五处 ?v 刷为 lite-edit-dialog-layer-20261201，APP_VERSION/manifest 1.10.129→1.10.130。
+const CACHE_NAME = 'md-editor-lite-v318';
 const ASSETS = [
   './',
   './index.html',

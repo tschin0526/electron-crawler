@@ -2443,9 +2443,13 @@ body.dark .cal-sticky-src-badge.is-view { color: #c4b5fd; }
 .cal-sticky-meteor-follow { display: flex; align-items: center; gap: 5px; font-size: 13px; color: var(--text); cursor: pointer; }
 .cal-sticky-meteor-follow input { accent-color: var(--primary); }
 /* combo 菜單分隔線與「動作型」項目（便利貼：只有動作，沒有曝露勾選框） */
-/* 📝 備註區塊 / 子事件編輯 bottom sheet（z-index：便利貼 2500 < 本層 2600 < 行程表單 3000） */
+/* 📝 備註區塊 / 子事件編輯 bottom sheet
+   z-index：便利貼 2500 < 返回 combo 2600 < 本層 2650 < toast 2700 < 行程表單 3000。
+   ★ v318：原本本層與 combo 同為 2600，而 combo 是 calReturnEnsureDock() 後插入 body 的，
+     同層級下後者蓋在前面 → 擋住底部「保存」鈕。拉到 2650 讓模態彈窗連遮罩一起蓋住 combo，
+     不必上移彈窗（上移會壓縮輸入區，內容變多時又會再擋）。 */
 .cal-md-edit-overlay {
-  position: fixed; inset: 0; z-index: 2600;
+  position: fixed; inset: 0; z-index: 2650;
   display: flex; align-items: flex-end; justify-content: center;
   padding: max(8px, env(safe-area-inset-top)) 8px max(8px, env(safe-area-inset-bottom));
   background: rgba(6, 10, 18, .62);
@@ -2531,7 +2535,8 @@ table.md-tg-table { width: 100%; border-collapse: collapse; }
 .ev-toolbar-combo-action-row { padding: 2px; }
 
 /* 🆕 2026-12-01：LITE 本地「返回原位」工具组（主窗／便利贴各一份栈，不跨视图联动）。
-   金色胶囊沿用 LITE 既有 --gold / --gold-wash tokens，层级高于便利贴覆层（2500）。 */
+   金色胶囊沿用 LITE 既有 --gold / --gold-wash tokens，层级高于便利贴覆层（2500），
+   但低于备注/子事件编辑弹窗（2650），否则同层级下后插入的 combo 会挡住弹窗「保存」钮。 */
 .cal-return-dock {
   position: fixed; right: max(10px, env(safe-area-inset-right)); bottom: max(10px, env(safe-area-inset-bottom));
   z-index: 2600; display: flex; flex-direction: column; align-items: flex-end; gap: 6px;
