@@ -2,6 +2,10 @@
 // 操作全部在本贴纸本体上：拖动移动 / 右下把手缩放 / ×关闭 / 🎨改背景色+透明度 / 📂唤起主程式 / 点击唤起主程式
 'use strict';
 
+// 加载标记：用来确认便利贴窗已重载到「项次对齐 v305」脚本（旧窗可能仍显示 24）。
+window.__noteEditorBuild = 'dotseq-v305-20261201';
+console.log('[便利贴] 已加载 — BUILD dotseq-v305-20261201（项次与只读端同批 block 计数）');
+
 const fs = require('fs');
 const { ipcRenderer } = require('electron');
 

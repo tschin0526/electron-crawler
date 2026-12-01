@@ -2387,7 +2387,15 @@
     .ev-notes .ev-md-check-text { font-size: inherit; }
     .ev-md-check.done .ev-cb { background: var(--ev-primary); border-color: var(--ev-primary); }
     .ev-md-check.done .ev-md-check-text { text-decoration: line-through; opacity: 0.75; }
-    .ev-item.only-undone-checks .ev-md-check.done { display: none !important; }
+    /* ★ 2026-12-01：隐藏已完成行时不能 display:none，否则 CSS counter 不递增，
+       同一事件的项次会随「只显示未完成」开关跳号（实测便利贴 42 / 主窗 24）。
+       改为「保留盒模型但裁切隐藏」，视觉不变、项次与便利贴一致。 */
+    .ev-item.only-undone-checks .ev-md-check.done {
+      position: absolute !important; left: 0; top: 0; width: 1px; height: 1px;
+      margin: 0 !important; padding: 0 !important; overflow: hidden !important;
+      clip: rect(0 0 0 0) !important; clip-path: inset(50%) !important;
+      visibility: hidden !important; pointer-events: none !important;
+    }
     .ev-notes .ev-md-check + br,
     .ev-notes br:has(+ .ev-md-check) { display: none !important; }
     /* 🆕 2026-11-16：{include} 插入内容外框 —— 淡化虚线框，与主体内容视觉区隔；inline span 内 display:block 换行显示 */
@@ -2709,6 +2717,22 @@
     .ev-md-edit[data-ro="1"], .md-unit-edit[data-ro="1"] { opacity: .45; cursor: context-menu; }
     .ev-md-edit[data-ro="1"]:hover, .ev-md-edit[data-ro="1"]:focus-visible,
     .md-unit-edit[data-ro="1"]:hover, .md-unit-edit[data-ro="1"]:focus-visible { opacity: .9; }
+    /* 编辑小圆点项次：纯 CSS counter，按事件卡内圆点顺序编号；角标绝对定位，不改圆点尺寸/间距/布局 */
+    .ev-item[data-uid] { counter-reset: gp-edit-item; }
+    .ev-item[data-uid] .ev-md-edit,
+    .ev-item[data-uid] .md-unit-edit { counter-increment: gp-edit-item; }
+    .ev-md-edit { position: relative; }
+    /* ★ 2026-12-01：编号改由 JS 写入按钮内的实体文字，不再让 CSS counter 自己累增。 */
+    .ev-item[data-uid] .ev-md-edit::after,
+    .ev-item[data-uid] .md-unit-edit::after { content: none !important; }
+    .gp-edit-seq-text {
+      position: absolute; right: -4px; top: -4px; box-sizing: border-box;
+      min-width: 9px; height: 9px; border-radius: 50%;
+      background: var(--ev-primary, #7c3aed); color: #fff; box-shadow: 0 0 0 1px rgba(255,255,255,.8);
+      font-size: 7px; font-weight: 700; line-height: 9px; text-align: center; pointer-events: none;
+    }
+    /* 分割线圆点与文字同一行，不再浮到上一行 */
+    .md-unit-edit.gp-edit-hr { top: .35em; }
     .ev-block.done { opacity: 0.55; }
     /* 🌙 黑夜模式：文字統一白色，設定的顏色只作為事件「外框」（邊框）顏色，背景改用深色面板。
        白天模式不變（顏色＝背景色塊）。跨天色條（.ev-chip.span）同理——顏色經由 --ev-color 傳入。 */

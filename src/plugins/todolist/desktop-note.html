@@ -826,13 +826,25 @@
     .gp-param-drawer-body .gp-temp-param-bar, .gp-param-drawer-body .gp-list-filter-bar, .gp-param-drawer-body .gp-pmenu-filter-bar { margin-bottom: 0; }
     .gp-include-label-text[hidden], .gp-include-directive[hidden], .gp-exec-directive[hidden],
     .gp-name-list-count[hidden], .gp-name-list-total[hidden] { display: none; }
-    #body.only-undone-checks .ev-md-check.done { display: none !important; }
+    /* ★ 2026-12-01：隐藏时用裁切而非 display:none，保留 CSS counter 递增，
+       让「只显示未完成」开关不改变编辑项次编号（与主窗/LITE 同口径）。 */
+    #body.only-undone-checks .ev-md-check.done {
+      position: absolute !important; left: 0; top: 0; width: 1px; height: 1px;
+      margin: 0 !important; padding: 0 !important; overflow: hidden !important;
+      clip: rect(0 0 0 0) !important; clip-path: inset(50%) !important;
+      visibility: hidden !important; pointer-events: none !important;
+    }
     /* 🆕「只看未完成」时，按 md-unit 内 checkbox 完成状态决定是否隐藏整个区块：
        - gp-all-done ＝ 区块内所有 checkbox 都完成了 → 隐藏整个块（含说明行）
        - gp-no-checkbox ＝ 区块内根本没有 checkbox → 隐藏（无完成追踪意义）
        - gp-has-undone ＝ 区块内还有未完成的 checkbox → 保留显示（包括里面的说明行） */
-    #body.only-undone-checks .md-unit.gp-all-done { display: none !important; }
-    #body.only-undone-checks .md-unit.gp-no-checkbox { display: none !important; }
+    #body.only-undone-checks .md-unit.gp-all-done,
+    #body.only-undone-checks .md-unit.gp-no-checkbox {
+      position: absolute !important; left: 0; top: 0; width: 1px; height: 1px;
+      margin: 0 !important; padding: 0 !important; overflow: hidden !important;
+      clip: rect(0 0 0 0) !important; clip-path: inset(50%) !important;
+      visibility: hidden !important; pointer-events: none !important;
+    }
     #body .ev-md-check + br,
     #body br:has(+ .ev-md-check) { display: none !important; }
     .ev-md-check { display: block; cursor: default; font-size: inherit; }
@@ -1073,6 +1085,24 @@
     #body .md-unit-edit:hover, #body .md-unit-edit:focus-visible { opacity: 1; outline: 2px solid var(--ev-primary, #d4af37); outline-offset: 1px; }
     /* 🆕 VIEW 投影贴非 task 行：复用 .md-unit 凹槽，把只读 .ev-md-edit 圆点定位到左侧（与 .md-unit-edit 同凹槽，dot 对齐 checkbox 行圆点） */
     #body .md-unit > .ev-md-edit { position: absolute; left: 0; top: .15em; margin: 0; }
+    /* 编辑小圆点项次：纯 CSS counter，按本张便利贴内圆点顺序编号；角标绝对定位，不改圆点尺寸/间距/布局 */
+    #body { counter-reset: gp-edit-item; }
+    #body .ev-md-edit,
+    #body .md-unit-edit { counter-increment: gp-edit-item; }
+    .ev-md-edit { position: relative; }
+    /* VIEW 非 task 行圆点仍留在 .md-unit 左侧凹槽，不能被上面的 relative 改掉 */
+    #body .md-unit > .ev-md-edit { position: absolute; left: 0; top: .15em; margin: 0; }
+    /* ★ 2026-12-01：编号改由 JS 写入按钮内的实体文字，不再让 CSS counter 自己累增。 */
+    #body .ev-md-edit::after,
+    #body .md-unit-edit::after { content: none !important; }
+    #body .gp-edit-seq-text {
+      position: absolute; right: -4px; top: -4px; box-sizing: border-box;
+      min-width: 9px; height: 9px; border-radius: 50%;
+      background: var(--ev-primary, #d4af37); color: #fff; box-shadow: 0 0 0 1px rgba(255,255,255,.8);
+      font-size: 7px; font-weight: 700; line-height: 9px; text-align: center; pointer-events: none;
+      -webkit-app-region: no-drag;
+    }
+    #body .md-unit-edit.gp-edit-hr { top: .35em; }
     /* 🆕 術語（term）渲染：金色半透明底色与便利贴表面拉开层次，字色＝--note-fg，
        金色描边呼应菜单；高度压窄。領域小膠囊為中性半透明，嵌於大膠囊內 */
     .tl-term { display: inline; }

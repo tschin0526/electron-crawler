@@ -682,7 +682,11 @@
 //       五处 ?v 刷为 lite-drawer-save-20261130，APP_VERSION/manifest 1.10.112→1.10.113。
 // v302：新增 {locate STICKY/DATE/LINE} 手动定位花刮号；三端共用解析/渲染口径，LITE 就地定位。calendar-editor.js/style.css 改，
 //       五处 ?v 刷为 lite-gp-locate-20261130，APP_VERSION/manifest 1.10.113→1.10.114。
-const CACHE_NAME = 'md-editor-lite-v302';
+// v303：编辑小圆点原位显示很小项次（纯 CSS counter 角标，不改布局）；style.css 改，
+//       五处 ?v 刷为 lite-gp-editdot-seq-20261130，APP_VERSION/manifest 1.10.114→1.10.115。
+// v304：唯读分支的 hr/gp 补 roDot 与 .md-unit 包壳，与便利贴 forceEditable 分支项次一致；calendar-editor.js/style.css 改，
+//       五处 ?v 刷为 lite-hr-editdot-20261201，APP_VERSION/manifest 1.10.115→1.10.116。
+const CACHE_NAME = 'md-editor-lite-v305';
 const ASSETS = [
   './',
   './index.html',

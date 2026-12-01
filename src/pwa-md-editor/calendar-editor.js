@@ -3470,26 +3470,51 @@ function calRenderNotes(notes, uid, forceEditable) {
   // 🆕 2026-11-16：整份 notes 只建一次 {include} 索引，无语法时不扫描。
   const gpIncludeIndex = /\{include\s+(?:name|TERM)\s*=/i.test(raw) ? calCollectGpIncludeIndex() : null;
   if (!calNotesCanEdit(uid, forceEditable)) {
-    // 🆕 2026-11-07：唯讀（include / ro）行程也要顯示小事件群外框（與桌面 tlRenderNotes 同口徑）。
-    //   舊版整段渲染直接 return，沒走 calSplitMdBlocks，故不會產生 .md-unit.is-gp。
-    //   以 gp 區塊為切點：只把 type==='gp' 那段包外框（不掛編輯小圓點），其餘維持整段渲染；
-    //   沒有 gp 區塊時沿用原本單次 renderMarkdown，零回歸。
-    const display = calNotesWithChecks(calStripGpMarkers(raw), uid, false);
+    // ★ 2026-12-01：项次必须与便利贴 canEdit 分支一致——便利贴对每个 calSplitMdBlocks
+    //   单元都给一颗圆点（task 行内 ✎ / 其它单元外层 ✎）。旧 ro 分支只包 gp+hr，
+    //   段落／列表／标题／代码等没有圆点，同一事件最后项次会少很多（实测 24 vs 42）。
+    //   roDot 时改用「同一批 block」逐项挂点；无 roDot 仍维持旧行为零回归。
+    //   roDot 仍走既有 calOpenEditBlockDialog / calOpenEditNoteCheckDialog → calNotesRoLocked 守门。
+    const roDot = !!(uid && (state.calEvents || []).some((x) => x && x.uid === uid && x.ro));
+    // ★ 编号由 JS 按 block 序号写进 counter-set，CSS 只负责显示（避免隐藏/重置让编号跳到 24）。
+    const allBlocks = calSplitMdBlocks(raw);
+    const seqByLine = new Map();
+    allBlocks.forEach((b, idx) => { seqByLine.set(b.start, idx + 1); });
+    const display = calNotesWithChecks(calStripGpMarkers(raw), uid, false, roDot ? { roDot: true, seqByLine: seqByLine } : undefined);
     const renderChunk = (s) => calRenderWithIncludes(s, gpIncludeIndex);
-    const gpBlocks = calSplitMdBlocks(raw).filter((b) => b.type === 'gp');
-    if (!gpBlocks.length) return renderChunk(display);
+    const wrapBlocks = roDot ? allBlocks : allBlocks.filter((b) => b.type === 'gp' || b.type === 'hr');
+    if (!wrapBlocks.length) return renderChunk(display);
     const dLines = display.split('\n');
     let out = '', cursor = 0;
-    gpBlocks.forEach((b) => {
+    wrapBlocks.forEach((b) => {
       if (cursor < b.start) out += renderChunk(dLines.slice(cursor, b.start).join('\n'));
-      // 🆕 2026-11-14：與桌面 tlRenderNotes 唯讀分支、以及下方 canEdit 分支同口徑補齊 data-gp-rail，
-      //    否則唯讀行程的 gp 群只有 fg/bg 底色、沒有軌道外框（CSS 靠 [data-gp-rail]::after 畫軌道）。
-      out += '<div class="md-unit is-gp"' + (b.anim ? ' data-gp-anim="' + b.anim + '"' : '') +
-        (b.railStyle ? ' data-gp-rail="' + b.railStyle + '"' : '') +
-        // 🆕 2026-11-22：具名围栏加 data-gp-name 锚点（与桌面同口径），供 {pmenu NAME} 定位按钮就地跳转。
-        (b.name ? ' data-gp-name="' + escapeHtml(b.name) + '"' : '') +
-        (b.termName ? ' data-gp-term="' + escapeHtml(b.termName) + '"' : '') + calGpInlineStyle(b) + '>' +
-        renderChunk(dLines.slice(b.start, b.end + 1).join('\n')) + '</div>';
+      const isGp = b.type === 'gp';
+      const chunkRaw = dLines.slice(b.start, b.end + 1).join('\n');
+      // task 行沿用 calNotesWithChecks 已挂好的行内 roDot，不再套 .md-unit（与 canEdit 分支同构）。
+      if (b.type === 'task') {
+        out += renderChunk(chunkRaw);
+        cursor = b.end + 1;
+        return;
+      }
+      const seq = seqByLine.get(b.start) || 0;
+      const seqText = seq ? '<span class="gp-edit-seq-text">' + seq + '</span>' : '';
+      const roBtn = roDot
+        ? '<button type="button" class="md-unit-edit' + (b.type === 'hr' ? ' gp-edit-hr' : '') + '" data-ro="1" data-gp-seq="' + seq + '"' +
+          (seq ? ' style="counter-set: gp-edit-item ' + (seq - 1) + '"' : '') +
+          ' title="唯讀 · 請到便利貼修改區塊"' +
+          ' data-uid="' + escapeHtml(uid) + '" data-start="' + b.start + '" data-end="' + b.end + '" data-type="' + b.type + '"' +
+          ' onclick="calOpenEditBlockDialog(event,\'' + escapeHtml(uid) + '\',' + b.start + ',' + b.end + ',\'' + b.type + '\')">' + seqText + '✎</button>'
+        : '';
+      // gp 只在整组挂一颗外层 roBtn；移除行内 roDot，与便利贴 plain:true 同口径。
+      const chunkHtml = isGp && roDot
+        ? chunkRaw.replace(/<button\b[^>]*\bclass="ev-md-edit"[^>]*>✎<\/button>/g, '')
+        : chunkRaw;
+      out += '<div class="md-unit' + (isGp ? ' is-gp' : '') + '"' +
+        (isGp && b.anim ? ' data-gp-anim="' + b.anim + '"' : '') +
+        (isGp && b.railStyle ? ' data-gp-rail="' + b.railStyle + '"' : '') +
+        (isGp && b.name ? ' data-gp-name="' + escapeHtml(b.name) + '"' : '') +
+        (isGp && b.termName ? ' data-gp-term="' + escapeHtml(b.termName) + '"' : '') +
+        (isGp ? calGpInlineStyle(b) : '') + '>' + roBtn + renderChunk(chunkHtml) + '</div>';
       cursor = b.end + 1;
     });
     if (cursor < dLines.length) out += renderChunk(dLines.slice(cursor).join('\n'));
@@ -3497,10 +3522,14 @@ function calRenderNotes(notes, uid, forceEditable) {
   }
   const lines = raw.split('\n');
   let out = '';
-  calSplitMdBlocks(raw).forEach((b) => {
+  const allEditBlocks = calSplitMdBlocks(raw);
+  // ★ 可编辑分支（便利贴走这里）也要写实体项次。
+  const editSeqByLine = new Map();
+  allEditBlocks.forEach((b, idx) => { editSeqByLine.set(b.start, idx + 1); });
+  allEditBlocks.forEach((b) => {
     if (b.type === 'task') {
       // checkbox 行逐行獨立：一律沿用行內「編輯子事件」小圓點，不加外層區塊圓點
-      out += calTaskLineWithIncludes(lines[b.start], gpIncludeIndex, uid, b.start, true) + '\n';
+      out += calTaskLineWithIncludes(lines[b.start], gpIncludeIndex, uid, b.start, true, { seqByLine: editSeqByLine }) + '\n';
       return;
     }
     // 🆕 只剝「顯示副本」的 {gp}；編輯對話框讀的是 notes 原文，標記必須留著才能維持分組
@@ -3518,12 +3547,15 @@ function calRenderNotes(notes, uid, forceEditable) {
     const gpCls = b.type === 'gp' ? ' is-gp' : '';
     const gpStyle = b.type === 'gp' ? calGpInlineStyle(b) : '';
     const gpBadges = (b.type === 'gp') ? calGpBadgesHtml(b) : '';
+    const seq = editSeqByLine.get(b.start) || 0;
+    const seqText = seq ? '<span class="gp-edit-seq-text">' + seq + '</span>' : '';
     out += '<div class="md-unit' + gpCls + '"' +
       (b.type === 'gp' && b.anim ? ' data-gp-anim="' + b.anim + '"' : '') +
       (b.type === 'gp' && b.railStyle ? ' data-gp-rail="' + b.railStyle + '"' : '') +
-      gpStyle + '>' + gpBadges + '<button type="button" class="md-unit-edit" title="編輯' +
-      calMdUnitTypeName(b.type) + '" onclick="calOpenEditBlockDialog(event,\'' + escapeHtml(uid) +
-      '\',' + b.start + ',' + b.end + ',\'' + b.type + '\')">✎</button>' +
+      gpStyle + '>' + gpBadges + '<button type="button" class="md-unit-edit' + (b.type === 'hr' ? ' gp-edit-hr' : '') + '"' +
+      (seq ? ' data-gp-seq="' + seq + '" style="counter-set: gp-edit-item ' + (seq - 1) + '"' : '') +
+      ' title="編輯' + calMdUnitTypeName(b.type) + '" onclick="calOpenEditBlockDialog(event,\'' + escapeHtml(uid) +
+      '\',' + b.start + ',' + b.end + ',\'' + b.type + '\')">' + seqText + '✎</button>' +
       calRenderWithIncludes(prepared, gpIncludeIndex) + '</div>';
   });
   return out;
@@ -3667,12 +3699,23 @@ function calNoteCheckLineHtml(line, uid, i, canEdit, opts) {
   // 🆕 gp 區塊傳 baseLine＝該區塊在整份 notes 的起始行號；勾選回寫必須用全域行號。
   const baseLine = (opts && Number.isInteger(opts.baseLine)) ? opts.baseLine : 0;
   const lineNo = baseLine + i;
-  // ✎（編輯子事件）與桌面 tlTaskLineHtml 同口徑：只有真的可編輯才給；ro 行程在行程檢視不給。
+  // ✎（編輯子事件）與桌面 tlTaskLineHtml 同口徑：可編輯行程給行內 ✎；ro 行程在行程檢視給
+  //   data-ro="1" 的右鍵入口（calOpenEditNoteCheckDialog 內仍有 calNotesRoLocked 守門，只提示去便利貼改）。
+  //   ★ 2026-12-01：ro 也要掛，否則 LITE 只數 gp/hr 外層點，項次會比便利貼少。
   //   canEdit 由呼叫端算好傳進來（每個事件只查一次 state.calEvents，不在行級重複 find）。
-  const editButton = (!plain && canEdit)
-    ? '<button type="button" class="ev-md-edit" title="編輯 checkbox 子事件" onclick="calOpenEditNoteCheckDialog(event,\'' +
-      escapeHtml(uid) + '\',' + i + ')">✎</button>'
-    : '';
+  const roDot = !!(opts && opts.roDot);
+  // ★ 2026-12-01：编号由 JS 按 block 序号写进 counter-set，CSS 只负责显示。
+  const seq = (opts && opts.seqByLine && opts.seqByLine.get(lineNo)) || 0;
+  const seqAttr = seq ? ' data-gp-seq="' + seq + '" style="counter-set: gp-edit-item ' + (seq - 1) + '"' : '';
+  const seqText = seq ? '<span class="gp-edit-seq-text">' + seq + '</span>' : '';
+  const editButton = roDot
+    ? '<button type="button" class="ev-md-edit" data-ro="1"' + seqAttr + ' title="唯讀 · 請到便利貼修改子事件" data-uid="' +
+      escapeHtml(uid) + '" data-line="' + i + '" onclick="calOpenEditNoteCheckDialog(event,\'' +
+      escapeHtml(uid) + '\',' + i + ')">' + seqText + '✎</button>'
+    : (!plain && canEdit)
+      ? '<button type="button" class="ev-md-edit"' + seqAttr + ' title="編輯 checkbox 子事件" onclick="calOpenEditNoteCheckDialog(event,\'' +
+        escapeHtml(uid) + '\',' + i + ')">' + seqText + '✎</button>'
+      : '';
   // ⚠️ 勾選互動（onclick/onkeydown/role）只掛在「框框本身」.ev-cb 上，與桌面 tlTaskLineHtml 同口徑——
   //   整行（含文字 .ev-md-check-text）不再觸發，避免手機上點到文字就誤勾（原先 onclick 掛在外層 .ev-md-check 整行）。
   // 🆕 plain 只代表「共用外層圓點、不掛行內 ✎」；勾選互動與一般 checkbox 完全相同，

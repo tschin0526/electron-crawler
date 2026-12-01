@@ -475,7 +475,13 @@ body {
 /* ☐ 每事件「只显示未完成 checkbox 子事件」开关（与桌面 index.html 同款金色胶囊） */
 .ev-undone-filter-btn { margin-left: 4px; padding: 1px 5px; font-size: 12px; line-height: 1.6; border: 1px solid #f5c518; border-radius: 999px; background: transparent; color: #f5c518; cursor: pointer; vertical-align: middle; }
 .ev-undone-filter-btn:hover, .ev-undone-filter-btn.active { background: rgba(245,197,24,.14); color: #f5c518; border-color: #f5c518; }
-.ev-item.only-undone-checks .ev-md-check.done { display: none !important; }
+/* ★ 2026-12-01：隐藏已完成行时保留盒模型（裁切隐藏），CSS counter 才不会跳号 */
+.ev-item.only-undone-checks .ev-md-check.done {
+  position: absolute !important; left: 0; top: 0; width: 1px; height: 1px;
+  margin: 0 !important; padding: 0 !important; overflow: hidden !important;
+  clip: rect(0 0 0 0) !important; clip-path: inset(50%) !important;
+  visibility: hidden !important; pointer-events: none !important;
+}
 /* 過濾中：勾選行改為「一行一個區塊」並收掉行間 <br>（LITE 備註由 breaks:true 產出 br，
    若只藏掉完成的 span，會殘留空白行；桌面端 .ev-md-check 本就是 block，此處靠過濾態對齊同一視覺） */
 .ev-item.only-undone-checks .ev-md-check { display: block; }
@@ -1108,6 +1114,24 @@ body {
 .md-unit-edit { position: absolute; left: 0; top: .1em; }
 .md-unit-edit:active, .ev-md-edit:active { opacity: 1; }
 .md-unit-edit:focus-visible, .ev-md-edit:focus-visible { opacity: 1; outline: 2px solid var(--gold); outline-offset: 2px; }
+.md-unit-edit[data-ro="1"], .ev-md-edit[data-ro="1"] { opacity: .45; cursor: context-menu; }
+.md-unit-edit[data-ro="1"]:hover, .md-unit-edit[data-ro="1"]:focus-visible,
+.ev-md-edit[data-ro="1"]:hover, .ev-md-edit[data-ro="1"]:focus-visible { opacity: .9; }
+/* 編輯小圓點項次：純 CSS counter，按事件卡內圓點順序編號；角標絕對定位，不改圓點尺寸/間距/版面 */
+.ev-item[data-uid] { counter-reset: gp-edit-item; }
+.ev-item[data-uid] .ev-md-edit,
+.ev-item[data-uid] .md-unit-edit { counter-increment: gp-edit-item; }
+.ev-md-edit { position: relative; }
+/* ★ 2026-12-01：编号改由 JS 写入按钮内的实体文字，不再让 CSS counter 自己累增 */
+.ev-item[data-uid] .ev-md-edit::after,
+.ev-item[data-uid] .md-unit-edit::after { content: none !important; }
+.gp-edit-seq-text {
+  position: absolute; right: -4px; top: -4px; box-sizing: border-box;
+  min-width: 9px; height: 9px; border-radius: 50%;
+  background: var(--gold, #c9a227); color: #1f2937; box-shadow: 0 0 0 1px rgba(255,255,255,.85);
+  font-size: 7px; font-weight: 700; line-height: 9px; text-align: center; pointer-events: none;
+}
+.md-unit-edit.gp-edit-hr { top: .35em; }
 /* ＋☐ 列表行入口（與 ☐/☑ 同款金色膠囊） */
 .ev-addcheck-btn { margin-left: 4px; padding: 1px 5px; font-size: 12px; line-height: 1.6; border: 1px solid #f5c518; border-radius: 999px; background: transparent; color: #f5c518; cursor: pointer; vertical-align: middle; }
 .ev-addcheck-btn:hover, .ev-addcheck-btn:active { background: rgba(245,197,24,.14); }
@@ -2247,13 +2271,24 @@ body.dark .cal-sticky-src-badge.is-view { color: #c4b5fd; }
 .cal-sticky-body .ev-md-check.done .ev-md-check-text { text-decoration: line-through; opacity: .75; }
 .cal-sticky-body .ev-md-check + br, .cal-sticky-body br:has(+ .ev-md-check) { display: none !important; }
 /* 「只顯示未完成 checkbox」：整行隱藏完成的子事件（與列表 .only-undone-checks 同一口徑） */
-.cal-sticky-body.cal-sticky-only-undone .ev-md-check.done { display: none !important; }
+/* ★ 2026-12-01：裁切隐藏，保留 counter 递增，避免开关改变项次编号 */
+.cal-sticky-body.cal-sticky-only-undone .ev-md-check.done {
+  position: absolute !important; left: 0; top: 0; width: 1px; height: 1px;
+  margin: 0 !important; padding: 0 !important; overflow: hidden !important;
+  clip: rect(0 0 0 0) !important; clip-path: inset(50%) !important;
+  visibility: hidden !important; pointer-events: none !important;
+}
 /* 🆕「只看未完成」时，按 md-unit 内 checkbox 完成状态决定是否隐藏整个区块：
    - gp-all-done ＝ 区块内所有 checkbox 都完成了 → 隐藏整个块（含说明行）
    - gp-no-checkbox ＝ 区块内根本没有 checkbox → 隐藏（无完成追踪意义）
    - gp-has-undone ＝ 区块内还有未完成的 checkbox → 保留显示（包括里面的说明行） */
-.cal-sticky-body.cal-sticky-only-undone .md-unit.gp-all-done { display: none !important; }
-.cal-sticky-body.cal-sticky-only-undone .md-unit.gp-no-checkbox { display: none !important; }
+.cal-sticky-body.cal-sticky-only-undone .md-unit.gp-all-done,
+.cal-sticky-body.cal-sticky-only-undone .md-unit.gp-no-checkbox {
+  position: absolute !important; left: 0; top: 0; width: 1px; height: 1px;
+  margin: 0 !important; padding: 0 !important; overflow: hidden !important;
+  clip: rect(0 0 0 0) !important; clip-path: inset(50%) !important;
+  visibility: hidden !important; pointer-events: none !important;
+}
 /* 🆕 便利貼內 checkbox：内框＝字體色、外框＝金色；兩者最細線緊密嵌套無縫隙；框＝字體大小（em 相對單位）
    （僅作用於便利貼正文 .cal-sticky-body，不動主畫面 .ev-notes 的 checkbox） */
 .cal-sticky-body .ev-cb {

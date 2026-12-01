@@ -23,7 +23,12 @@
     // 仅当 今天按钮 / 点选日期格 时才为 true；编辑存档 / 过滤 / 搜索 / 切范围 / < > 一律恢复 prevScrollTop（2026-09-30 用户反馈）
     let tlDetailListScrollPending = false;
     // ⚠️ 加载标记（一次性）：确认本文件已生效。若硬刷新后 DevTools Console 看不到这行 → 跑的是旧缓存脚本
-    if (!window.__calEditorLoaded) { window.__calEditorLoaded = true; console.log('[calendar-editor] 已加载 — 滚动策略(2026-09-30-v3)：进入程式 / 切换 列表·日·月·周·年 模式 / 按「今天」/ 点选日期格 → 表身滚到今天；编辑存档 / 过滤 / 搜索 / 切范围 / < > 不自动滚动'); }
+    if (!window.__calEditorLoaded) {
+      window.__calEditorLoaded = true;
+      window.__calEditorBuild = 'dotseq-v305-20261201';
+      console.log('[calendar-editor] 已加载 — BUILD dotseq-v305-20261201（编辑项次：只读分支与便利贴同批 block 计数，旧 29 → 新 42）');
+      console.log('[calendar-editor] 滚动策略(2026-09-30-v3)：进入程式 / 切换 列表·日·月·周·年 模式 / 按「今天」/ 点选日期格 → 表身滚到今天；编辑存档 / 过滤 / 搜索 / 切范围 / < > 不自动滚动');
+    }
     // 下方明细显示范围：'day'=选定日单日 / 'full'=整月（月模式）·整周（周模式）·整年（年模式）。仅内存态，不持久化。
     // 第十一批：年视图默认 'full'（整年＝「表身 默认 by 年」）；月/週/日仍默认 'day'（见 tlSetMode，尊重「默认以日显示」）。
     // 初始值取年视图默认（'full'）——因 tlCalMode 现已默认 'year'（第十一批）。
@@ -3464,44 +3469,64 @@
         // 🆕 2026-11-07：唯讀（include / ro）行程也要顯示小事件群外框。
         //   舊版這裡「整段渲染」直接 return，沒走 tlSplitMdBlocks，永遠不會產生 .md-unit.is-gp；
         //   便利貼層傳 forceEditable=true 走分塊，所以同一份內容在便利貼有框、行程視圖沒框。
-        //   做法：用「原始底稿」的 gp 區間去切「顯示副本」（已剝 {gp}、已轉 checkbox，行數不變），
-        //   只把 type==='gp' 那段包上 .md-unit.is-gp（**不掛編輯小圓點**，維持唯讀），
-        //   其餘連續行仍照舊整段渲染；完全沒有 gp 區塊時沿用原本單次 renderMarkdown，零回歸。
+        //   做法：用「原始底稿」的切块去切「顯示副本」（已剝 {gp}、已轉 checkbox，行數不變）。
+        //   ★ roDot 时与便利贴 canEdit 分支用同一批 block：task 行内 roDot / 其它单元外层 roDot，
+        //     最后一项次才与便利贴一致（2026-12-01 修正 24 vs 42）；gp 内仍只挂一颗外层点。
+        //   无 roDot（节日/tooltip）时仍只包 gp/hr，维持旧行为零回归。
         const rawN = raw.replace(/\r\n/g, '\n');
         // 🆕 roDot：唯讀（include 外部檔）行程仍顯示「編輯小圓點」當右鍵入口 →
         //    「跳轉到便利貼」等非編輯功能不會因唯讀而連入口一起消失（2026-11-08 使用者回報）。
         //    只有「有 uid、找得到事件、且 event.ro」才加；節日／tooltip（uid=null 或 event=null）維持無圓點。
         const roDot = !!(uid && event && event.ro && !forceEditable);
-        const roOpts = roDot ? { roDot: true } : undefined;
+        // ★ 2026-12-01：项次必须与便利贴 canEdit 分支一致——便利贴对每个 tlSplitMdBlocks
+        //   单元都给一颗圆点（task 行内 ✎ / 其它单元外层 ✎）。旧 ro 分支只包 gp+hr，
+        //   段落／列表／标题／代码等没有圆点，同一事件最后项次会少很多（实测 24 vs 42）。
+        //   ★★ 截图实测还有第二层问题：CSS counter 只数到 24（隐藏/重置导致），所以这里直接把
+        //   编号用 counter-set 写进每颗点的 inline style，CSS 只负责显示，不再自己累加。
+        const allBlocks = tlSplitMdBlocks(rawN);
+        const seqByLine = new Map();
+        allBlocks.forEach((b, idx) => { seqByLine.set(b.start, idx + 1); });
+        const roOpts = roDot ? { roDot: true, seqByLine: seqByLine } : undefined;
         const display = tlNotesWithChecks(tlStripGpMarkers(rawN), uid, roOpts);
         // 🆕 2026-11-16：{include name="NAME"} 在分块之后、renderMarkdown 之前就地展开 →
         //   原始 data-start/end 行号不受影响；插入内容不经过 tlNotesWithChecks → GFM checkbox 天然 disabled（只读）。
         const renderChunk = (s) => tlRenderWithIncludes(s, gpIncludeIndex);
-        const gpBlocks = tlSplitMdBlocks(rawN).filter((b) => b.type === 'gp');
-        if (!gpBlocks.length) return renderChunk(display);
+        const wrapBlocks = roDot ? allBlocks : allBlocks.filter((b) => b.type === 'gp' || b.type === 'hr');
+        if (!wrapBlocks.length) return renderChunk(display);
         const dLines = display.replace(/\r\n/g, '\n').split('\n');
         let out = '', cursor = 0;
-        gpBlocks.forEach((b) => {
+        wrapBlocks.forEach((b) => {
           if (cursor < b.start) out += renderChunk(dLines.slice(cursor, b.start).join('\n'));
+          const isGp = b.type === 'gp';
+          const chunkRaw = dLines.slice(b.start, b.end + 1).join('\n');
+          const seq = seqByLine.get(b.start) || 0;
+          const seqText = seq ? '<span class="gp-edit-seq-text">' + seq + '</span>' : '';
+          // task 行沿用 tlNotesWithChecks 已挂好的行内 roDot，不再套 .md-unit（与 canEdit 分支同构）。
+          if (b.type === 'task') {
+            out += renderChunk(chunkRaw);
+            cursor = b.end + 1;
+            return;
+          }
           const roBtn = roDot
-            ? '<button type="button" class="md-unit-edit" data-ro="1" title="只读 · 右键可用「跳转到便利贴」等定位功能"' +
+            ? '<button type="button" class="md-unit-edit' + (b.type === 'hr' ? ' gp-edit-hr' : '') + '" data-ro="1" data-gp-seq="' + seq + '"' +
+              (seq ? ' style="counter-set: gp-edit-item ' + (seq - 1) + '"' : '') +
+              ' title="只读 · 右键可用「跳转到便利贴」等定位功能"' +
               ' data-uid="' + tlEscapeHtml(uid) + '" data-start="' + b.start + '" data-end="' + b.end + '" data-type="' + b.type + '"' +
-              ' onclick="tlOpenRoDotMenu(event)">\u270e</button>'
+              ' onclick="tlOpenRoDotMenu(event)">' + seqText + '\u270e</button>'
             : '';
-          // 🆕 2026-11-14：唯讀（include / ro）行程也要掛 data-gp-rail。
-          //    軌道外框由 CSS .md-unit.is-gp[data-gp-rail]::after 的 mask trick 畫；少了這個屬性
-          //    就只剩 tlGpInlineStyle 的 fg/bg 底色，與便利貼（forceEditable 走 canEdit 分支）不一致。
-          //    ⚠️ 與下方 canEdit 分支 (b.railStyle → data-gp-rail) 完全同口徑，別只改一邊。
-          // ★ 只读事件已有外层 roBtn（整组右键入口）；tlNotesWithChecks 的逐行 roDot 会在
-          //   围栏内的 checkbox 行再挂一颗 ✎ → 同一群出现两颗编辑圆点（用户回报，便利贴只有一颗）。
-          //   这里只移除「围栏块内部」的逐行圆点；块外 task 行仍保留自己的 roDot 入口。
-          const gpHtmlRaw = dLines.slice(b.start, b.end + 1).join('\n');
-          const gpHtml = roDot ? gpHtmlRaw.replace(/<button\b[^>]*\bclass="ev-md-edit"[^>]*>✎<\/button>/g, '') : gpHtmlRaw;
-          out += '<div class="md-unit is-gp"' + (b.anim ? ' data-gp-anim="' + b.anim + '"' : '') +
-            (b.railStyle ? ' data-gp-rail="' + b.railStyle + '"' : '') +
-            (b.name ? ' data-gp-name="' + tlEscapeHtml(b.name) + '"' : '') +
-            (b.termName ? ' data-gp-term="' + tlEscapeHtml(b.termName) + '"' : '') + tlGpInlineStyle(b) + '>' + tlGpBadgesHtml(b) + roBtn +
-            renderChunk(tlSeparateGpHorizontalRules(gpHtml)) + '</div>';
+          // 🆕 2026-11-14：唯讀 gp 也要掛 data-gp-rail（軌道外框走既有 mask trick），hr 不自帶 gp 屬性。
+          // ★ gp 只在整组挂一颗外层 roBtn；移除 tlNotesWithChecks 在围栏内 checkbox 行挂的逐行 roDot，
+          //   与便利贴 canEdit 分支的 plain:true 同口径（不然同一群两颗点）。块外 task 行的 roDot 保留。
+          const chunkHtml = isGp && roDot
+            ? chunkRaw.replace(/<button\b[^>]*\bclass="ev-md-edit"[^>]*>✎<\/button>/g, '')
+            : chunkRaw;
+          out += '<div class="md-unit' + (isGp ? ' is-gp' : '') + '"' +
+            (isGp && b.anim ? ' data-gp-anim="' + b.anim + '"' : '') +
+            (isGp && b.railStyle ? ' data-gp-rail="' + b.railStyle + '"' : '') +
+            (isGp && b.name ? ' data-gp-name="' + tlEscapeHtml(b.name) + '"' : '') +
+            (isGp && b.termName ? ' data-gp-term="' + tlEscapeHtml(b.termName) + '"' : '') +
+            (isGp ? tlGpInlineStyle(b) + tlGpBadgesHtml(b) : '') + '>' + roBtn +
+            renderChunk(isGp ? tlSeparateGpHorizontalRules(chunkHtml) : chunkHtml) + '</div>';
           cursor = b.end + 1;
         });
         if (cursor < dLines.length) out += renderChunk(dLines.slice(cursor).join('\n'));
@@ -3509,13 +3534,16 @@
       }
       const lines = raw.replace(/\r\n/g, '\n').split('\n');
       const blocks = tlSplitMdBlocks(raw);
+      // ★ 可编辑分支（便利贴走这里）也要写实体项次：CSS ::after 已关闭，不能漏。
+      const seqByLine = new Map();
+      blocks.forEach((b, idx) => { seqByLine.set(b.start, idx + 1); });
       const uidAttr = tlEscapeHtml(uid);
       let out = '';
       const payloadSink = [];   // ★ 隐藏 payload 延迟到所有渲染之后再还原（避免 corpus 里的 [[TERM]] 被误渲染）
       blocks.forEach((b) => {
         if (b.type === 'task') {
           // checkbox 行：保留既有「行內編輯小圓點」（編輯子事件），不加外層區塊圓點
-          out += tlRenderNameRefs(tlRenderTermDefs(tlTaskLineWithIncludes(lines[b.start], gpIncludeIndex, uid, b.start, forceEditable, payloadSink))) + '\n';
+          out += tlRenderNameRefs(tlRenderTermDefs(tlTaskLineWithIncludes(lines[b.start], gpIncludeIndex, uid, b.start, forceEditable, payloadSink, seqByLine))) + '\n';
           return;
         }
         // 🆕 只剝「顯示副本」的 {gp}；編輯對話框讀的是 ev.notes 原文，標記必須留著才能維持分組
@@ -3543,14 +3571,18 @@
         //   行首允许一个列表／引用符号（`- [[alert:…]]` 这种）；带 {gp} 的行已被上面剥掉标记、
         //   且 tlSplitMdBlocks 会把它们归到 gp 区块，走既有的整群搬移，两者不会重叠。
         const mkOne = (b.start === b.end && /^\s*(?:[-*>]\s+)?\[\[[^\]\n]+\]\]\s*$/.test(chunk)) ? ' data-mk="1"' : '';
+        const seq = seqByLine.get(b.start) || 0;
+        const seqText = seq ? '<span class="gp-edit-seq-text">' + seq + '</span>' : '';
         out += '<div class="md-unit' + gpCls + '"' +
           (b.type === 'gp' && b.anim ? ' data-gp-anim="' + b.anim + '"' : '') +
           (b.type === 'gp' && b.railStyle ? ' data-gp-rail="' + b.railStyle + '"' : '') +
           (b.type === 'gp' && b.name ? ' data-gp-name="' + tlEscapeHtml(b.name) + '"' : '') +
           (b.type === 'gp' && b.termName ? ' data-gp-term="' + tlEscapeHtml(b.termName) + '"' : '') +
-          gpStyle + '>' + gpBadges + '<button type="button" class="md-unit-edit" title="' + tlEditUnitTip(b.type) + '"' +
+          gpStyle + '>' + gpBadges + '<button type="button" class="md-unit-edit' + (b.type === 'hr' ? ' gp-edit-hr' : '') + '"' +
+          (seq ? ' data-gp-seq="' + seq + '" style="counter-set: gp-edit-item ' + (seq - 1) + '"' : '') +
+          ' title="' + tlEditUnitTip(b.type) + '"' +
           ' data-uid="' + uidAttr + '" data-start="' + b.start + '" data-end="' + b.end + '" data-type="' + b.type + '"' + mkOne +
-          ' onclick="tlOpenEditBlockDialog(event,\'' + uidAttr + '\',' + b.start + ',' + b.end + ',\'' + b.type + '\')">\u270e</button>' +
+          ' onclick="tlOpenEditBlockDialog(event,\'' + uidAttr + '\',' + b.start + ',' + b.end + ',\'' + b.type + '\')">' + seqText + '\u270e</button>' +
           inner + '</div>';
       });
       // ★ 统一还原隐藏 payload：此时 termDefs/nameRefs/renderMarkdown 都已结束，
@@ -4705,7 +4737,8 @@
     }
     // 独立 task 行里的 {include}：同样用占位符法在原文层展开、checkbox 行渲染后注入 box。
     //   （blocks.forEach 的 task 分支不走 tlRenderWithIncludes，需单独覆盖；gp 块内行已在 inner 链处理。）
-    function tlTaskLineWithIncludes(line, index, uid, i, forceEditable, payloadSink) {
+    function tlTaskLineWithIncludes(line, index, uid, i, forceEditable, payloadSink, seqByLine) {
+      const seqOpts = seqByLine ? { seqByLine: seqByLine } : undefined;
       const hasPicture = /\{include\s+picture\s*=/i.test(String(line));
       const hasList = TL_LIST_RE_ANY.test(String(line));
       const hasPmenu = TL_PMENU_RE_ANY.test(String(line));
@@ -4715,7 +4748,7 @@
       const hasWhereuseText = TL_WHEREUSE_TEXT_RE_ANY.test(String(line));
       const hasLocate = TL_LOCATE_RE_ANY.test(String(line));
       if (!hasList && !hasPmenu && !hasTermList && !hasWhereuse && !hasWhereuseName && !hasWhereuseText && !hasLocate && !/\{include\s/.test(String(line))) {
-        return tlTaskLineHtml(line, uid, i, forceEditable);
+        return tlTaskLineHtml(line, uid, i, forceEditable, seqOpts);
       }
       let seq = 0;
       const ph = new Map();
@@ -4776,7 +4809,7 @@
           return tok;
         });
       }
-      let html = tlTaskLineHtml(prepared, uid, i, forceEditable);
+      let html = tlTaskLineHtml(prepared, uid, i, forceEditable, seqOpts);
       const whereuseHits = {};
       ph.forEach((v, tok) => {
         const box = v.isLocate ? tlGpLocateChipHtml(v)
@@ -5929,11 +5962,15 @@
       //    讓「跳轉到便利貼／臨時開啟」等非編輯功能仍可用，且 data-line 供 tlCtxUnitOf 精確反推該筆小事件。
       //    ⛔ 左鍵不進編輯（唯讀），改開同一套事件右鍵選單；節日／tooltip（uid=null）不走這條。
       const roDot = !!(opts && opts.roDot);
+      // ★ 2026-12-01：编号由 JS 按 block 序号写进 counter-set，避免 CSS counter 受隐藏/重置影响。
+      const seq = (opts && opts.seqByLine && opts.seqByLine.get(lineNo)) || 0;
+      const seqAttr = seq ? ' data-gp-seq="' + seq + '" style="counter-set: gp-edit-item ' + (seq - 1) + '"' : '';
+      const seqText = seq ? '<span class="gp-edit-seq-text">' + seq + '</span>' : '';
       const editButton = roDot
-        ? '<button type="button" class="ev-md-edit" data-ro="1" title="只读 · 右键可用「跳转到便利贴」等定位功能" data-uid="' + tlEscapeHtml(uid) + '" data-line="' + i + '" onclick="tlOpenRoDotMenu(event)">\u270e</button>'
+        ? '<button type="button" class="ev-md-edit" data-ro="1"' + seqAttr + ' title="只读 · 右键可用「跳转到便利贴」等定位功能" data-uid="' + tlEscapeHtml(uid) + '" data-line="' + i + '" onclick="tlOpenRoDotMenu(event)">' + seqText + '\u270e</button>'
         : (!plain && uid && event && (!event.ro || forceEditable)
-          ? '<button type="button" class="ev-md-edit" title="编辑 checkbox 子事件" data-uid="' + tlEscapeHtml(uid) + '" data-line="' + i + '" onclick="tlOpenEditNoteCheckDialog(event,\'' +
-            tlEscapeHtml(uid) + '\',' + i + ')">\u270e</button>'
+          ? '<button type="button" class="ev-md-edit"' + seqAttr + ' title="编辑 checkbox 子事件" data-uid="' + tlEscapeHtml(uid) + '" data-line="' + i + '" onclick="tlOpenEditNoteCheckDialog(event,\'' +
+            tlEscapeHtml(uid) + '\',' + i + ')">' + seqText + '\u270e</button>'
           : '');
       // 🆕 plain 只代表「共用外层圆点、不挂行内 ✎」；勾选互动与一般 checkbox 完全相同，
       //    data-line／onclick 一律用全域行号 lineNo（gp 区块由 baseLine 补上偏移）。
