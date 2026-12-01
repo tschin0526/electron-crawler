@@ -686,7 +686,11 @@
 //       五处 ?v 刷为 lite-gp-editdot-seq-20261130，APP_VERSION/manifest 1.10.114→1.10.115。
 // v304：唯读分支的 hr/gp 补 roDot 与 .md-unit 包壳，与便利贴 forceEditable 分支项次一致；calendar-editor.js/style.css 改，
 //       五处 ?v 刷为 lite-hr-editdot-20261201，APP_VERSION/manifest 1.10.115→1.10.116。
-const CACHE_NAME = 'md-editor-lite-v305';
+// v305：三端编辑小圆点项次统一（只读分支按同批 block 计数、实体文字编号）；五处 ?v 刷为 lite-rodot-seq-20261201，
+//       APP_VERSION/manifest 1.10.116→1.10.117。
+// v306：修复 {whereuse TEXT=...} 渲染时调用不存在的 calTermsFingerprint() 导致启动「讀取失敗」；改用 LITE 既有的
+//       calTermListFingerprint()；五处 ?v 刷为 lite-whereuse-text-fix-20261201，APP_VERSION/manifest 1.10.117→1.10.118。
+const CACHE_NAME = 'md-editor-lite-v306';
 const ASSETS = [
   './',
   './index.html',

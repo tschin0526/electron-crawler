@@ -3160,7 +3160,7 @@ let _calWhereuseTextCacheKey = null, _calWhereuseTextCache = null;
 function calCollectGpWhereuseTextHits(textPattern) {
   const q = String(textPattern == null ? '' : textPattern).trim();
   if (!q) return [];
-  const key = calTermsFingerprint() + '|TEXT|' + q.toLowerCase();
+  const key = calTermListFingerprint() + '|TEXT|' + q.toLowerCase();
   if (_calWhereuseTextCacheKey === key && _calWhereuseTextCache) return _calWhereuseTextCache;
   const list = (state && state.calEvents) ? state.calEvents : [];
   _calWhereuseTextCacheKey = key;
