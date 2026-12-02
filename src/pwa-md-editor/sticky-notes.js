@@ -1993,6 +1993,94 @@ function calStickySyncEditBtn() {
     if (calStickyIsOpen && typeof calReturnSync === 'function') calReturnSync();
   } catch (_) {}
 }
+// ★ v344：手机版同桌面——进入编辑时把编辑框滚到渲染视图当前可见位置对应的原文行。
+function calStickyRenderedTopLine() {
+  const body = calStickyEl('calStickyBody');
+  if (!body || !body.offsetHeight) return -1;
+  const br = body.getBoundingClientRect();
+  const dots = Array.prototype.slice.call(body.querySelectorAll('.ev-md-edit[data-line], .ev-cb[data-line], .md-unit-edit[data-start]'));
+  for (const d of dots) {
+    const cs = window.getComputedStyle(d);
+    // ★ v350：同上，不过滤 opacity:0 的 hover 圆点。
+    if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+    const r = d.getBoundingClientRect();
+    if (r.bottom < br.top + 4) continue;
+    if (r.top > br.bottom) break;
+    if (d.hasAttribute('data-line')) return +d.getAttribute('data-line');
+    if (d.hasAttribute('data-start')) return +d.getAttribute('data-start');
+  }
+  return -1;
+}
+// ★ v347：同桌面——用渲染视图最上方可见内容的文字去原文精确找行；比例只兜底。
+function calStickyRenderedTopTextLine() {
+  const body = calStickyEl('calStickyBody');
+  if (!body || !body.offsetHeight) return -1;
+  const ev = calStickyCurrentEvent();
+  const lines = String((ev && ev.notes) || '').split('\n');
+  const cands = Array.prototype.slice.call(body.querySelectorAll(
+    '.ev-md-check, p, li, h1, h2, h3, h4, h5, h6, tr, blockquote, pre, .md-unit'));
+  const br = body.getBoundingClientRect();
+  let el = null;
+  for (const c of cands) {
+    if (c.closest && c.closest('.gp-include-box')) continue;
+    const r = c.getBoundingClientRect();
+    if (r.bottom <= br.top + 4) continue;
+    if (r.top >= br.bottom) break;
+    el = c; break;
+  }
+  if (!el) return -1;
+  const compact = (typeof calLocateCompact === 'function') ? calLocateCompact : (s) => String(s || '').trim();
+  const want = compact(el.textContent || '');
+  if (want.length < 2) return -1;
+  for (let i = 0; i < lines.length; i += 1) {
+    const got = compact(lines[i]);
+    if (!got) continue;
+    if (got === want || (want.length >= 4 && want.indexOf(got) >= 0) ||
+        (got.length >= 4 && got.indexOf(want) >= 0)) return i;
+  }
+  return -1;
+}
+function calStickyRenderedScrollLine() {
+  const body = calStickyEl('calStickyBody');
+  if (!body) return -1;
+  const ev = calStickyCurrentEvent();
+  const lines = String((ev && ev.notes) || '').split('\n');
+  // ★ v349：同桌面——第一个可见编辑小圆点的行号优先。
+  const anchor = calStickyRenderedTopLine();
+  if (anchor >= 0) return anchor;
+  const byText = calStickyRenderedTopTextLine();
+  if (byText >= 0) return byText;
+  const max = Math.max(0, body.scrollHeight - body.clientHeight);
+  return max > 2 ? Math.round((body.scrollTop / max) * Math.max(0, lines.length - 1)) : 0;
+}
+// ★ v351：手机版按行号跳转核心（与桌面 gotoEditLine 同口径），自动定位与菜单共用。
+function calGotoEditLine(line0) {
+  const ea = calStickyEl('calStickyEditArea');
+  if (!ea || !Number.isFinite(+line0) || +line0 < 0) return false;
+  const line = Math.min(+line0, String(ea.value || '').split('\n').length - 1);
+  const value = String(ea.value || '');
+  let i = 0, ln = 0;
+  while (i < value.length && ln < line) { if (value[i] === '\n') ln += 1; i += 1; }
+  try { ea.setSelectionRange(i, i); } catch (_) {}
+  // ★ v354：用行号条镜像的真实逐行位置（含自动折行），⛔不再用 行号×行高 估算。
+  if (typeof calStickyEditGutter !== 'undefined' && calStickyEditGutter) calStickyEditGutter.refresh();
+  const realTop = (typeof calStickyEditGutter !== 'undefined' && calStickyEditGutter.lineTop)
+    ? calStickyEditGutter.lineTop(line) : -1;
+  let targetTop;
+  if (realTop >= 0) {
+    targetTop = realTop;
+  } else {
+    const cs = window.getComputedStyle(ea);
+    const fs = parseFloat(cs.fontSize) || 13;
+    const lh = cs.lineHeight;
+    const lineH = (!lh || lh === 'normal') ? fs * 1.2
+      : (String(lh).indexOf('px') >= 0 ? parseFloat(lh) : parseFloat(lh) * fs);
+    targetTop = (parseFloat(cs.paddingTop) || 0) + line * lineH;
+  }
+  ea.scrollTop = Math.max(0, targetTop - ea.clientHeight * 0.25);
+  return true;
+}
+function calStickyScrollEditAreaToLine(line0) { return calGotoEditLine(line0); }
 function calStickySetEditMode(edit) {
   const note = calStickyEl('calStickyNote');
   const ea = calStickyEl('calStickyEditArea');
@@ -2007,17 +2095,20 @@ function calStickySetEditMode(edit) {
       return;
     }
   }
+  // ★ v344：先记渲染视图当前可见行（body 仍可见），再进编辑。
+  const enterTopLine = edit && !calStickyEditMode ? calStickyRenderedScrollLine() : -1;
   calStickyEditMode = !!edit;
   if (calStickyEditMode) {
     const ev = calStickyCurrentEvent();
     ea.value = ev ? (ev.notes || '') : '';
     calStickyEditDirty = false;
     ea.style.boxShadow = '';
-    ea.scrollTop = 0;
     note.classList.add('editing');
     calStickyApplyStyle(calStickyNotePrefs(calStickyCurrentId));   // 字級/字色/字重同步到編輯框
     calStickyEditGutter.start();
     calStickyApplyDoneFold();
+    // ★ v346：⛔必须在 .editing 生效且折叠初始化完成后再设 scrollTop；隐藏元素上的赋值会被丢弃。
+    if (enterTopLine >= 0) calStickyScrollEditAreaToLine(enterTopLine); else ea.scrollTop = 0;
     // ★ v335：进入编辑的所有初始化（行号条 / 完成项折叠）完成后再清一次脏标记。
     //   用户实测「第一次进入编辑，没改任何字却必须先按保存才能退出」＝初始化过程把 dirty 误置了。
     calStickyEditDirty = false;
@@ -2826,6 +2917,63 @@ if (typeof window !== 'undefined' && !window.__calStickyEditMenuBound) {
   document.addEventListener('pointerdown', calStickyEditMenuEvent, true);
   document.addEventListener('click', calStickyEditMenuEvent, true);
 }
+
+// ★ v351：编辑态行号条右键 → 「跳转到行号」菜单
+(function bindCalGotoLineMenu() {
+  const menu = calStickyEl('calStickyGotoLineMenu');
+  if (!menu) return;
+  document.addEventListener('contextmenu', (e) => {
+    // ★ v352：行号条 pointer-events:none → 按 X 坐标判断是否点在左侧行号条内。
+    const wrap = e.target.closest && e.target.closest('#calStickyEditWrap');
+    const gutter = calStickyEl('calStickyEditGutter');
+    if (!wrap || !gutter || !calStickyEditMode) return;
+    const wr = wrap.getBoundingClientRect();
+    if (e.clientX > wr.left + gutter.offsetWidth || e.clientY < wr.top || e.clientY > wr.bottom) return;
+    e.preventDefault();
+    const item = e.target;
+    menu.style.display = 'flex';
+    menu.style.left = Math.max(4, e.clientX - 90) + 'px';
+    menu.style.top = Math.max(4, e.clientY - 12) + 'px';
+    menu.dataset.line = item && item.getAttribute ? (item.getAttribute('data-line') || '') : '';
+  });
+  const form = menu.querySelector('[data-act="form"]');
+  const input = menu.querySelector('.cal-goto-line-input');
+  menu.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (!calStickyEditMode) return;
+    if (e.target.closest && e.target.closest('[data-act="goto-line"]')) {
+      if (form) form.style.display = 'flex';
+      if (input) {
+        const ea = calStickyEl('calStickyEditArea');
+        const pos = ea ? ea.selectionStart : 0;
+        input.value = String(pos != null ? String(ea.value).slice(0, pos).split('\n').length : 1);
+        try { input.focus(); input.select(); } catch (_) {}
+      }
+      return;
+    }
+    if (e.target.closest && e.target.closest('.cal-goto-line-go')) {
+      const n = parseInt(String(input ? input.value : '').trim(), 10);
+      menu.style.display = 'none';
+      if (form) form.style.display = 'none';
+      if (!Number.isFinite(n) || n < 1) { showToast('請輸入大於 0 的行號', 'error'); return; }
+      calGotoEditLine(n - 1);
+    }
+  });
+  menu.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.target === input) {
+      e.preventDefault(); e.stopPropagation();
+      const n = parseInt(String(input.value).trim(), 10);
+      menu.style.display = 'none';
+      form.style.display = 'none';
+      if (Number.isFinite(n) && n >= 1) calGotoEditLine(n - 1);
+    }
+  });
+  document.addEventListener('pointerdown', (e) => {
+    if (menu.style.display === 'flex' && !(e.target.closest && e.target.closest('#calStickyGotoLineMenu'))) {
+      menu.style.display = 'none';
+    }
+  }, true);
+})();
 
 // ★ v331：「✕ 退出編輯」用文档级捕获委托，⛔不依赖 calStickyInit 的绑定时机
 //   （v330 曾出现按钮显示但点击无反应：init 已提前 return / 绑定漏掉时按钮就成了死键）。

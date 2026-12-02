@@ -7367,6 +7367,15 @@
         const x = isManual ? '<span class="gp-return-mark-x" data-x-token="' + (+en.token || 0) + '" title="删除此手动定位点">✕</span>' : '';
         const tk = +en.token || 0;
         const lo = '<span class="gp-return-locate-btn" data-locate-token="' + tk + '" title="查看保存的定位内容">\u2315</span>';
+        // ★ v342：与手机版同口径——清单行直接显示「名称 · 日期 · 第 N 行」，不必先开抽屉才知道定位到哪一行。
+        const lc = en.locate || {};
+        // ★ v343：名称已在第一行 label 显示，明细行只放日期+行号，⛔不再重复标题。
+        const whereParts = [];
+        if (lc.date) whereParts.push(esc(lc.date));
+        if (lc.line) whereParts.push('第 ' + (+lc.line || 1) + ' 行');
+        const where = whereParts.length
+          ? '<span class="gp-return-list-where">' + whereParts.join(' · ') + '</span>'
+          : '';
         const drawer = '<div class="gp-param-drawer gp-return-locate-drawer' + (String(tk) === openLocateToken ? ' is-open' : '') + '" data-drawer-token="' + tk + '">' +
           '<div class="gp-param-drawer-panel">' +
             '<div class="gp-param-drawer-head"><span>定位内容</span><button type="button" class="gp-param-drawer-close" title="收起">\u00D7</button></div>' +
@@ -7375,7 +7384,7 @@
         '</div>';
         return '<div class="gp-return-list-item">' +
           '<button type="button" class="gp-return-list-row' + (isManual ? ' is-manual' : '') + '" data-token="' + tk + '">' +
-            ordTag + tag + '<span class="gp-return-list-text">' + src + dst + (isManual ? ' <span class="gp-return-manual-tag">手动</span>' : '') + '</span>' + lo + x + '</button>' +
+            ordTag + tag + '<span class="gp-return-list-text">' + src + dst + (isManual ? ' <span class="gp-return-manual-tag">手动</span>' : '') + where + '</span>' + lo + x + '</button>' +
           drawer + '</div>';
       };
       const rows = jumps.slice().reverse().map((en, r) => rowHtml(en, remaining - r, false, r + 1))

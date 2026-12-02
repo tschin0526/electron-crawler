@@ -289,6 +289,12 @@
     /* 🆕 置灰项（TERM 右键菜单：这颗术语没有子／父节点）：不隐藏、只降透明度＋去掉 hover 反馈 */
     .note-addcheck-menu .nami:disabled { opacity: .45; cursor: default; }
     .note-addcheck-menu .nami:disabled:hover { background: transparent; }
+    /* ★ v348：小圆点右键菜单里的行号信息项（只读，但要比普通禁用项更清楚） */
+    .note-addcheck-menu .nami-line-info:disabled { opacity: 1; color: #9a7b12; font-weight: 600; }
+    /* ★ v353：跳转行号输入行——Electron 不支持 window.prompt，改用菜单内嵌表单 */
+    .note-addcheck-menu .goto-line-form { display: flex; gap: 5px; padding: 5px 7px; }
+    .note-addcheck-menu .goto-line-input { flex: 1 1 auto; width: 6em; min-width: 0; padding: 3px 5px; border: 1px solid #D4AF37; border-radius: 5px; background: rgba(255,255,255,.85); color: #222; font: inherit; font-size: 12px; }
+    .note-addcheck-menu .goto-line-go { flex: 0 0 auto; padding: 3px 8px; border: 1px solid #D4AF37; border-radius: 5px; background: rgba(212,175,55,.25); color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
     /* 🆕 顶部 × 关闭浮动按钮的二选一菜单：挂在 #note 外＋position:fixed，
        避免 #note{overflow:hidden} 把浮层裁掉；窄窗口时宽度夹在 viewport 内、文字自动换行。
        配色＝便利贴本身（--note-bg 纸张实色＋--note-fg 字色，开窗时由 noteCloseMenuToggle 从 #note 取来），
@@ -371,6 +377,8 @@
     }
     .gp-return-list-row.is-manual { background: rgba(212,175,55,.08); }
     .gp-return-list-row .gp-return-list-text { flex: 1 1 auto; min-width: 0; }
+    /* ★ v342：清单行直接显示定位三栏（同手机版），不必先开 ⌧ 抽屉 */
+    .gp-return-list-where { display: block; margin-top: 1px; font-size: 10px; opacity: .78; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     /* 手动点位置提示（·「…」）大一号粗体，便于在清单里一眼分辨不同定位点 */
     .gp-return-list-pos { font-size: 14px; font-weight: 700; }
     /* 来源「便利贴／主窗」胶囊外框：只描边、透明底（不额外加背景） */
@@ -1647,11 +1655,20 @@
          第 1 项对「一般便利贴／include 外部档便利贴／VIEW 投影贴」都可用：VIEW 用 data-src 找来源行程，
          ro 行程由主程式开只读窗体（2026-11-05）。 -->
     <div class="note-addcheck-menu" id="noteFindSameMenu" role="menu">
+      <button type="button" class="nami nami-line-info" data-act="line" role="menuitem" disabled>ℹ️ 原文第 ? 行</button>
       <button type="button" class="nami" data-act="goto-event" role="menuitem" title="唤起 Calendar 开启这张便利贴对应的编辑行程画面（被 include 的外部档为只读），并把备注框滚动到该小事件所在行＋闪烁">📝 切换编辑行程并定位</button>
       <button type="button" class="nami" data-act="find" role="menuitem">🔍 找出相同的项目</button>
       <button type="button" class="nami" data-act="move" role="menuitem">📤 搬移项目</button>
       <button type="button" class="nami" data-act="copy" role="menuitem">📋 复制内容</button>
       <button type="button" class="nami" data-act="del" role="menuitem">🗑 删除此小事件</button>
+    </div>
+    <!-- ★ v351：编辑态行号条右键 → 跳转行号菜单 -->
+    <div class="note-addcheck-menu" id="noteGotoLineMenu" role="menu">
+      <button type="button" class="nami" data-act="goto-line" role="menuitem" title="输入备注正文行号（从 1 开始），把编辑框滚到该行并把光标落在该行">➡ 跳转到行号…</button>
+      <div class="goto-line-form" data-act="form" style="display:none">
+        <input class="goto-line-input" type="number" min="1" step="1" placeholder="行号（从 1 开始）" aria-label="跳转行号">
+        <button type="button" class="goto-line-go">跳转</button>
+      </div>
     </div>
     <!-- 🆕 右键 区块编辑小圆点（.md-unit-edit）→ 区块级下拉菜单。
          旧规则写「区块不是小事件，无搬移语义」；但 {gp} 小事件群把连续同组行整合成一个编辑小圆点，
@@ -1659,6 +1676,7 @@
          2026-11-11：整行只有一个 [[…]] 标示的区块（闹铃／提醒／收藏／术语／日期标记）同样是一个小事件
          （渲染时带 data-mk="1"），也开放搬移；其余纯文字／标题／分割线／程式码／表格区块仍不给。 -->
     <div class="note-addcheck-menu" id="noteBlockMenu" role="menu">
+      <button type="button" class="nami nami-line-info" data-act="line" role="menuitem" disabled>ℹ️ 原文第 ? 行</button>
       <button type="button" class="nami" data-act="goto-event" role="menuitem" title="唤起 Calendar 开启对应的编辑行程画面（被 include 的外部档为只读），并把备注框滚动到这个区块所在行＋闪烁">📝 切换编辑行程并定位</button>
       <button type="button" class="nami" data-act="edit" role="menuitem">✎ 编辑此区块</button>
       <button type="button" class="nami" data-act="color" role="menuitem" hidden title="只有 {gp} 小事件群可用：设定字体色、背景渐变与高科技边框动画">🎨 设定围栏颜色／动画</button>

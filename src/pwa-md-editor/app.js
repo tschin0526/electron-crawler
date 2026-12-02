@@ -8,7 +8,7 @@ const VIEWS = ['edit', 'preview', 'split', 'events'];
 
 // 📌 應用版本號（單一可信來源）。
 // 每次改動都要 +1，方便在手機上確認跑的是不是最新版（狀態列左下角會顯示）。
-const APP_VERSION = '1.10.153';
+const APP_VERSION = '1.10.166';
 
 // 可處理的文字檔副檔名白名單（對齊 todo 編輯器 TEXT_EXTS，取常用子集）
 const TEXT_EXTS = [
@@ -1671,6 +1671,7 @@ function createLineGutter(cfg) {
   let raf = null;
   let lastSig = null;
   let lastScrollTop = null;
+  let lastTops = null;   // ★ v354：镜像逐行真实像素位置（含自动折行）
 
   function lineHeightPx(cs) {
     const lh = cs.lineHeight;
@@ -1749,6 +1750,7 @@ function createLineGutter(cfg) {
     // 讀階段：上面全是寫，第一次 offsetTop 才強制排版，之後是純讀 → 每次調用只排版一次
     const tops = new Array(lines.length);
     for (let i = 0; i < lines.length; i++) tops[i] = mirrorLines[i].offsetTop;
+    lastTops = tops;
 
     // 寫階段②：行號節點池化復用（inner 若被外部重建過，池裡的引用已失效 → 連容器一起清空重來）
     if (nums.length && nums[0].parentNode !== inner) { inner.textContent = ''; nums.length = 0; }
@@ -1797,6 +1799,8 @@ function createLineGutter(cfg) {
 
   return {
     refresh: refresh,
+    // ★ v354：原文行的真实像素顶端（含折行），供按行号跳转复用
+    lineTop: function (i) { return lastTops && Number.isFinite(lastTops[i]) ? lastTops[i] : -1; },
     start: function () {
       if (raf == null) {
         lastSig = null;

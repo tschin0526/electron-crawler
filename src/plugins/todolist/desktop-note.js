@@ -2998,6 +2998,9 @@ async function noteFindSameOpen(e) {
   noteFindSameTarget = { uid: isView ? uid : srcUid, srcUid: srcUid, srcTitle: srcTitle, line: li, text: text, view: isView };
   const menu = document.getElementById('noteFindSameMenu');
   if (!menu) return;
+  // ★ v348：菜单里直接显示该小事件在备注原文中的行号（与「切换编辑行程并定位」同一行号口径）。
+  const lineInfo = menu.querySelector('[data-act="line"]');
+  if (lineInfo) lineInfo.textContent = 'ℹ️ 原文第 ' + (li + 1) + ' 行（备注正文，从 1 开始）';
   // 🆕 投影贴＝只读投影：搬移／删除会异动资料（而且没有对应的落盘位置），菜单里直接收起。
   //    「📝 切换编辑行程并定位」是纯查看动作，VIEW 贴照样保留（它用 data-src 找来源行程）。
   //   ⚠️ 靠 .nami[hidden]{display:none !important}（desktop-note.html）才真的不见：
@@ -3694,6 +3697,12 @@ function noteBlockMenuOpen(e) {
   noteTermMenuClose();
   const menu = document.getElementById('noteBlockMenu');
   if (!menu) return;
+  // ★ v348：菜单里直接显示该区块在备注原文中的行号（与「切换编辑行程并定位」同一口径）。
+  const lineInfo = menu.querySelector('[data-act="line"]');
+  if (lineInfo) {
+    lineInfo.textContent = 'ℹ️ 原文第 ' + (start + 1) + (end > start ? ('–' + (end + 1)) : '') +
+      ' 行（备注正文，从 1 开始）';
+  }
   // 🆕 可搬移的区块＝{gp} 小事件群 + 整行 [[…]] 标示；投影贴只读也一并收起。
   //    靠 .nami[hidden]{display:none !important} 才真的隐藏（hidden 属性单用会被 .nami{display:block} 压过）。
   menu.querySelectorAll('.nami').forEach((item) => {
@@ -5258,6 +5267,15 @@ function noteGpReturnRenderPanel(panel, entries, remaining) {
     const x = isManual ? '<span class="gp-return-mark-x" data-x-token="' + (+en.token || 0) + '" title="删除此手动定位点">✕</span>' : '';
     const tk = +en.token || 0;
     const lo = '<span class="gp-return-locate-btn" data-locate-token="' + tk + '" title="查看保存的定位内容">\u2315</span>';
+    // ★ v342：与手机版同口径——清单行直接显示「名称 · 日期 · 第 N 行」，不必先开抽屉才知道定位到哪一行。
+    const lc = en.locate || {};
+    // ★ v343：名称已在第一行 label 显示，明细行只放日期+行号，⛔不再重复标题。
+    const whereParts = [];
+    if (lc.date) whereParts.push(esc(lc.date));
+    if (lc.line) whereParts.push('第 ' + (+lc.line || 1) + ' 行');
+    const where = whereParts.length
+      ? '<span class="gp-return-list-where">' + whereParts.join(' · ') + '</span>'
+      : '';
     const drawer = '<div class="gp-param-drawer gp-return-locate-drawer' + (String(tk) === openLocateToken ? ' is-open' : '') + '" data-drawer-token="' + tk + '">' +
       '<div class="gp-param-drawer-panel">' +
         '<div class="gp-param-drawer-head"><span>定位内容</span><button type="button" class="gp-param-drawer-close" title="收起">\u00D7</button></div>' +
@@ -5266,7 +5284,7 @@ function noteGpReturnRenderPanel(panel, entries, remaining) {
     '</div>';
     return '<div class="gp-return-list-item">' +
       '<button type="button" class="gp-return-list-row' + (isManual ? ' is-manual' : '') + '" data-token="' + tk + '">' +
-        ordTag + tag + '<span class="gp-return-list-text">' + src + dst + (isManual ? ' <span class="gp-return-manual-tag">手动</span>' : '') + '</span>' + lo + x + '</button>' +
+        ordTag + tag + '<span class="gp-return-list-text">' + src + dst + (isManual ? ' <span class="gp-return-manual-tag">手动</span>' : '') + where + '</span>' + lo + x + '</button>' +
       drawer + '</div>';
   };
   const rows = jumps.slice().reverse().map((en, r) => rowHtml(en, remaining - r, false, r + 1))
@@ -7621,6 +7639,97 @@ function placeViewDisplayToggleInHeader() {
   }
 }
 // 切换内容模式：edit=true 进编辑（textarea 填原始 notes）/ false 回渲染（重新取最新 HTML）
+// ★ v344：进入编辑时，把编辑框滚到「渲染视图当前可见位置」对应的原文行。
+function noteRenderedTopLine() {
+  const body = document.getElementById('body');
+  if (!body) return -1;
+  const br = body.getBoundingClientRect();
+  if (!br.height) return -1;
+  const dots = Array.prototype.slice.call(body.querySelectorAll('.ev-md-edit[data-line], .ev-cb[data-line], .md-unit-edit[data-start]'));
+  for (const d of dots) {
+    const cs = window.getComputedStyle(d);
+    // ★ v350：⛔不要过滤 opacity:0——编辑小圆点默认透明、hover 才显现；过滤掉会全部落空而退回比例法。
+    if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+    const r = d.getBoundingClientRect();
+    if (r.bottom < br.top + 4) continue;
+    if (r.top > br.bottom) break;
+    if (d.hasAttribute('data-line')) return +d.getAttribute('data-line');
+    if (d.hasAttribute('data-start')) return +d.getAttribute('data-start');
+  }
+  return -1;
+}
+// ★ v347：位置对不上——比例锚点把渲染高度当成了原文行高，误差很大。
+//   改为取渲染视图「当前最上方可见内容元素」的文字，去原文里精确找同一行。
+function noteRenderedTopTextLine() {
+  const body = document.getElementById('body');
+  if (!body || !body.offsetHeight) return -1;
+  const lines = String(getEventNotes() || '').split('\n');
+  const cands = noteLineDomCandidates(body);
+  const br = body.getBoundingClientRect();
+  let el = null;
+  for (const c of cands) {
+    const r = c.getBoundingClientRect();
+    if (r.bottom <= br.top + 4) continue;
+    if (r.top >= br.bottom) break;
+    el = c; break;
+  }
+  if (!el) return -1;
+  const want = noteLineCompact(el.textContent || '');
+  if (want.length < 2) return -1;
+  for (let i = 0; i < lines.length; i += 1) {
+    const got = noteLineCompact(lines[i]);
+    if (!got) continue;
+    if (got === want || (want.length >= 4 && want.indexOf(got) >= 0) ||
+        (got.length >= 4 && got.indexOf(want) >= 0)) return i;
+  }
+  return -1;
+}
+// ★ v345：可见 data-line 锚点常常取不到（底部的编辑圆点被折叠/隐藏），滚动比例作兜底。
+function noteRenderedScrollLine() {
+  const body = document.getElementById('body');
+  if (!body) return -1;
+  const lines = String(getEventNotes() || '').split('\n');
+  // ★ v349：用户明确要求——当前画面上「第一个可见编辑小圆点」的行号即定位依据，优先级最高。
+  const anchor = noteRenderedTopLine();
+  if (anchor >= 0) return anchor;
+  const byText = noteRenderedTopTextLine();
+  if (byText >= 0) return byText;
+  const max = Math.max(0, body.scrollHeight - body.clientHeight);
+  return max > 2 ? Math.round((body.scrollTop / max) * Math.max(0, lines.length - 1)) : 0;
+}
+// ★ v351：按行号跳转的唯一核心——光标落到该行 + 精确滚动，自动定位与右键菜单共用。
+function editLineOffset(ta, line0) {
+  const value = String(ta.value || '');
+  let i = 0, ln = 0;
+  while (i < value.length && ln < line0) { if (value[i] === '\n') ln += 1; i += 1; }
+  return i;
+}
+function gotoEditLine(line0, focus) {
+  const ea = document.getElementById('editArea');
+  if (!ea || !Number.isFinite(+line0) || +line0 < 0) return false;
+  const line = Math.min(+line0, String(ea.value || '').split('\n').length - 1);
+  const pos = editLineOffset(ea, line);
+  if (focus !== false) { try { ea.focus({ preventScroll: true }); } catch (_) { ea.focus(); } }
+  try { ea.setSelectionRange(pos, pos); } catch (_) {}
+  // ★ v354：先刷新行号条，让镜像算出每一行的真实像素顶端（含自动折行）。
+  if (typeof refreshLineGutter === 'function') refreshLineGutter();
+  const realTop = (typeof editAreaGutter !== 'undefined' && editAreaGutter.lineTop)
+    ? editAreaGutter.lineTop(line) : -1;
+  let targetTop;
+  if (realTop >= 0) {
+    targetTop = realTop;
+  } else {
+    const cs = window.getComputedStyle(ea);
+    const fs = parseFloat(cs.fontSize) || 13;
+    const lh = cs.lineHeight;
+    const lineH = (!lh || lh === 'normal') ? fs * 1.2
+      : (String(lh).indexOf('px') >= 0 ? parseFloat(lh) : parseFloat(lh) * fs);
+    targetTop = (parseFloat(cs.paddingTop) || 0) + line * lineH;
+  }
+  ea.scrollTop = Math.max(0, targetTop - ea.clientHeight * 0.25);
+  return true;
+}
+function scrollEditAreaToLine(line0) { return gotoEditLine(line0, false); }
 async function setEditMode(edit) {
   // 🆕 VIEW 贴是「🔔 提醒」汇总投影，没有可写回的原文 → 编辑模式一律不进
   //    （左下角把手已由 CSS 收起，这里挡的是键盘／程式化调用等其他入口）
@@ -7635,12 +7744,17 @@ async function setEditMode(edit) {
     }
     else { syncEditSeg(); return; }
   }
+  // ★ v344：先记下渲染视图当前可见的原文行（此时 body 仍可见），再进编辑。
+  const enterTopLine = edit && !editMode ? noteRenderedScrollLine() : -1;
   editMode = !!edit;
   if (editMode) {
-    if (ea) { ea.value = getEventNotes(); applyContentFont(); ea.scrollTop = 0; ea.style.boxShadow = ''; }
+    if (ea) { ea.value = getEventNotes(); applyContentFont(); ea.style.boxShadow = ''; }
     if (note) note.classList.add('editing');
     startGutterLoop();
     applyDoneFold();
+    // ★ v346：⛔必须在 .editing 生效且折叠初始化完成后再设 scrollTop；
+    //   隐藏元素上设 scrollTop 会被浏览器丢弃，显示后仍是第 1 行（v344/v345 实测无效的根因）。
+    if (ea) { if (enterTopLine >= 0) scrollEditAreaToLine(enterTopLine); else ea.scrollTop = 0; }
   } else {
     if (note) note.classList.remove('editing');
     editDirty = false;
@@ -7730,6 +7844,7 @@ function createLineGutter(cfg) {
   let raf = null;
   let lastSig = null;
   let lastScrollTop = null;
+  let lastTops = null;   // ★ v354：镜像逐行真实像素位置（含自动折行），供按行号滚动复用
 
   function lineHeightPx(cs) {
     const lh = cs.lineHeight;
@@ -7807,6 +7922,7 @@ function createLineGutter(cfg) {
     // 读阶段：上面全是写，第一次 offsetTop 才强制排版，之后是纯读 → 每次调用只排版一次
     const tops = new Array(lines.length);
     for (let i = 0; i < lines.length; i++) tops[i] = mirrorLines[i].offsetTop;
+    lastTops = tops;
 
     // 写阶段②：行号节点池化复用（inner 若被外部重建过，池里的引用已失效 → 连容器一起清空重来，
     //           只丢引用会让旧行号变成留在边条里的孤儿节点、行数越滚越多）
@@ -7857,6 +7973,8 @@ function createLineGutter(cfg) {
 
   return {
     refresh: refresh,
+    // ★ v354：返回原文行的真实像素顶端（已计入折行），⛔不要用 行号×行高 估算。
+    lineTop: function (i) { return lastTops && Number.isFinite(lastTops[i]) ? lastTops[i] : -1; },
     start: function () {
       if (raf == null) {
         lastSig = null;
@@ -9060,6 +9178,64 @@ function bindFlipSwipe(note) {
   window.addEventListener('blur', () => { drag = null; });
 }
 
+// ★ v351：编辑态行号条右键 → 「跳转到行号」菜单（自动定位也复用 gotoEditLine 核心）
+(function bindGotoLineMenu() {
+  const menu = document.getElementById('noteGotoLineMenu');
+  if (!menu) return;
+  document.addEventListener('contextmenu', (e) => {
+    // ★ v352：行号条 pointer-events:none，右键会穿透到 textarea → 改判「点击 X 是否落在左侧行号条宽度内」。
+    const wrap = e.target.closest && e.target.closest('#editAreaGutterWrap');
+    const gutter = document.getElementById('editAreaGutter');
+    if (!wrap || !gutter || !editMode) return;
+    const wr = wrap.getBoundingClientRect();
+    if (e.clientX > wr.left + gutter.offsetWidth || e.clientY < wr.top || e.clientY > wr.bottom) return;
+    e.preventDefault();
+    noteFindSameClose(); noteBlockMenuClose(); noteTermMenuClose();
+    const note = document.getElementById('note');
+    const rect = note ? note.getBoundingClientRect() : { left: 0, top: 0 };
+    menu.classList.add('open');
+    menu.style.left = String(Math.max(2, e.clientX - rect.left)) + 'px';
+    menu.style.top = String(Math.max(2, e.clientY - rect.top)) + 'px';
+  });
+  const form = menu.querySelector('[data-act="form"]');
+  const input = menu.querySelector('.goto-line-input');
+  menu.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (!editMode) return;
+    const item = e.target.closest && e.target.closest('[data-act="goto-line"]');
+    if (item) {
+      if (form) form.style.display = 'flex';
+      if (input) {
+        const ea = document.getElementById('editArea');
+        const pos = ea ? ea.selectionStart : 0;
+        input.value = String(pos != null ? String(ea.value).slice(0, pos).split('\n').length : 1);
+        try { input.focus(); input.select(); } catch (_) {}
+      }
+      return;
+    }
+    if (e.target.closest && e.target.closest('.goto-line-go')) {
+      const n = parseInt(String(input ? input.value : '').trim(), 10);
+      menu.classList.remove('open');
+      if (form) form.style.display = 'none';
+      if (!Number.isFinite(n) || n < 1) { window.alert('请输入大于 0 的行号'); return; }
+      gotoEditLine(n - 1, true);
+    }
+  });
+  menu.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.target === input) {
+      e.preventDefault(); e.stopPropagation();
+      const n = parseInt(String(input.value).trim(), 10);
+      menu.classList.remove('open');
+      form.style.display = 'none';
+      if (Number.isFinite(n) && n >= 1) gotoEditLine(n - 1, true);
+    }
+  });
+  document.addEventListener('pointerdown', (e) => {
+    if (menu.classList.contains('open') && !(e.target.closest && e.target.closest('#noteGotoLineMenu'))) {
+      menu.classList.remove('open');
+    }
+  }, true);
+})();
 // 🆕 右键 编辑小圆点 → 下拉菜单：checkbox 子事件（.ev-md-edit＝#noteFindSameMenu）／区块（.md-unit-edit＝#noteBlockMenu），两套全局绑定（分体/翻页模式共用，脚本载入即生效）
 document.addEventListener('contextmenu', noteFindSameOpen);
 document.addEventListener('contextmenu', noteBlockMenuOpen);

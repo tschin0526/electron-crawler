@@ -820,7 +820,45 @@
 // v341：桌面便利贴编辑态翻页同样只换页、不换模式（对齐 LITE v340）。renderFlipPage 不再固定
 //       editMode=false：有未保存改动先 saveNoteEdit，换页后把 editArea 换成新页原文并重置折叠/行号条。
 //       五处 ?v 刷为 desktop-edit-page-stay-20261202，APP_VERSION/manifest 1.10.152→1.10.153。
-const CACHE_NAME = 'md-editor-lite-v341';
+// v342：桌面返回定位清单（主窗 + 便利贴）在每行直接显示「名称 · 日期 · 第 N 行」，与手机版同口径；
+//       ⌧ 抽屉仍保留更详细的锚点/事件/显示日。
+//       五处 ?v 刷为 desktop-return-line-info-20261202，APP_VERSION/manifest 1.10.153→1.10.154。
+// v343：v342 明细行重复显示了标题（第一行 label 已有「便利贴『标题』」）；改为只显示日期+行号。
+//       五处 ?v 刷为 desktop-return-no-dup-20261202，APP_VERSION/manifest 1.10.154→1.10.155。
+// v344：桌面与手机版进入文本编辑时，编辑框自动滚到渲染视图当前可见位置对应的原文行
+//       （先取首个可见 .ev-md-edit/.ev-cb/.md-unit-edit 的 data-line / data-start，再按行高换算 scrollTop）。
+//       五处 ?v 刷为 edit-scroll-sync-20261202，APP_VERSION/manifest 1.10.155→1.10.156。
+// v345：v344 实测无效——渲染视图底部的可见 data-line 锚点取不到，回退到 scrollTop=0。
+//       改为滚动比例做主锚点（底部→编辑框底部），行号锚点只在接近比例时精修。
+//       五处 ?v 刷为 edit-scroll-ratio-20261202，APP_VERSION/manifest 1.10.156→1.10.157。
+// v346：v345 仍无效——scrollTop 在 textarea 仍 display:none 时被赋值，浏览器丢弃；
+//       把滚动移到 .editing 生效且折叠初始化完成之后（桌面/手机版同改）。
+//       五处 ?v 刷为 edit-scroll-visible-20261202，APP_VERSION/manifest 1.10.157→1.10.158。
+// v347：v346 能滚动但位置对不上——比例把渲染高度当成原文行高。改为取渲染视图最上方可见
+//       内容元素的文字，用 noteLineCompact / calLocateCompact 去原文精确找同一行；比例仅兜底。
+//       五处 ?v 刷为 edit-scroll-text-anchor-20261202，APP_VERSION/manifest 1.10.158→1.10.159。
+// v348：桌面编辑小圆点右键菜单（子事件 / 区块两套）加只读信息项，直接显示对应原文行号
+//       （与「切换编辑行程并定位」同一 data-line / data-start 口径，从 1 开始）。
+//       五处 ?v 刷为 dot-menu-line-info-20261202，APP_VERSION/manifest 1.10.159→1.10.160。
+// v349：用户指定——进入编辑的滚动锚点取「当前画面第一个可见编辑小圆点」的 data-line / data-start，
+//       文字锚点与滚动比例都降为兜底；同时过滤 display:none / visibility:hidden / opacity:0 的圆点。
+//       五处 ?v 刷为 edit-scroll-dot-first-20261202，APP_VERSION/manifest 1.10.160→1.10.161。
+// v350：v349 仍落到 110 行——过滤条件把 opacity:0 的 hover 小圆点全排除了，退回比例法。
+//       去掉 opacity 过滤，只保留 display:none / visibility:hidden 判断。
+//       五处 ?v 刷为 edit-dot-opacity-20261202，APP_VERSION/manifest 1.10.161→1.10.162。
+// v351：新增「跳转到行号」——编辑态行号条右键菜单，第一项输入行号后精确滚动并落光标；
+//       自动定位与菜单共用同一跳转核心（桌面 gotoEditLine / 手机版 calGotoEditLine）。
+//       五处 ?v 刷为 goto-line-menu-20261202，APP_VERSION/manifest 1.10.162→1.10.163。
+// v352：行号条 pointer-events:none 导致右键穿透到 textarea，菜单不出现。
+//       改为监听编辑区容器，按 X 坐标是否落在行号条宽度内判断（桌面/手机版同改）。
+//       五处 ?v 刷为 goto-line-pointer-20261202，APP_VERSION/manifest 1.10.163→1.10.164。
+// v353：Electron 不支持 window.prompt，点「跳转到行号…」后没有任何输入界面。
+//       改为菜单内嵌输入框 + 跳转按钮（Enter 亦可提交），桌面/手机版同改。
+//       五处 ?v 刷为 goto-line-form-20261202，APP_VERSION/manifest 1.10.164→1.10.165。
+// v354：跳转后光标对了但画面不滚——原文大量自动折行，行号×行高算不准。
+//       行号条工厂暴露 lineTop(i)（镜像逐行真实像素位置），gotoEditLine / calGotoEditLine 改用它。
+//       五处 ?v 刷为 goto-line-real-top-20261202，APP_VERSION/manifest 1.10.165→1.10.166。
+const CACHE_NAME = 'md-editor-lite-v354';
 const ASSETS = [
   './',
   './index.html',
