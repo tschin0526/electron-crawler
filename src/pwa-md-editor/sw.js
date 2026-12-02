@@ -723,7 +723,104 @@
 // v318：备注/子事件编辑弹窗(.cal-md-edit-overlay) 与返回 combo 同为 z-index 2600，
 //       combo 后插入 body → 盖住底部「保存」钮。弹窗层级提到 2650（combo 2600 < 弹窗 2650 < toast 2700）。
 //       五处 ?v 刷为 lite-edit-dialog-layer-20261201，APP_VERSION/manifest 1.10.129→1.10.130。
-const CACHE_NAME = 'md-editor-lite-v318';
+// v319：whereuse 结果框没有指令自身行号 → 返回点行号靠 directive 原文反查 + 出现序号猜，
+//       同名指令重复时算错。三种 whereuse(TERM/NAME/TEXT) 渲染时写入 data-gp-src-line；
+//       并把 v317 的 locate chip 行号统一成 0-based（与 .gp-name-ref / calReturnLineOf 同口径）。
+//       五处 ?v 刷为 lite-whereuse-src-line-20261202，APP_VERSION/manifest 1.10.130→1.10.131。
+// v320：围栏内正文 [[TERM]] 胶囊 / {NAME=...} 引用写的是「块内相对行号」，返回点按 DOM 邻行
+//       取到围栏头（实测第105行→103）。calRenderTermDefs / calRenderNameRefs 加 baseLine 参数，
+//       写入全局 0-based 自身行号（对齐桌面 tlSrcLineOfNameRef 的原文行→DOM 行映射）。
+//       五处 ?v 刷为 lite-ref-src-line-20261202，APP_VERSION/manifest 1.10.131→1.10.132。
+// v321：记录行号对了（105），但返回锚点 bySrcLine 只查 locate/whereuse，查不到 TERM 胶囊 →
+//       回退到上一个有行号的行（实测 105→82）。改为查所有 [data-gp-src-line] 元素。
+//       五处 ?v 刷为 lite-return-anchor-20261202，APP_VERSION/manifest 1.10.132→1.10.133。
+// v322：checkbox task 行的 TERM 胶囊经 calNoteCheckLineHtml → calRenderInlineMarkdown →
+//       calRenderTermDefs，整条链没传行号 → src-line=0 → 返回点记成第 1 行（实测「花刮号指令」）。
+//       calRenderInlineMarkdown / calNoteCheckLineHtml 传 lineNo；围栏 TERM 徽标传 b.start。
+//       五处 ?v 刷为 lite-task-term-src-20261202，APP_VERSION/manifest 1.10.133→1.10.134。
+// v323：{list NAME/TERM} 结果项指向其它便利贴页的围栏时，LITE 过去只查当前页 DOM 就报
+//       「這張便利貼內找不到圍欄」。新增 calGpFenceNameInText 从 calStickyPages[].notes 原文
+//       找目标围栏所在页，必要时 calStickyRenderPage 翻页后在「同一便利贴视图」内定位闪避。
+//       五处 ?v 刷为 lite-cross-page-fence-20261202，APP_VERSION/manifest 1.10.134→1.10.135。
+// v324：{list NAME} 结果项里的 .gp-name-ref 没有指令自身行号，calGpDirectiveLineFromRef 返回 0，
+//       calReturnLineOf 退回 DOM 前一个 data-line → 实测第106行指令误记成第103行。
+//       calExpandGpLists 用 replace offset + baseLine 算 srcLine，结果框写 data-gp-src-line；
+//       来源反查优先读 list 框（whereuse NAME 先判，避免两种结果框互抢），对齐桌面 tlLocateFromListNameRef。
+//       五处 ?v 刷为 lite-list-name-src-line-20261202，APP_VERSION/manifest 1.10.135→1.10.136。
+// v325：点 {list NAME} 结果项跳到相邻围栏（实测「如何设定与使用围栏的名称?」跳到上一块
+//       「TERM的第五个属性」）。LITE 过去只按 data-gp-name 选 DOM 里第一个命中，且用 smooth
+//       滚动，翻页/重绘会把它停在相邻块。改为 calGpFenceLocateByName 从原文索引取围栏起始行，
+//       calLocateByFields 精确落位；跨围栏跳转改立即滚动 + 下一帧补滚；探测失败静默，保留最终提示。
+//       五处 ?v 刷为 lite-fence-start-line-20261202，APP_VERSION/manifest 1.10.136→1.10.137。
+// v326：whereuse「定位」结果属于另一张便利贴时，calWhereuseNav 只比当前页 uid 就报「不在这张」；
+//       改为按 uid → 标题+日期在 calStickyPages 找页并翻页。另：命中后原本闪 card 整页，
+//       改为只闪命中行（block 命中优先用 a.line 找块内具体行），滚动改立即定位。
+//       五处 ?v 刷为 lite-whereuse-cross-page-20261202，APP_VERSION/manifest 1.10.137→1.10.138。
+// v327：whereuse 的 block 命中（目标在围栏小事件群里某一行）仍闪整块 .md-unit。
+//       围栏内 checkbox 行没有 data-line 且原文/渲染形态不同（[[term]]/[[cp:...]] → 胶囊/emoji），
+//       v326 找不到行级锚点就退整块。新增 compactHit 归一化，按 a.text 在块内找具体行再闪。
+//       五处 ?v 刷为 lite-whereuse-exact-line-20261202，APP_VERSION/manifest 1.10.138→1.10.139。
+// v328：whereuse 命中围栏设定行（{gpG|TERM="今日临时便利贴"}）时，LITE 旧锚点 kind:'check'
+//       但该行没有 data-line，calWhereuseNav 局部查找落空 → 退成 flash(card) 闪整张便利贴
+//       （用户实测第184行跳到 whereuse 清单顶部）。桌面早把 whereuse 锚点统一成手动定位点同款，
+//       定位全交给内容定位核心；LITE 现在也把有行号的命中统一交给 calLocateByFields，
+//       由「行级 data-line → 指令行 src-line → 围栏锚点 → 原文文字」精确落位。
+//       五处 ?v 刷为 lite-whereuse-fence-line-20261202，APP_VERSION/manifest 1.10.139→1.10.140。
+// v329：{locate} 指向围栏内表格第50行却落到第42行。表格原文 `| 5 | ... |` 与 DOM <tr><td>5</td>…
+//       在 calLocateByFields 的 byText 里归一化不同（竖线/空白），精确行落空 → 向上回退到
+//       上一段落。新增 calLocateCompact（与桌面 tlManualLineCompact 同口径去竖线/空白/花括号），
+//       byText 两侧统一用它，先取精确命中再考虑包含，表格行即可精确落位。
+//       五处 ?v 刷为 lite-locate-table-row-20261202，APP_VERSION/manifest 1.10.140→1.10.141。
+// v330：便利贴左下角 ✎ 进入 textarea 编辑态时，右下角返回 combo 不应显示（只在渲染页需要），
+//       且窄屏底栏原本为 combo 预留 196px 右间距，挤掉了编辑用按钮。新增「✕ 退出编辑」按钮，
+//       走既有 calStickySetEditMode(false) 脏守门（未保存先确认，取消＝留在编辑）；编辑态给 body
+//       加 cal-sticky-editing，CSS 隐藏 dock 并收回底栏右间距。
+//       五处 ?v 刷为 lite-sticky-edit-exit-20261202，APP_VERSION/manifest 1.10.141→1.10.142。
+// v331：v330 的「退出编辑」按钮在用户机上出现「按了没反应」——直接绑在 calStickyInit 里的
+//       监听器依赖 init 时机（提前 return / 绑定漏掉即成死键）。改为文档级捕获委托，
+//       ⛔不再依赖 init；退出成功给 toast，按了必有可见反馈。
+//       五处 ?v 刷为 lite-sticky-exit-delegate-20261202，APP_VERSION/manifest 1.10.142→1.10.143。
+// v332：编辑态底栏加了「退出编辑」后共 6 个按钮会超宽；v330 把底栏改成 justify-content:center，
+//       flex 居中溢出会把左侧按钮裁进不可滚动区域 → 退出/上一张按了没反应，只有最右的下一张可点。
+//       改回 flex-start（右侧溢出可横向滚动），并缩小编辑态按钮间距与左右内边距。
+//       五处 ?v 刷为 lite-sticky-edit-foot-20261202，APP_VERSION/manifest 1.10.143→1.10.144。
+// v333：手机上「退出编辑」仍无反应，底栏其它按钮表现也不一致。为排除 JS 缓存/绑定层，
+//       退出按钮改在 HTML 上直接 inline onclick（HTML 已加载就必定能调），文档级委托只在旧 HTML
+//       没有 inline onclick 时兜底。请同时核对状态栏版本是否为 v1.10.145 / sw v333。
+//       五处 ?v 刷为 lite-sticky-exit-inline-20261202，APP_VERSION/manifest 1.10.144→1.10.145。
+// v334：截图确认按钮可见且未禁用，问题指向 window.confirm 在手机 WebView 被吞掉 → 退出编辑/
+//       翻页的脏守门停在确认这一步，表现为「按了没反应」。改为未保存直接先保存再退出/翻页
+//       （保存非破坏性，不会丢数据；失败才中止并提示），退出成功 toast 由函数自身发出。
+//       五处 ?v 刷为 lite-sticky-exit-noconfirm-20261202，APP_VERSION/manifest 1.10.145→1.10.146。
+// v335：用户精确定位——第一次进入编辑，明明没改任何文字却必须先按「保存」才能退出；
+//       说明进入编辑的初始化（行号条 / 完成项折叠）把 dirty 误置了。进入分支末尾再清一次脏标记。
+//       五处 ?v 刷为 lite-sticky-enter-clean-20261202，APP_VERSION/manifest 1.10.146→1.10.147。
+// v336：v335 后用户在 v1.10.147 上仍复现「第一次进编辑必须先保存才能退出」——需要可观测数据，
+//       退出按钮 inline onclick 先弹一条诊断 toast（dirty/mode 值）再退出，据此区分「点击未触发」
+//       还是「状态判断挡住」，不再盲改。
+//       五处 ?v 刷为 lite-sticky-exit-probe-20261202，APP_VERSION/manifest 1.10.147→1.10.148。
+// v337：找到确定性根因——HTML inline onclick 读不到脚本顶层 let 变量（calStickyEditDirty /
+//       calStickyEditMode），v336 的诊断 toast 在第一行就抛 ReferenceError，连带退出没执行；
+//       而委托又因 onclick 属性存在而跳过，形成「完全没反应」。改为 inline 只调用普通函数
+//       calStickyExitEditClick()（函数声明可挂在 window 上），诊断与退出都在脚本内部完成。
+//       五处 ?v 刷为 lite-sticky-exit-fn-20261202，APP_VERSION/manifest 1.10.148→1.10.149。
+// v338：v337 之后仍取不到点击诊断 → 判定手机端 click 事件本身可能没派发（触摸链被吞）。
+//       退出按钮同时挂 onpointerdown 与 onclick，统一调用带 400ms 去抖的 calStickyExitEditClick()；
+//       文档级委托也改调同一入口，确保任一条事件链到达都能退出且不重复执行。
+//       五处 ?v 刷为 lite-sticky-exit-pointer-20261202，APP_VERSION/manifest 1.10.149→1.10.150。
+// v339：用户确认版本正确、无键盘、连点两次也无反应——放弃在底栏一排按钮上继续排错，
+//       按用户建议把编辑态所有操作收进「☰ 编辑操作」下拉菜单（保存/保存并返回/退出编辑/
+//       上一张/下一张），底栏旧按钮在编辑态一律隐藏，只留菜单触发器与页码。菜单用文档级委托，
+//       pointerdown + click 双通道，250ms 去抖。
+//       五处 ?v 刷为 lite-sticky-edit-menu-20261202，APP_VERSION/manifest 1.10.150→1.10.151。
+// v340：用户反馈编辑态点「上一张/下一张」不应退出编辑，只换页。新增 calStickyStepInEdit()：
+//       有改动先保存 → calStickyRenderPage 换页 → textarea 换成新页原文 → 清脏/折叠/行号条，
+//       全程保持 calStickyEditMode=true；菜单翻页、键盘 ←/→、触摸滑动都改走它。
+//       五处 ?v 刷为 lite-edit-page-stay-20261202，APP_VERSION/manifest 1.10.151→1.10.152。
+// v341：桌面便利贴编辑态翻页同样只换页、不换模式（对齐 LITE v340）。renderFlipPage 不再固定
+//       editMode=false：有未保存改动先 saveNoteEdit，换页后把 editArea 换成新页原文并重置折叠/行号条。
+//       五处 ?v 刷为 desktop-edit-page-stay-20261202，APP_VERSION/manifest 1.10.152→1.10.153。
+const CACHE_NAME = 'md-editor-lite-v341';
 const ASSETS = [
   './',
   './index.html',

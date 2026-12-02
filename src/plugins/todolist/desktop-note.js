@@ -8868,22 +8868,24 @@ async function renderFlipPage(i) {
   if (notifyActive && !notifyRendering) notifyCancel();
   i = ((i % flipTotal) + flipTotal) % flipTotal; // 循环换页：越界自动首尾回绕（首⇄尾）
   flipIndex = i;
-  // 翻页：退出编辑模式（每页各自编辑，翻页即切到该页的渲染视图，避免 textarea 内容错位）
-  // ⚠️ 有未保存改动时不静默丢弃：先确认（确定＝保存并翻页；取消＝中止本次翻页）
-  if (editMode && editDirty) {
-    const ok = window.confirm('内容有未保存的改动。\n\n确定＝先保存再翻页\n取消＝留在本页不翻');
-    if (!ok) return;
-    saveNoteEdit();
+  // ★ v341：桌面编辑态翻页只换页、不换模式（与 LITE v340 同口径）。
+  //   有未保存改动先保存（保存非破坏性，不会丢数据；失败则不翻）；不再弹 confirm 打断。
+  //   编辑态保持 .editing，翻到新页后把 editArea 内容换成该页原文并重置折叠/脏标记。
+  const stayEditing = !!editMode;
+  if (stayEditing && editDirty) {
+    if (!await saveNoteEdit()) return;
   }
-  editMode = false;
+  if (!stayEditing) {
+    editMode = false;
+    const noteEl0 = document.getElementById('note');
+    if (noteEl0) noteEl0.classList.remove('editing');
+    const eaEl0 = document.getElementById('editArea');
+    if (eaEl0) eaEl0.style.boxShadow = '';
+  }
   editDirty = false;
   resetDoneFold();
   syncEditSeg();
   showFlipPageToast('第 ' + (flipIndex + 1) + ' / ' + flipTotal + ' 张');
-  const noteEl0 = document.getElementById('note');
-  if (noteEl0) noteEl0.classList.remove('editing');
-  const eaEl0 = document.getElementById('editArea');
-  if (eaEl0) eaEl0.style.boxShadow = '';
   flushScrollSave();   // 🆕 换张前先记下「离开的这一张」的卷动位置（此刻 KEY/IDX 仍是它）
   KEY = flipOrder[i].key;
   IDX = +flipOrder[i].idx || 0;
@@ -8891,6 +8893,14 @@ async function renderFlipPage(i) {
   const listed = flipOrder[i];
   persistFlipPosition();   // 每次切页都记下「当前这张」，关窗/退出前至少已更新到内存
   rememberRefMeta(listed); // 翻页清单本身就带 notes/src（外部 include 文件的行程本地解析不到）
+  if (stayEditing) {
+    // 编辑态换页：textarea 换成新页原文，保持编辑模式不中断。
+    const eaEl = document.getElementById('editArea');
+    if (eaEl) { eaEl.value = getEventNotes(); eaEl.scrollTop = 0; eaEl.style.boxShadow = ''; }
+    applyDoneFold();
+    editAreaGutter.invalidate();
+    editAreaGutter.start();
+  }
   const parsedEvent = sourceEvent(KEY);
   const ev = listed ? Object.assign({}, parsedEvent || {}, listed, { key: KEY, uid: KEY }) : parsedEvent;
   if (!ev) {

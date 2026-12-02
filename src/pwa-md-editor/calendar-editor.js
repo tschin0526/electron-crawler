@@ -1063,12 +1063,13 @@ function calTermTooltip(defs, t) {
 //   [[term:釋義:領域:發行]]  → 再加一顆「發行」小膠囊（首發／發布等創作節點，與桌面 calendar 同口徑）
 //   [[term:釋義:領域:發行:父階]] → 第 5 欄不加胶囊，只在 tooltip 尾端掛「↑ 父阶：X」
 //   解析規則見 calParseTermToken。逐行處理並跳過代碼圍欄。
-function calRenderTermDefs(text) {
+function calRenderTermDefs(text, baseLine) {
   // 🆕 2026-11-22：与 {list TERM} 同口径——有 TERM="该名称" 围栏者在正文术语胶囊前加花刮号徽标。
   //   ⛔判定复用 calCollectGpTermList 的 hasFence，不另写围栏扫描。
   const fenceTerms = (typeof calCollectGpTermList === 'function') ? calCollectGpTermList('') : new Map();
+  const termBaseLine = Number(baseLine) || 0;   // ★ v320：本块首行在整份 notes 里的 0-based 行号
   let inFence = false;
-  return String(text).split('\n').map(function (line) {
+  return String(text).split('\n').map(function (line, lineIdx) {
     if (/^\s*```/.test(line)) { inFence = !inFence; return line; }
     if (inFence) return line;
     return line.replace(/\[\[([^\]\n]+)\]\]/g, function (m, inner) {
@@ -1104,7 +1105,10 @@ function calRenderTermDefs(text) {
       const brace = '📖 ' + (hasFence ? '<span class="gp-brace-mark">{ }</span> ' : '');
       // ★ 有围栏者必须带 data-gp-term-nav：LITE 就地跳转委托只认此属性，⛔只加花刮号外观会丢掉跳转。
       const navAttr = hasFence ? ' data-gp-term-nav="' + escapeHtml(t.term) + '"' : '';
-      const termHtml = '<span class="tl-term-cap"' + navAttr +
+      // ★ v320：写入「胶囊所在备注行」(0-based)，供 TERM 点击建返回点时精确记录来源行，
+      //   ⛔不再靠 DOM 邻行兜底（实测第105行被记成103）。
+      const termSrcAttr = ' data-gp-src-line="' + (termBaseLine + lineIdx) + '"';
+      const termHtml = '<span class="tl-term-cap"' + navAttr + termSrcAttr +
         (tooltip ? ' title="' + escapeHtml(tooltip) + '"' : '') + '>' +
         brace + escapeHtml(t.term) +
         (t.domain ? '<span class="tl-term-domain">' + escapeHtml(t.domain) + '</span>' : '') +
@@ -1195,10 +1199,11 @@ function calAutoMarkTermsInEditBox() {
 }
 // 基礎 Markdown 渲染（標題/備註共用）。
 // 標題行內使用：若 marked 只產出單個 <p>，去掉 <p> 包裝，避免在 .ev-title 裡產生多餘段間距。
-function calRenderInlineMarkdown(text) {
+function calRenderInlineMarkdown(text, baseLine) {
   if (!text) return '';
-  // 🆕 標題也支援術語渲染（見 calRenderTermDefs）：先轉 term 膠囊再 renderMarkdown
-  const html = renderMarkdown(calRenderTermDefs(String(text).trim()));
+  // 🆕 v322：task 行文字也走这里渲染 TERM 胶囊；必须传该行全局 0-based 行号，
+  //   否则胶囊 src-line=0 → 点击后返回点记成第 1 行（用户实测「花刮号指令」）。
+  const html = renderMarkdown(calRenderTermDefs(String(text).trim(), baseLine));
   const trimmed = html.trim();
   if (/^<p>/i.test(trimmed) && /<\/p>$/i.test(trimmed)) {
     const inner = trimmed.slice(3, -4);
@@ -1336,7 +1341,8 @@ function calQuotedVal(raw) {
 }
 // 🆕 2026-11-18：{NAME=X} 围栏名称引用 → 名称胶囊（与桌面 tlRenderNameRefs 同口径；纯显示层）。
 //   兼容任意成对/混搭引号与裸值（复用 calQuotedVal）；跳过代码围栏；不改底稿原文。
-function calRenderNameRefs(text) {
+function calRenderNameRefs(text, baseLine) {
+  const nameBaseLine = Number(baseLine) || 0;   // ★ v320：本块首行在整份 notes 里的 0-based 行号
   let inFence = false;
   return String(text == null ? '' : text).split('\n').map(function (line, lineIdx) {
     if (/^\s*(```|~~~)/.test(line)) { inFence = !inFence; return line; }
@@ -1346,7 +1352,7 @@ function calRenderNameRefs(text) {
       if (!nm) return m;
       // ★ 与桌面 tlRenderNameRefs 同口径：带来源行号，返回点记「被点引用那一行」而非整块围栏。
       return '<span class="gp-name-ref" data-gp-name-ref="' + escapeHtml(nm) + '"' +
-        ' data-gp-src-line="' + lineIdx + '"' +
+        ' data-gp-src-line="' + (nameBaseLine + lineIdx) + '"' +
         ' title="围栏名称：' + escapeHtml(nm) + '"><span class="gp-brace-mark">{ }</span> ' + escapeHtml(nm) + '</span>';
     });
   }).join('\n');
@@ -2071,7 +2077,8 @@ function calRenderWithIncludes(text, index, baseLine) {
   const hasWhereuseText = CAL_WHEREUSE_TEXT_RE_ANY.test(srcText);
   const hasLocate = CAL_LOCATE_RE_ANY.test(srcText);
   if (!hasList && !hasPmenu && !hasTermList && !hasWhereuse && !hasWhereuseName && !hasWhereuseText && !hasLocate && !/\{include\s+(?:name|TERM)\s*=/i.test(srcText)) {
-    return renderMarkdown(calRenderNameRefs(calRenderTermDefs(calRenderNoteMarkersLines(text))));
+    return renderMarkdown(calRenderNameRefs(
+      calRenderTermDefs(calRenderNoteMarkersLines(text), locateBaseLine), locateBaseLine));
   }
   // 占位符用普通 ASCII（真 renderer 会剥离 NUL 控制字符 → 裸露 GI0、注入失败）；%%TLINC_n_ZZ%% 已真引擎验证可原样穿过。
   let seq = 0;
@@ -2085,11 +2092,11 @@ function calRenderWithIncludes(text, index, baseLine) {
     });
   }
   if (hasList) {
-    prepared = calExpandGpLists(prepared, (list, showCount, directive, folded, pattern, showDirective) => {
+    prepared = calExpandGpLists(prepared, (list, showCount, directive, folded, pattern, showDirective, srcLine) => {
       const tok = '%%TLLST_' + (seq++) + '_ZZ%%';
-      ph.set(tok, { list, showCount, directive, folded, pattern, showDirective, isList: true });
+      ph.set(tok, { list, showCount, directive, folded, pattern, showDirective, srcLine, isList: true });
       return tok;
-    });
+    }, locateBaseLine);
   }
   if (hasPmenu) {
     prepared = calExpandGpPmenus(prepared, (items, directive, folded, pattern, kind, showDirective) => {
@@ -2106,25 +2113,25 @@ function calRenderWithIncludes(text, index, baseLine) {
     });
   }
   if (hasWhereuse) {
-    prepared = calExpandGpWhereuse(prepared, (term, hits, showCount, directive, folded, showDirective) => {
+    prepared = calExpandGpWhereuse(prepared, (term, hits, showCount, directive, folded, showDirective, srcLine) => {
       const tok = '%%TLWHERE_' + (seq++) + '_ZZ%%';
-      ph.set(tok, { term, hits, showCount, directive, folded, showDirective, isWhereuse: true, boxNo: ++_calWhereuseBoxSeq });
+      ph.set(tok, { term, hits, showCount, directive, folded, showDirective, srcLine, isWhereuse: true, boxNo: ++_calWhereuseBoxSeq });
       return tok;
-    });
+    }, locateBaseLine);
   }
   if (hasWhereuseName) {
-    prepared = calExpandGpWhereuseNames(prepared, (name, hits, showCount, directive, folded, showDirective) => {
+    prepared = calExpandGpWhereuseNames(prepared, (name, hits, showCount, directive, folded, showDirective, srcLine) => {
       const tok = '%%TLWHEREN_' + (seq++) + '_ZZ%%';
-      ph.set(tok, { name, hits, showCount, directive, folded, showDirective, isWhereuseName: true, boxNo: ++_calWhereuseBoxSeq });
+      ph.set(tok, { name, hits, showCount, directive, folded, showDirective, srcLine, isWhereuseName: true, boxNo: ++_calWhereuseBoxSeq });
       return tok;
-    });
+    }, locateBaseLine);
   }
   if (hasWhereuseText) {
-    prepared = calExpandGpWhereuseTexts(prepared, (text, hits, showCount, directive, folded, showDirective) => {
+    prepared = calExpandGpWhereuseTexts(prepared, (text, hits, showCount, directive, folded, showDirective, srcLine) => {
       const tok = '%%TLWHERET_' + (seq++) + '_ZZ%%';
-      ph.set(tok, { text, hits, showCount, directive, folded, showDirective, isWhereuseText: true, boxNo: ++_calWhereuseBoxSeq });
+      ph.set(tok, { text, hits, showCount, directive, folded, showDirective, srcLine, isWhereuseText: true, boxNo: ++_calWhereuseBoxSeq });
       return tok;
-    });
+    }, locateBaseLine);
   }
   if (hasLocate) {
     prepared = calExpandGpLocates(prepared, (p) => {
@@ -2133,16 +2140,17 @@ function calRenderWithIncludes(text, index, baseLine) {
       return tok;
     }, locateBaseLine);
   }
-  let html = renderMarkdown(calRenderNameRefs(calRenderTermDefs(calRenderNoteMarkersLines(prepared))));
+  let html = renderMarkdown(calRenderNameRefs(
+    calRenderTermDefs(calRenderNoteMarkersLines(prepared), locateBaseLine), locateBaseLine));
   const whereuseHits = {};
   ph.forEach((v, tok) => {
     const box = v.isLocate ? calGpLocateChipHtml(v)
-      : v.isWhereuseText ? calGpWhereuseBoxHtml(v.text, v.hits, v.showCount, v.directive, v.folded, v.showDirective, v.boxNo, 'TEXT')
-      : v.isWhereuseName ? calGpWhereuseBoxHtml(v.name, v.hits, v.showCount, v.directive, v.folded, v.showDirective, v.boxNo, 'NAME')
-      : v.isWhereuse ? calGpWhereuseBoxHtml(v.term, v.hits, v.showCount, v.directive, v.folded, v.showDirective, v.boxNo)
+      : v.isWhereuseText ? calGpWhereuseBoxHtml(v.text, v.hits, v.showCount, v.directive, v.folded, v.showDirective, v.boxNo, 'TEXT', v.srcLine)
+      : v.isWhereuseName ? calGpWhereuseBoxHtml(v.name, v.hits, v.showCount, v.directive, v.folded, v.showDirective, v.boxNo, 'NAME', v.srcLine)
+      : v.isWhereuse ? calGpWhereuseBoxHtml(v.term, v.hits, v.showCount, v.directive, v.folded, v.showDirective, v.boxNo, undefined, v.srcLine)
       : v.isPmenu ? calGpPmenuBoxHtml(v.items, v.directive, v.folded, v.pattern, v.kind, undefined, v.showDirective)
       : v.isTermList ? calGpTermListBoxHtml(v.list, v.showCount, v.directive, v.folded, v.pattern, v.showDirective, v.onlyFenced)
-      : v.isList ? calGpNameListBoxHtml(v.list, v.showCount, v.directive, v.folded, v.pattern, v.showDirective)
+      : v.isList ? calGpNameListBoxHtml(v.list, v.showCount, v.directive, v.folded, v.pattern, v.showDirective, v.srcLine)
       : calGpIncludeBoxHtml(v.raw, v.nm, v.showLabel, v.directive, v.showDirective, v.folded, index, v.missing);
     if (v.isWhereuse || v.isWhereuseName || v.isWhereuseText) whereuseHits[v.boxNo] = v.hits;
     html = html.split(tok).join(box);
@@ -2171,11 +2179,11 @@ function calTaskLineWithIncludes(line, index, uid, i, canEdit, opts) {
     });
   }
   if (hasList) {
-    prepared = calExpandGpLists(prepared, (list, showCount, directive, folded, pattern, showDirective) => {
+    prepared = calExpandGpLists(prepared, (list, showCount, directive, folded, pattern, showDirective, srcLine) => {
       const tok = '%%TLLST_' + (seq++) + '_ZZ%%';
-      ph.set(tok, { list, showCount, directive, folded, pattern, showDirective, isList: true });
+      ph.set(tok, { list, showCount, directive, folded, pattern, showDirective, srcLine, isList: true });
       return tok;
-    });
+    }, i);
   }
   if (hasPmenu) {
     prepared = calExpandGpPmenus(prepared, (items, directive, folded, pattern, kind, showDirective) => {
@@ -2192,18 +2200,18 @@ function calTaskLineWithIncludes(line, index, uid, i, canEdit, opts) {
     });
   }
   if (hasWhereuse) {
-    prepared = calExpandGpWhereuse(prepared, (term, hits, showCount, directive, folded, showDirective) => {
+    prepared = calExpandGpWhereuse(prepared, (term, hits, showCount, directive, folded, showDirective, srcLine) => {
       const tok = '%%TLWHERE_' + (seq++) + '_ZZ%%';
-      ph.set(tok, { term, hits, showCount, directive, folded, showDirective, isWhereuse: true, boxNo: ++_calWhereuseBoxSeq });
+      ph.set(tok, { term, hits, showCount, directive, folded, showDirective, srcLine, isWhereuse: true, boxNo: ++_calWhereuseBoxSeq });
       return tok;
-    });
+    }, i);
   }
   if (hasWhereuseName) {
-    prepared = calExpandGpWhereuseNames(prepared, (name, hits, showCount, directive, folded, showDirective) => {
+    prepared = calExpandGpWhereuseNames(prepared, (name, hits, showCount, directive, folded, showDirective, srcLine) => {
       const tok = '%%TLWHEREN_' + (seq++) + '_ZZ%%';
-      ph.set(tok, { name, hits, showCount, directive, folded, showDirective, isWhereuseName: true, boxNo: ++_calWhereuseBoxSeq });
+      ph.set(tok, { name, hits, showCount, directive, folded, showDirective, srcLine, isWhereuseName: true, boxNo: ++_calWhereuseBoxSeq });
       return tok;
-    });
+    }, i);
   }
   if (hasLocate) {
     prepared = calExpandGpLocates(prepared, (p) => {
@@ -2215,11 +2223,11 @@ function calTaskLineWithIncludes(line, index, uid, i, canEdit, opts) {
   let html = calNoteCheckLineHtml(prepared, uid, i, canEdit, opts);
   const whereuseHits = {};
   ph.forEach((v, tok) => {
-    const box = v.isWhereuseName ? calGpWhereuseBoxHtml(v.name, v.hits, v.showCount, v.directive, v.folded, v.showDirective, v.boxNo, 'NAME')
-      : v.isWhereuse ? calGpWhereuseBoxHtml(v.term, v.hits, v.showCount, v.directive, v.folded, v.showDirective, v.boxNo)
+    const box = v.isWhereuseName ? calGpWhereuseBoxHtml(v.name, v.hits, v.showCount, v.directive, v.folded, v.showDirective, v.boxNo, 'NAME', v.srcLine)
+      : v.isWhereuse ? calGpWhereuseBoxHtml(v.term, v.hits, v.showCount, v.directive, v.folded, v.showDirective, v.boxNo, undefined, v.srcLine)
       : v.isPmenu ? calGpPmenuBoxHtml(v.items, v.directive, v.folded, v.pattern, v.kind, undefined, v.showDirective)
       : v.isTermList ? calGpTermListBoxHtml(v.list, v.showCount, v.directive, v.folded, v.pattern, v.showDirective, v.onlyFenced)
-      : v.isList ? calGpNameListBoxHtml(v.list, v.showCount, v.directive, v.folded, v.pattern, v.showDirective)
+      : v.isList ? calGpNameListBoxHtml(v.list, v.showCount, v.directive, v.folded, v.pattern, v.showDirective, v.srcLine)
       : calGpIncludeBoxHtml(v.raw, v.nm, v.showLabel, v.directive, v.showDirective, v.folded, index, v.missing);
     if (v.isWhereuse || v.isWhereuseName || v.isWhereuseText) whereuseHits[v.boxNo] = v.hits;
     html = html.split(tok).join(box);
@@ -2325,7 +2333,7 @@ function calCollectGpNameList() {
   });
   return out;
 }
-function calGpNameListBoxHtml(list, showCount, directive, folded, pattern, showDirective) {
+function calGpNameListBoxHtml(list, showCount, directive, folded, pattern, showDirective, srcLine) {
   const showDir = showDirective !== false;
   const entries = Array.from(list.values());
   const initCount = entries.filter((it) => calGpNamePatternHit(it.name, pattern)).length;
@@ -2347,16 +2355,23 @@ function calGpNameListBoxHtml(list, showCount, directive, folded, pattern, showD
   const fold = '<label class="gp-include-fold" title="折叠/展开内容"><input type="checkbox" class="gp-include-fold-cb"' + foldAttr + '><span class="gp-include-fold-ico">\u25BE</span></label>';
   const legend = '<legend class="gp-include-label">' + fold + '<span class="gp-include-badge is-name" title="具名围栏清单"><span class="gp-brace-mark">{ }</span></span>围栏名称清单 <span class="gp-name-list-total"' + (showCount ? '' : ' hidden') + '>' + initCount + '</span></legend>';
   const dirHtml = '<div class="gp-include-directive"' + (showDir ? '' : ' hidden') + '>' + escapeHtml(directive || '') + '</div>' + calGpExecDirectiveHtml(showDir);
-  return '<fieldset class="gp-include-box gp-name-list-box" data-gp-name-list="1"' +
+  // ★ v324：结果框里的 .gp-name-ref 不是原文正文行，来源行＝渲染出它的 {list NAME} 指令行。
+  //   与 whereuse / locate 同口径写 data-gp-src-line（0-based）；⛔不能退回 DOM 前一个 data-line。
+  const srcAttr = (srcLine != null && /^\d+$/.test(String(srcLine)))
+    ? ' data-gp-src-line="' + srcLine + '"' : '';
+  return '<fieldset class="gp-include-box gp-name-list-box" data-gp-name-list="1"' + srcAttr +
     ' data-gp-list-pattern="' + escapeHtml(pattern || '') + '">' + legend + dirHtml + calGpDrawerHtml(filterBar) + '<div class="gp-include-body">' + body + '</div></fieldset>';
 }
-function calExpandGpLists(text, renderInsert) {
+function calExpandGpLists(text, renderInsert, baseLine) {
   const src = String(text == null ? '' : text);
   if (!CAL_LIST_RE_ANY.test(src)) return src;
+  const base = Number(baseLine) || 0;
   const all = calCollectGpNameList();
-  return src.replace(CAL_LIST_RE_ONE, (m) => {
+  return src.replace(CAL_LIST_RE_ONE, (m, offset) => {
     const p = calParseListToken(m);
-    return renderInsert(all, p.showCount, m, p.folded, p.pattern, p.showDirective);
+    // ★ v324：与 locate/whereuse 同口径，offset 是 token 在原文里的偏移，换算成 0-based 行号。
+    const srcLine = base + src.slice(0, offset).split('\n').length - 1;
+    return renderInsert(all, p.showCount, m, p.folded, p.pattern, p.showDirective, srcLine);
   });
 }
 // ========== 🆕 2026-11-21：{pmenu NAME} 围栏内容弹出式选单（LITE，与桌面/VIEW 同口径） ==========
@@ -2492,6 +2507,44 @@ function calExpandGpPmenus(text, renderInsert) {
 // 单一委派；与桌面共用 window.__gpPmenuBound 名称，避免引擎同时载入时重复绑定。
 // 🆕 2026-11-22：LITE 就地围栏定位（TERM/NAME 共用），等同桌面花刮号名称/术语胶囊跳转。
 //   LITE 为单页应用 → 直接滚到同页 .md-unit.is-gp[data-gp-term|data-gp-name] 并闪烁。
+// ★ v323：从备注原文判断是否含指定 NAME/TERM 的围栏（跨便利贴页搜索用）。
+//   复用 calParseGpAttrs，避免自己再写一套正则；名称比对统一 lower-case。
+function calGpFenceNameInText(text, name, field) {
+  const want = String(name == null ? '' : name).trim().toLowerCase();
+  if (!want) return false;
+  const lines = String(text == null ? '' : text).replace(/\r\n/g, '\n').split('\n');
+  const fenceRe = /^\s*\{\/?gp[A-Za-z0-9_]*(?:\|[^\}]*)?\}\s*$/;
+  return lines.some((line) => {
+    if (!fenceRe.test(line)) return false;
+    const attrs = calParseGpAttrs(String(line).trim().replace(/^\{|\}$/g, ''));
+    const val = String(field === 'TERM' ? (attrs.termName || attrs.term) : (attrs.name || '')).trim().toLowerCase();
+    return val === want;
+  });
+}
+// ★ v325：原文索引定位——桌面 tlJumpToGpName 用「围栏起始行」跳转，LITE 过去只按
+//   data-gp-name 选 DOM 里第一个同名录件。相邻围栏/同名重复时会选错块（用户实测跳到上一块）。
+//   这里从同一份 state.calEvents 建索引，返回围栏起始行（1-based），交给 calLocateByFields 精确落位。
+function calGpFenceLocateByName(name, kind) {
+  const want = String(name == null ? '' : name).trim().toLowerCase();
+  if (!want) return null;
+  const isTerm = String(kind || '').toUpperCase() === 'TERM';
+  let hit = null;
+  (state.calEvents || []).forEach((ev) => {
+    if (hit || !ev || !ev.notes) return;
+    const lines = String(ev.notes).replace(/\r\n/g, '\n').split('\n');
+    const scan = (typeof calGpFenceScan === 'function') ? calGpFenceScan(lines) : { ranges: [] };
+    (scan.ranges || []).forEach((r) => {
+      if (hit) return;
+      const val = isTerm ? (r.termName || r.term || '') : (r.name || '');
+      if (String(val || '').trim().toLowerCase() !== want) return;
+      hit = {
+        uid: String(ev.uid || ''), title: String(ev.title || ''), date: String(ev.date || ''),
+        line: (+r.start) + 1, start: +r.start, end: +r.end
+      };
+    });
+  });
+  return hit;
+}
 function calGpNavToFence(name, kind, opts) {
   const nm = String(name == null ? '' : name).trim().toLowerCase();
   if (!nm) return false;
@@ -2499,10 +2552,42 @@ function calGpNavToFence(name, kind, opts) {
   const scope = opts.scope || calReturnScope();
   const attr = String(kind || '').toUpperCase() === 'TERM' ? 'data-gp-term' : 'data-gp-name';
   const selector = '.md-unit.is-gp[' + attr + ']';
+  // ★ v325：先用原文索引按「围栏起始行」定位（对齐桌面 tlJumpToGpName）。
+  //   只在便利贴作用域启用：手机跨页定位最容易遇到相邻围栏/重复名称，DOM 首个命中不可靠。
+  if (scope === 'sticky') {
+    const loc = calGpFenceLocateByName(nm, kind);
+    if (loc) {
+      const done = calLocateByFields(
+        { title: loc.title, date: loc.date, line: loc.line },
+        null, false, { scope: scope, instantScroll: true, quiet: true }
+      );
+      if (done === true || done === 'pending') return true;
+    }
+  }
   // ★ 2026-12-01：只在「当下操作的那个视图」里找，绝不跨视图查询（便利贴不碰主窗 DOM）。
   const root = calReturnRoot(scope);
   const found = Array.prototype.slice.call((root && root.querySelectorAll) ? root.querySelectorAll(selector) : []);
-  const target = found.find((u) => String(u.getAttribute(attr) || '').trim().toLowerCase() === nm);
+  let target = found.find((u) => String(u.getAttribute(attr) || '').trim().toLowerCase() === nm);
+  // ★ v323：便利贴视图里只渲染当前一张；{list NAME} 列出的围栏可能在「其它便利贴页」。
+  //   桌面能跨页定位，LITE 过去只查当前 DOM 就直接报「找不到」。改为遍历已加载的 calStickyPages
+  //    notebooks 原文找围栏标记，翻到那一页再定位（仍只在这个视图里，绝不碰主窗 DOM）。
+  if (!target && scope === 'sticky' && typeof calStickyPages !== 'undefined' && Array.isArray(calStickyPages)) {
+    const pageIdx = calStickyPages.findIndex((n) => {
+      const txt = String((n && n.notes) || '');
+      return calGpFenceNameInText(txt, nm, attr === 'data-gp-term' ? 'TERM' : 'NAME');
+    });
+    if (pageIdx >= 0 && pageIdx !== calStickyIndex) {
+      if (typeof calStickyGuardDirtyForNav === 'function' && !calStickyGuardDirtyForNav()) return false;
+      if (typeof calStickyRenderPage !== 'function') {
+        calReturnMsg(scope, '便利貼翻頁尚未就緒，請稍後重試');
+        return false;
+      }
+      calStickyRenderPage(pageIdx, { resetScroll: false });
+      const newRoot = calReturnRoot(scope);
+      const again = Array.prototype.slice.call((newRoot && newRoot.querySelectorAll) ? newRoot.querySelectorAll(selector) : []);
+      target = again.find((u) => String(u.getAttribute(attr) || '').trim().toLowerCase() === nm) || null;
+    }
+  }
   if (!target) {
     calReturnMsg(scope, scope === 'sticky'
       ? '這張便利貼內找不到圍欄「' + nm + '」，請到日程事件視窗使用'
@@ -2763,8 +2848,9 @@ function calGpLocateChipHtml(p) {
     ' data-gp-locate-title="' + escapeHtml(title) + '"' +
     ' data-gp-locate-date="' + escapeHtml(date) + '"' +
     ' data-gp-locate-line="' + (line || '') + '"' +
-    // ★ srcLine 是「指令所在行」(1-based)，和 data-gp-locate-line「跳转目标行」完全不同，别混用。
-    ' data-gp-src-line="' + (Number.isFinite(srcLine) && srcLine >= 0 ? (srcLine + 1) : '') + '"' +
+    // ★ srcLine 是「指令所在行」(0-based，与 .gp-name-ref / calReturnLineOf 同口径)，
+    //   和 data-gp-locate-line「跳转目标行(1-based)」完全不同，别混用。取用时统一 +1 转 1-based。
+    ' data-gp-src-line="' + (Number.isFinite(srcLine) && srcLine >= 0 ? srcLine : '') + '"' +
     ' data-gp-locate-directive="' + escapeHtml(directive) + '"' +
     ' title="按手动定位逻辑定位：' + escapeHtml(label) + '">' +
     '\u2316 定位：' + escapeHtml(label) + '</button>';
@@ -2925,7 +3011,7 @@ function calWhereuseListHtml(term, hits, kind) {
       }).join('') + '</ul>'
     : calGpWhereuseMissingHtml(term, kind);
 }
-function calGpWhereuseBoxHtml(term, hits, showCount, directive, folded, showDirective, boxNo, kind) {
+function calGpWhereuseBoxHtml(term, hits, showCount, directive, folded, showDirective, boxNo, kind, srcLine) {
   const showDir = showDirective !== false;
   const initCount = (hits || []).length;
   const k = String(kind || 'TERM').toUpperCase();
@@ -2951,7 +3037,11 @@ function calGpWhereuseBoxHtml(term, hits, showCount, directive, folded, showDire
     '<span class="gp-include-badge is-whereuse' + (isName ? ' gp-brace-mark' : '') + '" title="' + legendTitle + '">' + (isName ? '{ }' : '\u{1F4CD}') + '</span>' +
     (isName ? '名称清单' : isText ? '文本位置' : '使用位置') + ' <span class="gp-name-list-total"' + (showCount ? '' : ' hidden') + '>' + initCount + '</span></legend>';
   const fieldsetClass = 'gp-include-box gp-name-list-box gp-whereuse-box' + (isName ? ' is-whereuse-name' : '');
-  return '<fieldset class="' + fieldsetClass + '" data-gp-whereuse="' + escapeHtml(term) + '" data-gp-whereuse-kind="' + k + '" data-gp-whereuse-box="' + (+boxNo || 0) + '">' +
+  // ★ v319：结果框写入「指令自身行号」(0-based)，与 .gp-name-ref / locate chip 同口径；
+  //   返回点来源行直接读它，⛔不再靠 directive 原文反查 + 出现序号猜（临时参数/同名指令会算错）。
+  const srcAttr = (srcLine != null && /^\d+$/.test(String(srcLine)))
+    ? ' data-gp-src-line="' + srcLine + '"' : '';
+  return '<fieldset class="' + fieldsetClass + '" data-gp-whereuse="' + escapeHtml(term) + '" data-gp-whereuse-kind="' + k + '" data-gp-whereuse-box="' + (+boxNo || 0) + '"' + srcAttr + '>' +
     legend + '<div class="gp-include-directive"' + (showDir ? '' : ' hidden') + '>' + escapeHtml(directive || '') + '</div>' +
     calGpExecDirectiveHtml(showDir) + calGpDrawerHtml(filterBar) + '<div class="gp-include-body">' + body + '</div></fieldset>';
 }
@@ -3007,12 +3097,13 @@ function calGpWhereuseRerender(box, term) {
   calGpWhereusePayloadUpdate(box, hits);
   calGpDrawerSync(box);
 }
-function calExpandGpWhereuse(text, renderInsert) {
+function calExpandGpWhereuse(text, renderInsert, baseLine) {
   const src = String(text == null ? '' : text);
   if (!CAL_WHEREUSE_RE_ANY.test(src)) return src;
-  return src.replace(CAL_WHEREUSE_RE_ONE, (m) => {
+  return src.replace(CAL_WHEREUSE_RE_ONE, (m, offset) => {
     const p = calParseWhereuseToken(m);
-    return renderInsert(p.term, calCollectGpWhereuseHits(p.term), p.showCount, calWhereuseCleanDirective(m, p.term), p.folded, p.showDirective);
+    const srcLine = (Number(baseLine) || 0) + src.slice(0, offset).split('\n').length - 1;   // 0-based
+    return renderInsert(p.term, calCollectGpWhereuseHits(p.term), p.showCount, calWhereuseCleanDirective(m, p.term), p.folded, p.showDirective, srcLine);
   });
 }
 // ========== 🆕 2026-11-25：{whereuse NAME="..."} 围栏小事件群名称清单（LITE 版） ==========
@@ -3097,13 +3188,14 @@ function calCollectGpWhereuseNameHits(namePattern) {
   _calWhereuseNameCacheKey = key;
   return (_calWhereuseNameCache = calWhereuseNameSearchCorpus(calWhereuseCorpusFromEvents(state.calEvents || []), q));
 }
-function calExpandGpWhereuseNames(text, renderInsert) {
+function calExpandGpWhereuseNames(text, renderInsert, baseLine) {
   const src = String(text == null ? '' : text);
   if (!CAL_WHEREUSE_NAME_RE_ANY.test(src)) return src;
-  return src.replace(CAL_WHEREUSE_NAME_RE_ONE, (m) => {
+  return src.replace(CAL_WHEREUSE_NAME_RE_ONE, (m, offset) => {
     const p = calParseWhereuseNameToken(m);
+    const srcLine = (Number(baseLine) || 0) + src.slice(0, offset).split('\n').length - 1;
     return renderInsert(p.name, calCollectGpWhereuseNameHits(p.name), p.showCount,
-      calWhereuseNameCleanDirective(m, p.name), p.folded, p.showDirective);
+      calWhereuseNameCleanDirective(m, p.name), p.folded, p.showDirective, srcLine);
   });
 }
 // ========== 🆕 2026-11-26：{whereuse TEXT="..."} 任意文本内容搜索（LITE/PWA 版） ==========
@@ -3178,13 +3270,14 @@ function calCollectGpWhereuseTextHits(textPattern) {
   _calWhereuseTextCacheKey = key;
   return (_calWhereuseTextCache = calWhereuseTextSearchCorpus(calWhereuseCorpusFromEvents(list), q));
 }
-function calExpandGpWhereuseTexts(text, renderInsert) {
+function calExpandGpWhereuseTexts(text, renderInsert, baseLine) {
   const src = String(text == null ? '' : text);
   if (!CAL_WHEREUSE_TEXT_RE_ANY.test(src)) return src;
-  return src.replace(CAL_WHEREUSE_TEXT_RE_ONE, (m) => {
+  return src.replace(CAL_WHEREUSE_TEXT_RE_ONE, (m, offset) => {
     const p = calParseWhereuseTextToken(m);
+    const srcLine = (Number(baseLine) || 0) + src.slice(0, offset).split('\n').length - 1;
     return renderInsert(p.text, calCollectGpWhereuseTextHits(p.text), p.showCount,
-      calWhereuseTextCleanDirective(m, p.text), p.folded, p.showDirective);
+      calWhereuseTextCleanDirective(m, p.text), p.folded, p.showDirective, srcLine);
   });
 }
 // 扫 state.calEvents 全部行程的 gp 围栏 NAME → {include} 索引（与桌面 tlCollectGpIncludeIndex 同口径）。
@@ -3238,12 +3331,13 @@ function calGpInlineStyle(b) {
 // 🆕 2026-11-14：gp 围栏属性徽标 HTML — TERM + ALERT（🔔）
 // 🆕 2026-11-15：TERM 那颗改为「术语胶囊本体」，与桌面 tlGpBadgesHtml 同口径（喂 calRenderTermDefs）
 function calGpBadgesHtml(b) {
+  const badgeBaseLine = (b && Number.isFinite(+b.start)) ? +b.start : 0;   // ★ v322：徽标 TERM 胶囊也要带围栏起始行号
   const badges = [];
   if (b && b.name) {
     badges.push('<span class="gp-badge gp-badge-name" title="围栏名称：' + escapeHtml(b.name) + '"><span class="gp-brace-mark">{ }</span> ' + escapeHtml(b.name) + '</span>');
   }
   if (b && b.termName) {
-    badges.push(calRenderTermDefs('[[' + b.termName + ']]'));
+    badges.push(calRenderTermDefs('[[' + b.termName + ']]', badgeBaseLine));
   }
   if (b && b.alert) {
     badges.push('<span class="gp-badge gp-badge-alert" title="ALERT 闹铃">\u{1F514}</span>');
@@ -3747,7 +3841,7 @@ function calNoteCheckLineHtml(line, uid, i, canEdit, opts) {
     : ' class="ev-cb"';
   return m[1] + '<span class="ev-md-check' + (done ? ' done' : '') + '">' + editButton +
     '<span' + cbAttr + '>' + (done ? '✓' : '') + '</span>' +
-    '<span class="ev-md-check-text">' + calRenderInlineMarkdown(calRenderNoteMarkers(m[3])) + '</span></span>';
+    '<span class="ev-md-check-text">' + calRenderInlineMarkdown(calRenderNoteMarkers(m[3]), lineNo) + '</span></span>';
 }
 function calNotesWithChecks(text, uid, canEdit, opts) {
   let inFence = false;
@@ -7578,6 +7672,17 @@ function calLocatePlain(s) {
     .replace(/\s+/g, ' ')
     .trim();
 }
+// ★ v329：表格行的原文是 `| 5 | 未完成 | ... |`，DOM 是 <tr><td>5</td><td>未完成</td>…</tr>。
+//   旧 byText 只做 calLocatePlain，两侧竖线与空白不一致 → 精确行落空 → 向上回退到上一处
+//   纯文字行（用户实测第50行定位到第42行）。与桌面 tlManualLineCompact 同口径再压一层。
+function calLocateCompact(s) {
+  return calLocatePlain(s)
+    .replace(/^\s*\|/, '').replace(/\|\s*$/, '')
+    .replace(/\s*\|\s*/g, '')
+    .replace(/[{}]/g, '')
+    .replace(/\s+/g, '')
+    .toLocaleLowerCase();
+}
 function calLocateFlash(target) {
   if (!target) return;
   // ★ LITE 的动画类是 .cal-jump-flash（style.css:1370），原本误用桌面的 tl-jump-flash → 没有动画。
@@ -7648,12 +7753,14 @@ function calLocateByFields(fields, sourceEl, retried, opts) {
   const needMain = (text) => inSticky
     ? text + '，請到日程事件視窗使用'
     : text;
+  // ★ v325：被名称跳转当「行号探测」调用时要安静失败，避免先弹一条探测错误、再弹最终「找不到围栏」。
+  const fail = (text) => { if (opts.quiet !== true) calReturnMsg(scope, text); };
   const title = String((fields && fields.title) || '').trim();
   const date = String((fields && fields.date) || '').trim();
   const line = Number(fields && fields.line);
-  if (!title) { calReturnMsg(scope, '請輸入行程名稱（日程事件標題）'); return false; }
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { calReturnMsg(scope, '日期請填 YYYY-MM-DD'); return false; }
-  if (!Number.isInteger(line) || line < 1) { calReturnMsg(scope, '行號必須是大於 0 的整數'); return false; }
+  if (!title) { fail('請輸入行程名稱（日程事件標題）'); return false; }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { fail('日期請填 YYYY-MM-DD'); return false; }
+  if (!Number.isInteger(line) || line < 1) { fail('行號必須是大於 0 的整數'); return false; }
   const wanted = calNormManualTitle(title);
   const today = new Date();
   const todayStr = today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0') + '-' + String(today.getDate()).padStart(2, '0');
@@ -7678,7 +7785,7 @@ function calLocateByFields(fields, sourceEl, retried, opts) {
     const note = calStickyPages[calStickyIndex];
     if (note && calNormManualTitle(note.title) === wanted) ev = note;
   }
-  if (!ev) { calReturnMsg(scope, needMain('找不到行程事件：' + title + '（' + date + '）')); return false; }
+  if (!ev) { fail(needMain('找不到行程事件：' + title + '（' + date + '）')); return false; }
   // ★ 2026-12-01：便利贴视图内允许「翻页」到目标那张（仍只在这个视图里，绝不打开/聚焦主窗）。
   //   过去直接用当前 calStickyBody 当 card，目标不是当前贴时会在当前贴里乱找相似文字并闪错行。
   if (inSticky && typeof calStickyPages !== 'undefined' && Array.isArray(calStickyPages)) {
@@ -7688,13 +7795,13 @@ function calLocateByFields(fields, sourceEl, retried, opts) {
     if (pageIdx < 0) pageIdx = calStickyPages.findIndex((n) => n &&
       calNormManualTitle(n.title) === wanted && String(n.date || '') === String(ev.date || ''));
     if (pageIdx < 0) {
-      calReturnMsg(scope, '找不到便利貼「' + title + '」（' + date + '），請到日程事件視窗使用');
+      fail('找不到便利貼「' + title + '」（' + date + '），請到日程事件視窗使用');
       return false;
     }
     if (pageIdx !== calStickyIndex) {
       if (typeof calStickyGuardDirtyForNav === 'function' && !calStickyGuardDirtyForNav()) return false;
       if (typeof calStickyRenderPage !== 'function') {
-        calReturnMsg(scope, '便利貼翻頁尚未就緒，請稍後重試');
+        fail('便利貼翻頁尚未就緒，請稍後重試');
         return false;
       }
       calStickyRenderPage(pageIdx, { resetScroll: false });
@@ -7714,11 +7821,11 @@ function calLocateByFields(fields, sourceEl, retried, opts) {
       return 'pending';   // ★ 还在异步滚动重试：别把刚压入的返回点误删
     }
   }
-  if (!card) { calReturnMsg(scope, needMain('当前视图未显示该事件：' + title)); return false; }
+  if (!card) { fail(needMain('当前视图未显示该事件：' + title)); return false; }
   const line0 = line - 1;
   const lines = String(ev.notes || '').replace(/\r\n/g, '\n').split('\n');
   if (line0 >= lines.length) {
-    calReturnMsg(scope, needMain('「' + title + '」只有 ' + lines.length + ' 行，找不到第 ' + line + ' 行'));
+    fail(needMain('「' + title + '」只有 ' + lines.length + ' 行，找不到第 ' + line + ' 行'));
     return false;
   }
   // ★ 原本这里有一条「sourceEl 是 .gp-locate-go 且 data-gp-locate-line===line 就把 target 设成按钮自己」
@@ -7731,19 +7838,19 @@ function calLocateByFields(fields, sourceEl, retried, opts) {
     return hit.closest('.ev-md-check, li, p, tr, blockquote, .md-unit') || hit;
   };
   const byText = (i) => {
-    const txt = calLocatePlain(lines[i]);
+    const txt = calLocateCompact(lines[i]);
     if (!txt) return null;
     const cands = Array.prototype.slice.call(card.querySelectorAll('.ev-md-check, li, p, h1, h2, h3, tr, blockquote, .md-unit'));
-    return cands.find((n) => calLocatePlain(n.textContent) === txt) ||
-      cands.find((n) => txt.length >= 4 && calLocatePlain(n.textContent).indexOf(txt) >= 0) || null;
+    const got = (n) => calLocateCompact(n.textContent);
+    // ★ v329：先取精确命中（表格行/普通行同口径）；只有完全一致才返回，避免 .md-unit 整块
+    //   靠 indexOf 抢在目标行前面。⛔不再让最短包含匹配把定位带到上一段落。
+    return cands.find((n) => got(n) === txt) ||
+      cands.find((n) => txt.length >= 4 && got(n).indexOf(txt) >= 0) || null;
   };
-  // ★ v317：chip 渲染时已把「指令自身行号」写成 data-gp-src-line（1-based），这是最权威的锚点，
-  //   完全不需要靠指令序号/原文去猜。⛔ data-gp-locate-line 是「跳转目标行」，两者不可混用。
-  const bySrcLine = (i) => {
-    const n = i + 1;
-    return card.querySelector('.gp-locate-go[data-gp-src-line="' + n + '"]') ||
-      card.querySelector('.gp-include-box[data-gp-src-line="' + n + '"]');
-  };
+  // ★ v321：chip / whereuse 框 / TERM 胶囊 / 名称引用渲染时都写了 data-gp-src-line（0-based）。
+  //   v320 前只查 chip 和 box → 第105行正文 [[TERM]] 找不到锚点，回退到上一个有行号的行（实测 82）。
+  //   改为查所有带该属性的元素（同一行多个胶囊取第一个即可）。⛔ data-gp-locate-line 是「跳转目标行」。
+  const bySrcLine = (i) => card.querySelector('[data-gp-src-line="' + i + '"]');
   // ★ 先精确消费记录行本身。顺序＝行级 data-line → 渲染时写入的指令行 → 围栏指令锚点 → 原文文字。
   //   v316 只做到围栏序号推断：便利贴可编辑分支没有 data-start/data-end，scope 退化为整张贴，
   //   序号越界后走原文兜底命中了第 192 行（用户实测 180 → 192）。现在优先用写入的行号。
@@ -7756,12 +7863,24 @@ function calLocateByFields(fields, sourceEl, retried, opts) {
     for (let i = line0 + 1; i < lines.length && !target; i += 1) target = byLine(i) || byText(i);
   }
   if (!target && inSticky) {
-    calReturnMsg(scope, '這張便利貼內找不到「' + title + '」第 ' + line + ' 行，請到日程事件視窗使用');
+    fail('這張便利貼內找不到「' + title + '」第 ' + line + ' 行，請到日程事件視窗使用');
     return false;
   }
   target = target || card;
   const scrollEl = target.closest ? (target.closest('.ev-md-check, li, p, tr, blockquote, .md-unit') || target) : target;
-  if (scrollEl && typeof scrollEl.scrollIntoView === 'function') scrollEl.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+  if (scrollEl && typeof scrollEl.scrollIntoView === 'function') {
+    if (opts.instantScroll === true) {
+      // ★ v325：跨页名称跳转不能依赖 smooth 动画——iOS 常被翻页/重绘打断，停在相邻围栏。
+      //   立即滚一次；下一帧再补一次，抵消翻页后可能的滚动恢复。
+      const now = () => {
+        try { scrollEl.scrollIntoView({ behavior: 'auto', block: 'center', inline: 'nearest' }); } catch (_) {}
+      };
+      now();
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(now);
+    } else {
+      scrollEl.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+    }
+  }
   calLocateFlash(target);
   return true;
 }
@@ -7789,10 +7908,26 @@ function calWhereuseNav(hit, opts) {
   const root = calReturnRoot(scope);
   let card = null;
   if (scope === 'sticky') {
-    const note = (typeof calStickyPages !== 'undefined' && calStickyPages && calStickyPages[calStickyIndex]) || null;
-    if (!note || String(note.uid || '') !== String(hit.uid || '')) {
-      calReturnMsg(scope, '這個定位結果不在這張便利貼中，請到日程事件視窗使用');
+    // ★ v326：whereuse 命中可以属于「另一张便利贴」。过去只比当前页 uid 就报「不在这张」，
+    //   与 v323 的名称跳转同病；改为在 calStickyPages 里按 uid → 标题+日期找页并翻过去。
+    const pages = (typeof calStickyPages !== 'undefined' && Array.isArray(calStickyPages)) ? calStickyPages : [];
+    let idx = pages.findIndex((n) => String((n && n.uid) || '') === String(hit.uid || ''));
+    if (idx < 0 && hit.title) {
+      idx = pages.findIndex((n) => n &&
+        calNormManualTitle(n.title) === calNormManualTitle(hit.title) &&
+        String(n.date || '') === String(hit.date || ''));
+    }
+    if (idx < 0) {
+      calReturnMsg(scope, '找不到便利貼「' + String(hit.title || '') + '」，請到日程事件視窗使用');
       return false;
+    }
+    if (idx !== calStickyIndex) {
+      if (typeof calStickyGuardDirtyForNav === 'function' && !calStickyGuardDirtyForNav()) return false;
+      if (typeof calStickyRenderPage !== 'function') {
+        calReturnMsg(scope, '便利貼翻頁尚未就緒，請稍後重試');
+        return false;
+      }
+      calStickyRenderPage(idx, { resetScroll: false });
     }
     card = root;
   } else {
@@ -7803,27 +7938,75 @@ function calWhereuseNav(hit, opts) {
     return false;
   }
   const a = hit.anchor || {};
+  // ★ v328：桌面 whereuse 命中早就改成「手动定位点同款锚点」，并统一交给内容定位核心；
+  //   LITE 还留在旧的花刮号锚点局部查找。围栏设定行（{gpG|TERM="..."}）在 DOM 里没有
+  //   data-line，局部查找必然落空 → 退成 flash(card) 闪整张便利贴（用户实测第184行跳到清单顶部）。
+  //   凡有原文行号的命中，统一走 calLocateByFields：行级 data-line → 指令行 src-line → 围栏锚点 → 原文文字。
+  //   ⛔ title 命中（kind='card'）没有正文行号，仍保留下面的事件卡路径，不冒充第1行。
+  if (a.kind !== 'card' && Number.isFinite(+a.line)) {
+    return calLocateByFields({ title: hit.title, date: hit.date, line: (+a.line) + 1 }, null, false,
+      { scope: scope, instantScroll: true });
+  }
+  const rowOf = (el) => (el && el.closest && el.closest('.ev-md-check')) || el || null;
+  const lineEl = (scopeEl, line) => scopeEl && Number.isFinite(+line)
+    ? (scopeEl.querySelector('.ev-cb[data-line="' + (+line) + '"]') ||
+       scopeEl.querySelector('.ev-md-edit[data-line="' + (+line) + '"]'))
+    : null;
+  // ★ v327：围栏里的 checkbox 行没有 data-line；原文是 [[term]]/[[cp:...]]，DOM 是术语胶囊/emoji。
+  //   比较前把两侧一起归一到「纯文字」，才能按 a.text 找到那一行，而不是退成整块 .md-unit。
+  const compactHit = (s) => String(s == null ? '' : s)
+    .replace(/\[\[(?:cr|cp|dl):[^\]]*\]\]/gi, '')
+    .replace(/\[\[\d{4}-\d{2}-\d{2}\]\]/g, '')
+    .replace(/\[\[|\]\]/g, '')
+    .replace(/[\u{1F4D6}\u{1F4CC}\u{1F44D}\u{1F195}\u{1F4C5}\u{2705}…]/gu, '')
+    .replace(/[{}|“”‘’"'，,。.:：;；!！?？_*`>#]/g, '')
+    .replace(/\s+/g, '')
+    .toLocaleLowerCase();
   let target = null;
   if (a.kind === 'check' && Number.isFinite(+a.line)) {
-    target = card.querySelector('.ev-cb[data-line="' + (+a.line) + '"]') ||
-      card.querySelector('.ev-md-edit[data-line="' + (+a.line) + '"]');
+    target = rowOf(lineEl(card, a.line));
   } else if (a.kind === 'block' && Number.isFinite(+a.start)) {
     const ed = card.querySelector('.md-unit-edit[data-start="' + a.start + '"][data-end="' + a.end + '"]');
-    if (ed) target = ed.closest('.md-unit');
+    const unit = ed ? (ed.closest('.md-unit') || ed) : null;
+    // ★ v327：围栏内命中先用 data-line；checkbox 行没有行号属性时，按 a.text 在块内找具体行。
+    //   ⛔不要因为「在围栏里」就直接闪整块 .md-unit——用户要求与桌面一致，只闪命中那一行。
+    if (unit && Number.isFinite(+a.line)) {
+      target = rowOf(lineEl(unit, a.line));
+      if (!target && a.text) {
+        const want = compactHit(a.text).replace(/…+$/, '');
+        const cands = Array.prototype.slice.call(unit.querySelectorAll(
+          '.ev-md-check, .ev-md-check-text, p, h1, h2, h3, h4, h5, h6, li, blockquote, tr'));
+        const found = cands.find((n) => {
+          const got = compactHit(n.textContent);
+          return got && (got === want ||
+            (want.length >= 4 && got.indexOf(want) >= 0) ||
+            (got.length >= 4 && want.indexOf(got) >= 0));
+        });
+        target = rowOf(found);
+      }
+      if (!target) target = unit;
+    } else target = unit;
   }
   if (!target && a.text) {
     const norm = (s) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
     const want = norm(a.text).replace(/[…]+$/, '').trim();
-    const cands = Array.prototype.slice.call(card.querySelectorAll('.ev-md-check-text, p, h1, h2, h3, li, .md-unit'));
-    target = cands.find((n) => norm(n.textContent) === want) ||
-      cands.find((n) => want.length >= 4 && norm(n.textContent).indexOf(want) >= 0) || null;
+    // ⛔不再把 .md-unit 混进第一批候选：否则文字兜底会抓到整块围栏，闪整页/整块。
+    const cands = Array.prototype.slice.call(card.querySelectorAll('.ev-md-check-text, p, h1, h2, h3, li, blockquote, tr'));
+    const found = cands.find((n) => norm(n.textContent) === want) ||
+      cands.find((n) => want.length >= 4 && norm(n.textContent).indexOf(want) >= 0);
+    target = rowOf(found);
+    if (!target) {
+      const unit = card.querySelector('.md-unit.is-gp');
+      if (unit && want && norm(unit.textContent).indexOf(want) >= 0) target = unit;
+    }
   }
-  const anchor = (target && target.closest('.ev-md-check')) || target || card;
-  if (anchor.scrollIntoView) anchor.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  card.classList.remove('cal-jump-flash');
-  void card.offsetWidth;
-  card.classList.add('cal-jump-flash');
-  setTimeout(() => card.classList.remove('cal-jump-flash'), 5200);
+  const anchor = rowOf(target) || card;
+  if (anchor.scrollIntoView) {
+    try { anchor.scrollIntoView({ behavior: 'auto', block: 'center', inline: 'nearest' }); }
+    catch (_) { anchor.scrollIntoView(); }
+  }
+  // ★ v326：只闪命中的那一行（或最小围栏容器），⛔不再闪 card 整页。
+  calLocateFlash(anchor);
   return true;
 }
 if (typeof window !== 'undefined' && !window.__calWhereuseBound) {
@@ -7921,8 +8104,16 @@ function calGpDirectiveLineFromRef(ref, scope, hint) {
   if (!ref || !ref.getAttribute) return 0;
   const root = calReturnRoot(scope || calReturnScope());
   const chip = ref.closest && ref.closest('.gp-locate-go');
-  const box = ref.closest && ref.closest('.gp-whereuse-box');
-  let want = '', kind = '', sibs = [];
+  const whereBox = ref.closest && ref.closest('.gp-whereuse-box');
+  // ★ v324：{list NAME} 结果框里的 .gp-name-ref 不是原文正文行；whereuse NAME 也带 gp-name-list-box，
+  //   因此先判 whereuse，再判「纯 list」框，避免两种结果框互抢来源行。
+  const listBox = (!whereBox && ref.closest) ? ref.closest('.gp-name-list-box') : null;
+  let want = '', kind = '', sibs = [], self = null;
+  // ★ v319/v324：结果框/指令 chip 渲染时写入的 data-gp-src-line（0-based）是权威来源行，
+  //   优先于「原文反查 + 出现序号」——后者遇到临时参数改写/同名指令重复会算错。
+  const host = chip || whereBox || listBox;
+  const a = host && host.getAttribute ? host.getAttribute('data-gp-src-line') : null;
+  if (a != null && /^\d+$/.test(a) && +a >= 0) return +a + 1;
   if (chip) {
     const raw = chip.getAttribute('data-gp-locate-directive');
     if (raw == null || !String(raw).trim()) return 0;
@@ -7930,15 +8121,25 @@ function calGpDirectiveLineFromRef(ref, scope, hint) {
     kind = 'locate';
     sibs = root && root.querySelectorAll
       ? Array.prototype.slice.call(root.querySelectorAll('.gp-locate-go')) : [];
-  } else if (box) {
-    const d = box.querySelector ? box.querySelector('.gp-include-directive') : null;
+    self = chip;
+  } else if (whereBox) {
+    const d = whereBox.querySelector ? whereBox.querySelector('.gp-include-directive') : null;
     if (!d || !String(d.textContent || '').trim()) return 0;
     want = calNormGpDirective(d.textContent);
     kind = 'whereuse';
     sibs = root && root.querySelectorAll
       ? Array.prototype.slice.call(root.querySelectorAll('.gp-whereuse-box')) : [];
+    self = whereBox;
+  } else if (listBox) {
+    const d = listBox.querySelector ? listBox.querySelector('.gp-include-directive') : null;
+    if (!d || !String(d.textContent || '').trim()) return 0;
+    want = calNormGpDirective(d.textContent);
+    kind = 'list';
+    sibs = root && root.querySelectorAll
+      ? Array.prototype.slice.call(root.querySelectorAll('.gp-name-list-box:not(.gp-whereuse-box)')) : [];
+    self = listBox;
   } else return 0;
-  const ord = Math.max(0, sibs.indexOf(chip || box));
+  const ord = Math.max(0, sibs.indexOf(self));
   const dirPattern = '\\x7b\\s*' + kind + '\\b[^\\x7d]*\\x7d';
   const re = () => new RegExp(dirPattern, 'gi');
   const lines = calReturnLinesForRef(ref, scope, hint);

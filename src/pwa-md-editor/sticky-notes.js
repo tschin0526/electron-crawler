@@ -1262,6 +1262,28 @@ function calStickyStep(delta) {
   if (!calStickyGuardDirtyForNav()) return;
   calStickyRenderPage(calStickyIndex + delta, { toast: true });
 }
+// ★ v340：编辑态翻页只换页、不换模式。先保存当前页（有改动时），再重绘并把 textarea 换成新页原文。
+function calStickyStepInEdit(delta) {
+  if (!calStickyIsOpen || calStickyPages.length <= 1 || !calStickyEditMode) return;
+  if (calStickyEditDirty && !calStickySaveEdit()) return;
+  const idx = Math.max(0, Math.min(calStickyPages.length - 1, calStickyIndex + delta));
+  if (idx === calStickyIndex) return;
+  calStickyRenderPage(idx, { toast: true });
+  const ev = calStickyCurrentEvent();
+  const ea = calStickyEl('calStickyEditArea');
+  if (ea) {
+    ea.value = ev ? (ev.notes || '') : '';
+    ea.scrollTop = 0;
+    ea.style.boxShadow = '';
+  }
+  calStickyEditDirty = false;
+  calStickyMarkEditDirty(false);
+  calStickyResetDoneFold();
+  calStickyApplyDoneFold();
+  calStickyEditGutter.invalidate();
+  calStickyEditGutter.start();
+  calStickySyncEditBtn();
+}
 
 function calStickyShowToast(text) {
   const el = calStickyEl('calStickyToast');
@@ -1938,6 +1960,9 @@ function calStickySaveToDisk() {
 function calStickySyncEditBtn() {
   const modeBtn = calStickyEl('calStickyModeBtn');
   const saveBtn = calStickyEl('calStickySaveBtn');
+  const exitBtn = calStickyEl('calStickyExitEditBtn');
+  const menuBtn = calStickyEl('calStickyEditMenuBtn');
+  const editMenu = calStickyEl('calStickyEditMenu');
   const editBtn = calStickyEl('calStickyEditBtn');
   const closeBtn = calStickyEl('calStickyCloseBtn');
   if (modeBtn) {
@@ -1955,9 +1980,18 @@ function calStickySyncEditBtn() {
     modeBtn.classList.toggle('active', calStickyEditMode);
   }
   if (saveBtn) saveBtn.style.display = calStickyEditMode ? '' : 'none';
+  if (exitBtn) exitBtn.style.display = calStickyEditMode ? '' : 'none';
+  if (menuBtn) menuBtn.style.display = calStickyEditMode ? '' : 'none';
+  if (!calStickyEditMode && editMenu) editMenu.style.display = 'none';
   // 🚨 模式鎖：進入 textarea 編輯模式 → 隱藏頂部的「✎ 編輯行程」和「✕ 關閉便利貼」
   if (editBtn) editBtn.style.display = calStickyEditMode ? 'none' : '';
   if (closeBtn) closeBtn.style.display = calStickyEditMode ? 'none' : '';
+  // ★ v330：编辑态不显示右下角 combo（只在渲染页需要），并让窄屏底栏收回为 combo 预留的右内边距，
+  //   腾出的位置给「保存 / 退出编辑」。body class 由 CSS 隐藏 dock（inline display 不冲突）。
+  try {
+    document.body.classList.toggle('cal-sticky-editing', !!calStickyEditMode && !!calStickyIsOpen);
+    if (calStickyIsOpen && typeof calReturnSync === 'function') calReturnSync();
+  } catch (_) {}
 }
 function calStickySetEditMode(edit) {
   const note = calStickyEl('calStickyNote');
@@ -1965,11 +1999,13 @@ function calStickySetEditMode(edit) {
   if (!note || !ea) return;
   // 🆕 VIEW 貼（🔔 提醒）是投影、沒有可寫回的原文 → 編輯模式一律不進（✎ 按鈕已由 CSS 收起，這裡擋其他入口）
   if (edit && calStickyCurrentIsView()) return;
-  // 離開編輯前：有未保存改動 → 先確認（取消＝留在編輯模式，不丟改動）
+  // v334：⛔不再依赖 window.confirm（手机上确认框在某些 WebView 里被吞掉 → 退出/翻页「按了没反应」）。
+  //   未保存改动一律「先保存再退出」：保存是非破坏性动作，不会有数据丢失风险；失败则留在编辑并提示。
   if (!edit && calStickyEditMode && calStickyEditDirty) {
-    const ok = window.confirm('🚨 便利貼內容有未保存的改動\n\n【確定】＝先保存再返回閱讀模式\n【取消】＝留在編輯模式（不丟失改動）');
-    if (ok) { if (!calStickySaveEdit()) return; }
-    else return;
+    if (!calStickySaveEdit()) {
+      showToast('保存失敗，留在編輯模式', 'error');
+      return;
+    }
   }
   calStickyEditMode = !!edit;
   if (calStickyEditMode) {
@@ -1982,6 +2018,10 @@ function calStickySetEditMode(edit) {
     calStickyApplyStyle(calStickyNotePrefs(calStickyCurrentId));   // 字級/字色/字重同步到編輯框
     calStickyEditGutter.start();
     calStickyApplyDoneFold();
+    // ★ v335：进入编辑的所有初始化（行号条 / 完成项折叠）完成后再清一次脏标记。
+    //   用户实测「第一次进入编辑，没改任何字却必须先按保存才能退出」＝初始化过程把 dirty 误置了。
+    calStickyEditDirty = false;
+    calStickyMarkEditDirty(false);
   } else {
     note.classList.remove('editing');
     calStickyEditDirty = false;
@@ -1989,18 +2029,26 @@ function calStickySetEditMode(edit) {
     ea.style.boxShadow = '';
     // 渲染模式：重拉最新渲染結果（編輯回寫後緩衝已變，這裡確保顯示最新）
     calStickyRenderPage(calStickyIndex, { toast: false, resetScroll: false });
+    showToast('已退出編輯模式', 'success');
   }
   calStickySyncEditBtn();
+}
+// ★ v337：給 HTML inline onclick 用的普通函数。⛔内联处理器读不到脚本里的 let 变量
+//   （calStickyEditDirty / calStickyEditMode），所以诊断与退出都必须在脚本内部封装。
+function calStickyExitEditClick() {
+  // 文档委托 click / inline click / pointerdown 可能都触发；400ms 内只执行一次。
+  const now = Date.now();
+  if (calStickyExitEditClick._t && now - calStickyExitEditClick._t < 400) return;
+  calStickyExitEditClick._t = now;
+  showToast('退出鈕觸發 dirty=' + calStickyEditDirty + ' mode=' + calStickyEditMode, 'info');
+  calStickySetEditMode(false);
 }
 // 翻頁 / 清單跳轉前的髒守門（對齊桌面 renderFlipPage）：確定＝保存再導航；取消＝中止。
 // 導航成功一律退出編輯模式（每張各自編輯，避免 textarea 內容錯位）。
 function calStickyGuardDirtyForNav() {
   if (!calStickyEditMode) return true;
-  if (calStickyEditDirty) {
-    const ok = window.confirm('🚨 便利貼內容有未保存的改動\n\n【確定】＝先保存再切換到下一張\n【取消】＝留在本頁（不丟失改動）');
-    if (!ok) return false;
-    if (!calStickySaveEdit()) return false;
-  }
+  // v334：与退出编辑同口径——⛔不依赖 window.confirm，未保存直接先保存再翻页；失败才中止。
+  if (calStickyEditDirty && !calStickySaveEdit()) return false;
   calStickyEditMode = false;
   calStickyResetDoneFold();
   const note = calStickyEl('calStickyNote');
@@ -2612,7 +2660,7 @@ function calStickyBindTouch() {
     const dy = e.changedTouches[0].clientY - start.y;
     // 橫向位移要明顯大於縱向，避免與正文上下滾動打架
     if (Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
-    calStickyStep(dx < 0 ? 1 : -1);
+    calStickyEditMode ? calStickyStepInEdit(dx < 0 ? 1 : -1) : calStickyStep(dx < 0 ? 1 : -1);
   }, { passive: true });
   overlay.addEventListener('touchcancel', () => { calStickyTouchStart = null; }, { passive: true });
 }
@@ -2631,8 +2679,8 @@ function calStickyOnKeyDown(e) {
     return;
   }
   if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName || '')) return;
-  if (e.key === 'ArrowLeft') { e.preventDefault(); calStickyStep(-1); }
-  else if (e.key === 'ArrowRight') { e.preventDefault(); calStickyStep(1); }
+  if (e.key === 'ArrowLeft') { e.preventDefault(); calStickyEditMode ? calStickyStepInEdit(-1) : calStickyStep(-1); }
+  else if (e.key === 'ArrowRight') { e.preventDefault(); calStickyEditMode ? calStickyStepInEdit(1) : calStickyStep(1); }
 }
 
 
@@ -2657,6 +2705,7 @@ function calStickyInit() {
     }
   });
   on('calStickySaveBtn', 'click', () => { if (calStickySaveEdit()) showToast('已保存', 'success'); });
+  // v331：退出编辑改由文档级捕获委托统一处理（见文件末），不依赖 calStickyInit 的绑定时机。
   const editArea = calStickyEl('calStickyEditArea');
   if (editArea) {
     // 手動保存制：輸入只標記「未保存」，不再自動落盤（與桌面便利貼同口徑）
@@ -2738,6 +2787,58 @@ function calStickyInit() {
   calStickyLoadCustomViewRules().then((rules) => {
     if (rules !== null) calStickyRebuild();
   });
+}
+
+// ★ v339：编辑操作下拉菜单——文档级委托，pointerdown / click 双通道 + 去抖。
+if (typeof window !== 'undefined' && !window.__calStickyEditMenuBound) {
+  window.__calStickyEditMenuBound = true;
+  let menuLast = 0;
+  function calStickyEditMenuEvent(e) {
+    const now = Date.now();
+    if (now - menuLast < 250) return;
+    const t = e.target;
+    const trigger = t && t.closest && t.closest('#calStickyEditMenuBtn');
+    const menu = calStickyEl('calStickyEditMenu');
+    if (!calStickyEditMode || !menu) return;
+    if (trigger) {
+      menuLast = now;
+      menu.style.display = (menu.style.display === 'flex') ? 'none' : 'flex';
+      e.preventDefault(); e.stopPropagation();
+      return;
+    }
+    const item = t && t.closest && t.closest('#calStickyEditMenu button[data-act]');
+    if (!item) {
+      if (menu.style.display === 'flex' && !(t && t.closest && t.closest('#calStickyEditMenu'))) {
+        menu.style.display = 'none';
+      }
+      return;
+    }
+    menuLast = now;
+    menu.style.display = 'none';
+    e.preventDefault(); e.stopPropagation();
+    const act = item.getAttribute('data-act');
+    if (act === 'save') { if (calStickySaveEdit()) showToast('已保存', 'success'); }
+    else if (act === 'save-exit') { if (calStickySaveEdit()) calStickySetEditMode(false); }
+    else if (act === 'exit') calStickyExitEditClick();
+    else if (act === 'prev') calStickyStepInEdit(-1);
+    else if (act === 'next') calStickyStepInEdit(1);
+  }
+  document.addEventListener('pointerdown', calStickyEditMenuEvent, true);
+  document.addEventListener('click', calStickyEditMenuEvent, true);
+}
+
+// ★ v331：「✕ 退出編輯」用文档级捕获委托，⛔不依赖 calStickyInit 的绑定时机
+//   （v330 曾出现按钮显示但点击无反应：init 已提前 return / 绑定漏掉时按钮就成了死键）。
+//   走既有脏守门；退出成功给一条可见 toast，避免用户以为没反应。
+if (typeof window !== 'undefined' && !window.__calStickyExitBound) {
+  window.__calStickyExitBound = true;
+  document.addEventListener('click', function (e) {
+    const btn = e.target && e.target.closest && e.target.closest('#calStickyExitEditBtn');
+    if (!btn) return;
+    e.preventDefault();
+    e.stopPropagation();
+    calStickyExitEditClick();   // 统一走带 400ms 去抖的入口，pointerdown/click 不会重复执行
+  }, true);
 }
 
 if (document.readyState === 'loading') {

@@ -2590,7 +2590,31 @@ table.md-tg-table { width: 100%; border-collapse: collapse; }
 
 /* 🆕 2026-12-01：窄屏把便利贴「翻页」列左移，给右下角返回的 combo 预留空间，避免两者重叠。
    只改排版，不改翻页行为；宽屏维持原本居中。 */
+/* ★ v330：textarea 编辑态不需要返回 combo——只在渲染页显示；底栏同时收回为 combo 预留的右间距。 */
+body.cal-sticky-editing .cal-return-dock { display: none !important; }
+/* ★ v339：编辑态所有操作收进下拉菜单——底栏旧按钮一律隐藏，只留「☰ 编辑操作」+ 页码。 */
+.cal-sticky-edit-menu {
+  flex: none; align-self: center; width: min(92%, 360px); margin: 0 auto 6px;
+  display: flex; flex-direction: column; gap: 6px; padding: 10px;
+  border: 1px solid var(--gold); border-radius: 14px; background: rgba(14, 18, 28, .98);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .55); z-index: 2650;
+}
+.cal-sticky-edit-menu button {
+  border: 1px solid rgba(212, 175, 55, .8); background: rgba(20, 24, 34, .75); color: #f8fafc;
+  border-radius: 9px; padding: 11px 14px; font-size: 15px; text-align: left; cursor: pointer;
+}
+.cal-sticky-edit-menu button:active { background: rgba(212, 175, 55, .3); }
+body.cal-sticky-editing .cal-sticky-foot > #calStickyModeBtn,
+body.cal-sticky-editing .cal-sticky-foot > #calStickySaveBtn,
+body.cal-sticky-editing .cal-sticky-foot > #calStickyExitEditBtn,
+body.cal-sticky-editing .cal-sticky-foot > #calStickyPrevBtn,
+body.cal-sticky-editing .cal-sticky-foot > #calStickyNextBtn { display: none !important; }
 @media (max-width: 720px) {
+  /* ★ v332：编辑态多了「退出编辑」后底栏 6 个按钮会超宽。⛔不能用 justify-content:center——
+     flex 居中溢出时左侧按钮会被裁到不可滚动区域（实测退出/上一张「按了没反应」，只有最右的下一张可点）。
+     保持 flex-start，让超宽部分统一向右溢出、可横向滚动。 */
+  body.cal-sticky-editing .cal-sticky-foot { justify-content: flex-start; padding-right: 0; gap: 4px; }
+  body.cal-sticky-editing .cal-sticky-foot button { padding-left: 6px; padding-right: 6px; }
   .cal-sticky-foot { justify-content: flex-start; padding-right: 196px; }
   .cal-return-btn { font-size: 11px; padding-left: 10px; }
   .cal-return-btn, .cal-return-mark-btn, .cal-return-list-btn { padding-top: 6px; padding-bottom: 6px; }
