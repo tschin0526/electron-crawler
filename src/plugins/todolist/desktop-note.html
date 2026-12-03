@@ -377,6 +377,12 @@
     }
     .gp-return-list-row.is-manual { background: rgba(212,175,55,.08); }
     .gp-return-list-row .gp-return-list-text { flex: 1 1 auto; min-width: 0; }
+    /* ★ v356：历史定位讯息（只记录与删除，不触发返回） */
+    .gp-return-hist-row { display: flex; align-items: center; gap: 7px; padding: 5px 6px; border-radius: 7px; background: rgba(212,175,55,.06); font-size: 11px; }
+    .gp-return-hist-no { flex: none; min-width: 1.8em; text-align: right; color: var(--gold, #d4af37); font-weight: 600; }
+    .gp-return-hist-mark { flex: 0 0 auto; min-width: 19px; text-align: center; color: #9a7b12; }
+    .gp-return-hist-text { flex: 1 1 auto; min-width: 0; }
+    .gp-return-hist-x { flex: 0 0 auto; cursor: pointer; padding: 0 3px; color: #b45309; }
     /* ★ v342：清单行直接显示定位三栏（同手机版），不必先开 ⌧ 抽屉 */
     .gp-return-list-where { display: block; margin-top: 1px; font-size: 10px; opacity: .78; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     /* 手动点位置提示（·「…」）大一号粗体，便于在清单里一眼分辨不同定位点 */
@@ -1473,6 +1479,12 @@
       -webkit-app-region: no-drag; user-select: text;
     }
     #note.editing .tl-text-gutter-wrap { display: flex; flex-direction: column; }
+    /* ★ v355：区块编辑弹窗里的行号条（块内行号 1..N，与便利贴原文行号无关） */
+    #addCheckGutterWrap { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 120px; }
+    #addCheckGutterWrap > #addCheckInput { width: auto; flex: 1 1 auto; }
+    /* ★ v365：只有区块编辑模式显示行号条；普通子事件编辑强制无行号、无左边距 */
+    #addCheckGutterWrap:not(.is-block) #addCheckGutter { display: none !important; }
+    #addCheckGutterWrap:not(.is-block) #addCheckInput { margin-left: 0 !important; }
     .tl-text-gutter-wrap > .editArea {
       flex: 1 1 auto; width: auto; min-width: 0; min-height: 0;
       border-top-left-radius: 0; border-bottom-left-radius: 0;
@@ -1824,7 +1836,11 @@
     <div class="addcheck-ov" id="addCheckOv">
       <div class="addcheck-box" id="addCheckBox">
         <div class="ac-title">加入子事件（CheckBox）</div>
-        <textarea id="addCheckInput" placeholder="每行一个子事件；Enter 换行，⌘S 或「保存」加入…"></textarea>
+        <!-- ★ v355：区块编辑框加块内行号（从 1 开始，与整张便利贴原文行号无关） -->
+        <div class="tl-text-gutter-wrap" id="addCheckGutterWrap">
+          <div class="tl-line-gutter" id="addCheckGutter"><div class="tl-line-gutter-inner" id="addCheckGutterInner"></div></div>
+          <textarea id="addCheckInput" placeholder="每行一个子事件；Enter 换行，⌘S 或「保存」加入…"></textarea>
+        </div>
         <!-- 🆕 表格模式（编辑表格区块／三下 Shift 插入表格／＋☐ 加入表格）：引擎＝md-table-grid.js（与主窗体同一份）。
              格子内容即时写回上面那颗 textarea，所以 ⌘S／复制／「有改动先问」／清空＝删除 全沿用既有链路。 -->
         <div class="note-table-grid" id="noteTableGrid" style="display:none">

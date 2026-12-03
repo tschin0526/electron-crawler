@@ -1329,6 +1329,7 @@ function setupControls() {
       const nm = nameRef.getAttribute('data-gp-name-ref') || '';
       // 🆕 带来源 key/idx + 点击当时的滚动位置/标题：返回时要翻回这一张的这一处，清单里也要认得出。
       if (nm) {
+        noteRecordGpJumpHistory(nm, false);   // ★ v373：名称胶囊写入历史定位讯息
         const titleText = (document.getElementById('title') || {}).textContent || '';
         ipcRenderer.invoke('wake-main-from-note', {
           key: KEY, idx: IDX, action: 'gp-name-jump', name: nm,
@@ -1348,6 +1349,7 @@ function setupControls() {
       e.stopPropagation();
       const tm = termNav.getAttribute('data-gp-term-nav') || '';
       if (tm) {
+        noteRecordGpJumpHistory(tm, true);   // ★ v373：术语胶囊写入历史定位讯息
         const titleText = (document.getElementById('title') || {}).textContent || '';
         ipcRenderer.invoke('wake-main-from-note', {
           key: KEY, idx: IDX, action: 'gp-term-jump', name: tm,
@@ -1369,6 +1371,7 @@ function setupControls() {
       const box = pmenuNav.closest ? pmenuNav.closest('.gp-pmenu-box') : null;
       const isTerm = !!(box && box.getAttribute('data-gp-pmenu-kind') === 'TERM');
       if (nm) {
+        noteRecordGpJumpHistory(nm, isTerm);   // ★ v373：选框「定位」同样写入历史
         const titleText = (document.getElementById('title') || {}).textContent || '';
         ipcRenderer.invoke('wake-main-from-note', {
           key: KEY, idx: IDX, action: isTerm ? 'gp-term-jump' : 'gp-name-jump', name: nm,
@@ -1403,6 +1406,7 @@ function setupControls() {
       const hit = (live || all[boxNo] || [])[+whereGo.getAttribute('data-hit-idx')];
       if (!hit) { showStickyRefreshFeedback('找不到该位置的定位信息', true); return; }
       const titleText = (document.getElementById('title') || {}).textContent || '';
+      noteRecordJumpHistory({ action: 'gp-whereuse-jump', hit: hit });
       ipcRenderer.invoke('wake-main-from-note', {
         key: KEY, idx: IDX, action: 'gp-whereuse-jump', hit: hit,
         scrollTop: currentScrollTop(),
@@ -1426,6 +1430,7 @@ function setupControls() {
       };
       if (fields.title && /^\d{4}-\d{2}-\d{2}$/.test(fields.date) && Number.isInteger(fields.line) && fields.line > 0) {
         const titleText = (document.getElementById('title') || {}).textContent || '';
+        noteRecordJumpHistory({ action: 'gp-locate-jump', fields: fields });
         ipcRenderer.invoke('wake-main-from-note', {
           key: KEY, idx: IDX, action: 'gp-locate-jump', fields: fields,
           scrollTop: currentScrollTop(),
@@ -2925,6 +2930,7 @@ window.tlOpenEditNoteCheckDialog = async function (event, uid, line) {
   }
   noteCheckEditTarget = { uid, line, count: 1 };
   noteBlockEditTarget = null;
+  noteSetBlockGutter(false);   // ★ v365：普通子事件编辑框一律不显示块内行号
   noteAddMode = 'check';
   noteExitTableMode();   // 🆕 子事件入口一律用不上网格
   const ov = document.getElementById('addCheckOv');
@@ -4282,6 +4288,7 @@ async function noteSwitchBlockToCheckMode() {
   //    保存时 lines.splice(line, count, …newLines) 才能正确替换，不会多删相邻行。
   noteBlockEditTarget = null;
   noteCheckEditTarget = { uid: target.uid, line: start, count: end - start + 1 };
+  noteSetBlockGutter(false);   // ★ v365：切回 CheckBox 模式立即隐藏行号条
   noteAddMode = 'check';
   noteExitTableMode();
   const ov = document.getElementById('addCheckOv');
@@ -4343,6 +4350,7 @@ async function noteSwitchCheckToBlockMode() {
   //    （区块分支原样写回 Markdown，不会再包 "- [ ] "，也不会重复追加）
   noteCheckEditTarget = null;
   noteBlockEditTarget = { uid: target.uid, start, end, type: 'list' };
+  noteSetBlockGutter(false);   // ★ v366：CheckBox 原文模式仍是单行，不是围栏分组
   noteAddMode = 'check';
   noteExitTableMode();
   const ov = document.getElementById('addCheckOv');
@@ -4359,6 +4367,9 @@ async function noteSwitchCheckToBlockMode() {
   bindAddCheckTools();        // 🆕 按钮原地变成「⇄ CheckBox 模式」（原文全是 CheckBox 行 → 可反切）
   noteSyncGroupUi(src);       // 区块模式 group 勾选按原文重新侦测（原本整组带 {gp} 则预勾）
   markAddCheckBaseline();     // 基线＝刚载入的原文，切换本身不算「未保存改动」
+  // ★ v363：切到区块模式后行号条才可见 → 必须重新 start（tick 在 checkbox 模式已自行停掉）。
+  addCheckGutter.invalidate();
+  addCheckGutter.start();
   showStickyRefreshFeedback('已切换为原文模式（原文含 - [ ]，按下方「关闭」按钮离开）');
   if (inp) setTimeout(() => { inp.focus(); inp.setSelectionRange(0, 0); }, 0);
 }
@@ -4383,6 +4394,7 @@ window.tlOpenEditBlockDialog = async function (event, uid, start, end, type) {
   const src = lines.slice(start, end + 1).join('\n');
   noteCheckEditTarget = null;
   noteBlockEditTarget = { uid, start, end, type };
+  noteSetBlockGutter(type === 'gp');   // ★ v366：只有围栏分组才显示块内行号
   noteAddMode = 'check';
   const ov = document.getElementById('addCheckOv');
   const inp = document.getElementById('addCheckInput');
@@ -4400,6 +4412,9 @@ window.tlOpenEditBlockDialog = async function (event, uid, start, end, type) {
   }
   // 🆕 反切按钮的显隐要看「这段原文是不是全是 CheckBox 行」，所以必须在 inp.value 写好之后才重绑
   bindAddCheckTools();
+  // ★ v355：块内行号条（1..N）随弹窗启动；关闭后 visible() 为 false 会自动停轮询。
+  addCheckGutter.invalidate();
+  addCheckGutter.start();
   // 🆕 表格区块 → 进网格模式：必须先写好 textarea 与基线再进模式（引擎不碰没编辑过的原文），
   //   认不出合法表格（缺表头＋分隔行）就退回原文模式，不挡路。
   noteExitTableMode();
@@ -4561,6 +4576,7 @@ async function confirmAddCheck() {
           end: (prev ? prev.split('\n').length + 1 : 0) + block.split('\n').length - 1,
           type: 'para'
         };
+        noteSetBlockGutter(false);   // ★ v366：纯文本段落不是围栏分组
         applyAddCheckEditUi('自由编辑（纯文本）',
           '⌘S 保存（不关闭，覆写刚加入的这一段，不会重复追加）· 关闭请按下方「关闭」按钮（有改动会先问是否保存）');
       }
@@ -4600,6 +4616,7 @@ async function confirmAddCheck() {
       inp.value = md;
       noteCheckEditTarget = null;
       noteBlockEditTarget = { uid: KEY, start: startLine, end: startLine + mdLines.length - 1, type: 'gp' };
+      noteSetBlockGutter(true);   // ★ v366：这里才真正切成围栏分组编辑
       applyAddCheckEditUi('编辑内容区块（分组）',
         '⌘S 保存（不关闭，覆写这整个块级小事件群）· 关闭请按下方「关闭」按钮（有改动会先问是否保存）');
       noteSyncGroupUi(md, true);
@@ -5201,6 +5218,63 @@ function noteGpReturnEnsureDock() {
   return dock;
 }
 // combo 选单共用渲染：① 返回清单（展层） ② 设定 返回定位点（把当前便利贴位置压入返回栈）；空栈时第一项显示「尚无定位点」。
+// ★ v356：历史定位讯息——每次「定位前」记下将要跳到的便利贴/事件与行号；可逐条删除。
+// ★ v368：只在本次运行内存里保存，重启即消失（⛔不再写 localStorage）。
+let noteGpHistoryList = [];
+function noteGpHistoryLoad() { return noteGpHistoryList.slice(); }
+function noteGpHistorySave(list) { noteGpHistoryList = list.slice(0, 50); }
+function noteGpHistoryRecord(info) {
+  if (!info || !info.title) return;
+  const list = noteGpHistoryLoad();
+  list.unshift({ token: Date.now() + Math.floor(Math.random() * 1000), title: String(info.title),
+    date: String(info.date || ''), line: Math.max(1, +info.line || 1) });
+  noteGpHistorySave(list);
+}
+function noteGpHistoryRemove(token) {
+  noteGpHistorySave(noteGpHistoryLoad().filter((h) => +h.token !== +token));
+}
+// 只在「确实拿到目标三栏」时写历史（locate 指令 / whereuse 命中），避免记错行号。
+// ★ v373：名称/术语胶囊跳转——从围栏索引反查目标事件与围栏起始行，写入历史定位讯息。
+async function noteRecordGpJumpHistory(name, isTerm) {
+  const wanted = noteNormManualTitle(name);
+  if (!wanted) return false;
+  // ★ v374：⛔不能只扫 refMeta（已存在的便利贴）——第一次目标还不是便利贴时会漏记。
+  //   sticky-note-order.events 才是全量日程事件（含尚未设为便利贴的那些）。
+  let result = null;
+  try { result = await ipcRenderer.invoke('sticky-note-order'); } catch (_) { result = null; }
+  const sources = [];
+  if (result && Array.isArray(result.events)) result.events.forEach((x) => sources.push(x));
+  if (result && Array.isArray(result.notes)) result.notes.forEach((x) => sources.push(x));
+  if (!sources.length) refMeta.forEach((m) => sources.push(m));
+  let found = false;
+  for (let k = 0; k < sources.length && !found; k += 1) {
+    const m = sources[k];
+    if (!m || !m.notes) continue;
+    const lines = String(m.notes).replace(/\r\n/g, '\n').split('\n');
+    const r = (noteGpFenceScan(lines).ranges || []).find((x) => {
+      const raw = isTerm ? (x.termName || x.term || x.name) : x.name;
+      return noteNormManualTitle(raw) === wanted;
+    });
+    if (!r) continue;
+    noteGpHistoryRecord({ title: m.title || '', date: m.date || '', line: r.start + 1 });
+    found = true;
+  }
+  if (found && noteGpLastPanelState) {
+    noteGpReturnRenderPanel(noteGpLastPanelState.panel,
+      noteGpLastPanelState.entries, noteGpLastPanelState.remaining);
+  }
+  return found;
+}
+function noteRecordJumpHistory(payload) {
+  if (!payload) return;
+  if (payload.action === 'gp-locate-jump' && payload.fields) {
+    noteGpHistoryRecord(payload.fields);
+  } else if (payload.action === 'gp-whereuse-jump' && payload.hit) {
+    const h = payload.hit;
+    noteGpHistoryRecord({ title: h.title || h.name || '', date: h.date || '',
+      line: (Number.isInteger(h.line) && h.line >= 0 ? h.line + 1 : 1) });
+  }
+}
 function noteGpReturnRenderPanel(panel, entries, remaining) {
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   // 🆕 手动定位点设定：重绘清单时保留使用者已输入但未提交的三栏（与主窗同口径）
@@ -5291,11 +5365,25 @@ function noteGpReturnRenderPanel(panel, entries, remaining) {
     .concat(manual.slice().reverse().map((en, r) => rowHtml(en, 0, true, jumps.length + r + 1))).join('');
   // ★ 2026-11-21：删掉「返回清单」「设定返回定位点」两个菜单按钮（加定位改走 combo 的 ＋）；
   //   ▾ 打开即直接铺开清单行，空态显示「尚无定位点」。
-  panel.innerHTML = '<div class="gp-return-list-title">返回定位</div>' +
-    (entries.length
-      ? '<div class="gp-return-list-rows" style="display:flex">' + rows + '</div>'
-      : '<div class="gp-return-list-empty">尚无定位点</div>') +
-    '<button type="button" class="gp-return-manual-locate">\u{1F4CD} 手动定位点设定</button>' +
+      const hist = noteGpHistoryLoad();
+      // ★ v369：即使还没有记录也要显示区块标题，否则看起来像功能被取消。
+      const histHtml = '<div class="gp-return-list-title">历史定位讯息</div>' +
+        (hist.length
+          ? '<div class="gp-return-list-rows" style="display:flex">' +
+            hist.map((h, hi) => '<div class="gp-return-hist-row">' +
+              '<span class="gp-return-hist-no">' + (hi + 1) + '.</span>' +
+              '<span class="gp-return-hist-mark">◆</span>' +
+              '<span class="gp-return-hist-text">便利贴「' + esc(h.title) + '」' +
+                '<span class="gp-return-list-where">' + esc(h.date) + ' · 第 ' + (+h.line || 1) + ' 行</span></span>' +
+              '<span class="gp-return-hist-x" data-h-token="' + h.token + '" title="删除此历史定位讯息">✕</span>' +
+            '</div>').join('') + '</div>'
+          : '<div class="gp-return-list-empty">尚无历史定位讯息</div>');
+      panel.innerHTML = '<div class="gp-return-list-title">返回定位</div>' +
+        (entries.length
+          ? '<div class="gp-return-list-rows" style="display:flex">' + rows + '</div>'
+          : '<div class="gp-return-list-empty">尚无定位点</div>') +
+        histHtml +
+        '<button type="button" class="gp-return-manual-locate">\u{1F4CD} 手动定位点设定</button>' +
     '<form class="gp-return-manual-form' + (manualLocateOpen ? ' open' : '') + '">' +
       '<label>便利贴名称（日程事件标题）<span class="gp-return-name-field"><input class="gp-return-manual-title" type="text" autocomplete="off" value="' + esc(titleValue) + '" required><button type="button" class="gp-return-name-caret" title="点此或双击输入框，列出可能的名称">\u25BC</button></span></label>' +
       '<label>日程日期（YYYY-MM-DD）<input class="gp-return-manual-date" type="text" inputmode="numeric" autocomplete="off" placeholder="2026-10-22" value="' + esc(dateValue) + '" required></label>' +
@@ -5385,6 +5473,14 @@ function noteGpReturnRenderPanel(panel, entries, remaining) {
     x.addEventListener('click', (e) => {
       e.preventDefault(); e.stopPropagation();
       ipcRenderer.invoke('gp-return-remove', { token: +x.getAttribute('data-x-token') }).catch(() => {});
+    });
+  });
+  // ★ v356：历史定位讯息的 ✕（与手动定位点同样逐条删除）
+  panel.querySelectorAll('.gp-return-hist-x').forEach((x) => {
+    x.addEventListener('click', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      noteGpHistoryRemove(+x.getAttribute('data-h-token'));
+      noteGpReturnRenderPanel(panel, entries, remaining);
     });
   });
 }
@@ -5692,6 +5788,7 @@ function noteGpManualLocateSubmit(panel) {
     line: Number(lineEl && lineEl.value)
   }, { panel: panel, record: true }).catch(() => {});
 }
+let noteGpLastPanelState = null;   // ★ v374：异步补记历史后重绘返回清单用
 function noteGpReturnShow(payload) {
   const entries = (payload && Array.isArray(payload.entries)) ? payload.entries : [];
   if (payload && payload.lastManualLocate) noteGpLastManualLocate = payload.lastManualLocate;
@@ -5721,7 +5818,10 @@ function noteGpReturnShow(payload) {
   const listBtn = document.getElementById('gpReturnListBtn');
   if (listBtn) listBtn.style.display = 'inline-flex';
   const panel = document.getElementById('gpReturnList');
-  if (panel) noteGpReturnRenderPanel(panel, entries, remaining);
+  if (panel) {
+    noteGpLastPanelState = { panel: panel, entries: entries, remaining: remaining };
+    noteGpReturnRenderPanel(panel, entries, remaining);
+  }
   dock.style.display = 'flex';
 }
 function noteGpReturnHide() {
@@ -6806,7 +6906,27 @@ function noteLocateFromRef(ref) {
   // ★ 结果框里的名称胶囊：先按「哪个指令行渲染出这个框」取来源（实测 104，不是围栏101）。
   const listHit = noteLocateFromListNameRef(ref);
   if (listHit) return listHit;
-  // ★ 先用 DOM 行反查（最可靠）；data-gp-src-line 是快取/include 里可能失真的提示，只能兜底。
+  // ★ v371：checkbox 渲染时写入的 .ev-cb[data-line] 是权威 0-based 全域行号。
+  //   ⛔不能只靠 noteLocalUnitFromRef()——围栏里的胶囊同时被 .md-unit 包住，
+  //   它会先返回区块 data-start，把第12行记成围栏起始行/第13行。
+  const checkHolder = (ref && ref.closest)
+    ? (ref.closest('.ev-md-check') || ref.closest('li')) : null;
+  if (checkHolder) {
+    // ⛔只认 .ev-cb[data-line]：.ev-md-edit[data-line] 在围栏里可能是块内序号，不是全域行号。
+    const cb = checkHolder.querySelector('.ev-cb[data-line]') ||
+      checkHolder.querySelector('.ev-md-edit[data-line]');
+    const n = cb ? +cb.getAttribute('data-line') : NaN;
+    if (Number.isFinite(n)) {
+      const hit = noteLocateFieldsOf(ev, n);
+      if (hit) return hit;
+    }
+  }
+  const unitEarly = noteLocalUnitFromRef(ref);
+  if (unitEarly && unitEarly.kind === 'check' && Number.isFinite(+unitEarly.line)) {
+    const hit = noteLocateFieldsOf(ev, +unitEarly.line);
+    if (hit) return hit;
+  }
+  // DOM 行反查（非 checkbox 行仍靠它）；data-gp-src-line 只兜底。
   const exact = noteSrcLineOfNameRef(ref, ev);
   if (Number.isFinite(exact) && exact >= 0) {
     const hit = noteLocateFieldsOf(ev, exact);
@@ -6817,7 +6937,7 @@ function noteLocateFromRef(ref) {
     const hit = noteLocateFieldsOf(ev, +srcLineRaw);
     if (hit) return hit;
   }
-  const unit = noteLocalUnitFromRef(ref);
+  const unit = unitEarly;
   if (!unit) return null;
   const line0 = unit.kind === 'check' ? +unit.line : (unit.kind === 'block' ? +unit.start : NaN);
   return noteLocateFieldsOf(ev, line0);
@@ -7867,11 +7987,20 @@ function createLineGutter(cfg) {
     inner.style.transform = 'translateY(' + (-ta.scrollTop) + 'px)';
   }
 
+  // ★ v364：不可见时清掉残留行号与预留宽度，避免「首次打开空白、之后再打开残留旧数字」。
+  function clearRender(e) {
+    if (!e) return;
+    if (e.inner && e.inner.childNodes.length) { e.inner.textContent = ''; nums.length = 0; }
+    if (e.gutter) { e.gutter.style.display = 'none'; e.gutter.style.width = '0px'; }
+    if (e.ta) e.ta.style.marginLeft = '';
+    lastTops = null;
+  }
   function refresh() {
     const e = els();
     if (!e.ta || !e.gutter || !e.inner) return;
-    if (!cfg.visible(e)) return;
+    if (!cfg.visible(e)) { clearRender(e); return; }
     const ta = e.ta, gutter = e.gutter, inner = e.inner, m = ensureMirror();
+    if (gutter.style.display === 'none') gutter.style.display = '';
     const cs = getComputedStyle(ta);
     const lhStr = lineHeightPx(cs) + 'px';
     const lines = ta.value.replace(/\r/g, '').split('\n');
@@ -7958,7 +8087,8 @@ function createLineGutter(cfg) {
   }
   function tick() {
     const e = els();
-    if (!e.ta || !cfg.visible(e)) { raf = null; return; }  // 离开编辑模式 → 自动停轮询
+    // ★ v364：离开可见状态先清空残留，再停轮询（否则下次打开会短暂看到上一次的数字）。
+    if (!e.ta || !cfg.visible(e)) { clearRender(e); raf = null; return; }
     const sig = signature(e.ta);
     if (sig !== lastSig) {
       lastSig = sig;
@@ -7998,6 +8128,26 @@ const editAreaGutter = createLineGutter({
 });
 function refreshLineGutter() { editAreaGutter.refresh(); }
 function startGutterLoop() { editAreaGutter.start(); }
+// ★ v355：围栏小事件群「编辑区块」弹窗的块内行号（1..N，与整张便利贴原文行号无关）。
+const addCheckGutter = createLineGutter({
+  taId: 'addCheckInput',
+  gutterId: 'addCheckGutter',
+  innerId: 'addCheckGutterInner',
+  chrome: 8,
+  // ★ v363：块内行号只给「编辑内容区块」（围栏小事件群等）用；普通「编辑子事件（CheckBox）」
+  //   是单个项目，不该被拆成 1,2,3… 行号（用户实测截图）。⛔不要共用所有 addCheckInput 场景。
+  visible: function (e) {
+    // ★ v366：只有 {gp} 围栏小事件群（type='gp'）才是多行区块，才需要块内行号。
+    return !!e.ta && !!e.ta.offsetParent && !!noteBlockEditTarget &&
+      noteBlockEditTarget.type === 'gp' && !noteCheckEditTarget;
+  },
+});
+// ★ v365：用 CSS class 明确控制模式，⛔不只靠轮询 visible()（切换时机不可靠，会残留上一次行号）。
+function noteSetBlockGutter(show) {
+  const wrap = document.getElementById('addCheckGutterWrap');
+  if (wrap) wrap.classList.toggle('is-block', !!show);
+  if (!show) { addCheckGutter.invalidate(); addCheckGutter.refresh(); }
+}
 
 // ===== 🆕 编辑模式：折叠已完成的 checkbox（- [x] / - [X]）=====
 // textarea 没有「隐藏行」能力：编辑框里放投影后的可见行，被折叠的原始行留在 doneFoldState；

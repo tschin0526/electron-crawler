@@ -37,6 +37,8 @@ const CAL_STICKY_STORE_PREFIX = 'calStickyState:';
 let calStickyIsOpen = false;
 let calStickyCatalog = [];
 let calStickyPages = [];
+// ★ v361：临时便利贴 uid（仅本会话，不写入 calendar.md；参考桌面虚线图钉 📌 行为）。
+let calTempStickyUids = new Set();
 let calStickyIndex = 0;
 let calStickyCurrentId = '';
 let calStickyCurrentUid = '';
@@ -514,7 +516,9 @@ function calStickyBuildCatalog() {
   const normalNotes = [];
   events.forEach((ev) => {
     // 不設上限：與桌面便利貼同一口徑（表單 UI 以 9 為輸入上限，但檔案既有 >9 張不可靜默截斷）
-    const count = Math.max(0, parseInt(ev.sticky, 10) || 0);
+    const formalCount = Math.max(0, parseInt(ev.sticky, 10) || 0);
+    const isTemp = formalCount === 0 && calTempStickyUids.has(ev.uid);
+    const count = formalCount || (isTemp ? 1 : 0);
     for (let i = 0; i < count; i += 1) {
       normalNotes.push({
         uid: ev.uid,
@@ -531,7 +535,8 @@ function calStickyBuildCatalog() {
         //   dirty＝該來源檔有便利貼修改還沒匯出寫回（chip/徽标打 ●）。
         src: ev.src || '',
         ro: !!ev.ro,
-        dirty: !!ev.roDirty
+        dirty: !!ev.roDirty,
+        isTemp: !!isTemp
       });
     }
   });
@@ -594,6 +599,22 @@ function calStickyRebuild() {
     if (n.isView && !n.customView) return !calStickyViewHidden;
     return !hidden.has(n.identity);
   });
+}
+// ★ v361：定位找不到便利贴时，询问是否把该日程事件临时设为便利贴（仅本会话）。
+function calOfferTempSticky(title, date) {
+  const wanted = calNormManualTitle(title);
+  const events = (typeof state !== 'undefined' && Array.isArray(state.calEvents)) ? state.calEvents : [];
+  const ev = events.find((x) => x && calNormManualTitle(x.title) === wanted &&
+    (!date || String(x.date || '') === String(date))) ||
+    events.find((x) => x && calNormManualTitle(x.title) === wanted);
+  if (!ev || !ev.uid) return false;
+  if (calTempStickyUids.has(ev.uid)) return true;
+  const ok = window.confirm('找不到便利貼「' + String(title || '').slice(0, 40) + '」。\n\n' +
+    '是否將此日程事件臨時設為便利貼並繼續定位？\n（僅本次使用有效，不會寫入 calendar.md）');
+  if (!ok) return false;
+  calTempStickyUids.add(ev.uid);
+  calStickyRebuild();
+  return true;
 }
 
 // ===== 每張便利貼的顯示偏好 =====
@@ -1320,6 +1341,24 @@ function calStripTitleDecor(text) {
   s = s.replace(/^\s{0,3}#{1,6}\s+/, '');
   // 7) 多餘空白壓縮
   return s.replace(/\s+/g, ' ').trim();
+}
+// ★ v360：翻页菜单里的相邻页名称——去掉 <BIG> / # 等 MD 装饰，显示长度放宽到 22 字。
+function calStickyNavNameOf(idx) {
+  const total = calStickyPages.length;
+  if (!total) return '';
+  const i = ((idx % total) + total) % total;
+  const n = calStickyPages[i];
+  const raw = (n && n.title) || '';
+  return calStripTitleDecor(raw).trim().slice(0, 22);
+}
+function calStickySetNavMenuLabels(menu) {
+  if (!menu) return;
+  const prevName = calStickyNavNameOf(calStickyIndex - 1);
+  const nextName = calStickyNavNameOf(calStickyIndex + 1);
+  const prevBtn = menu.querySelector('[data-act="prev"]');
+  const nextBtn = menu.querySelector('[data-act="next"]');
+  if (prevBtn) prevBtn.textContent = '‹ 上一张' + (prevName ? '：' + prevName : '');
+  if (nextBtn) nextBtn.textContent = '下一张 ›' + (nextName ? '：' + nextName : '');
 }
 function calStickyNoteLabel(note) {
   const name = calStripTitleDecor(note.title) || '未命名便利貼';
@@ -2720,6 +2759,8 @@ function calStickyOnFileChange() {
 // 手指在畫面上左右滑＝翻頁；縱向仍交給正文滾動。綁在整個彈層上，
 // 所以卡片兩側留白、標題區也能滑（不必精準落在正文）。
 function calStickyBindTouch() {
+  // ★ v358：用户要求取消左右滑动翻页（避免误触）；翻页改由底栏「☰ 翻页」菜单执行。
+  return;
   const overlay = calStickyEl('calStickyOverlay');
   if (!overlay) return;
   const IGNORE = 'button, a, input, select, textarea, label, .ev-md-check, .md-unit-edit, .cal-sticky-sheet, .cal-sticky-foot, .cal-sticky-top, .cal-sticky-addcheck-menu';
@@ -2893,6 +2934,8 @@ if (typeof window !== 'undefined' && !window.__calStickyEditMenuBound) {
     if (!calStickyEditMode || !menu) return;
     if (trigger) {
       menuLast = now;
+      // ★ v360：编辑操作菜单的上一张/下一张也带相邻页名称（同渲染模式菜单口径）。
+      calStickySetNavMenuLabels(menu);
       menu.style.display = (menu.style.display === 'flex') ? 'none' : 'flex';
       e.preventDefault(); e.stopPropagation();
       return;
@@ -2916,6 +2959,45 @@ if (typeof window !== 'undefined' && !window.__calStickyEditMenuBound) {
   }
   document.addEventListener('pointerdown', calStickyEditMenuEvent, true);
   document.addEventListener('click', calStickyEditMenuEvent, true);
+}
+
+// ★ v358：渲染模式翻页下拉菜单（仿编辑操作菜单），翻页按钮不再直接占底栏。
+if (typeof window !== 'undefined' && !window.__calStickyNavMenuBound) {
+  window.__calStickyNavMenuBound = true;
+  let navMenuLast = 0;
+  function calStickyNavMenuEvent(e) {
+    const now = Date.now();
+    if (now - navMenuLast < 250) return;
+    const t = e.target;
+    const trigger = t && t.closest && t.closest('#calStickyNavMenuBtn');
+    const menu = calStickyEl('calStickyNavMenu');
+    if (calStickyEditMode || !menu) {
+      if (menu && menu.style.display === 'flex') menu.style.display = 'none';
+      return;
+    }
+    if (trigger) {
+      navMenuLast = now;
+      // ★ v360：名称去 MD 装饰并放宽长度；与编辑模式菜单共用同一口径。
+      calStickySetNavMenuLabels(menu);
+      menu.style.display = (menu.style.display === 'flex') ? 'none' : 'flex';
+      e.preventDefault(); e.stopPropagation();
+      return;
+    }
+    const item = t && t.closest && t.closest('#calStickyNavMenu button[data-act]');
+    if (!item) {
+      if (menu.style.display === 'flex' && !(t && t.closest && t.closest('#calStickyNavMenu'))) {
+        menu.style.display = 'none';
+      }
+      return;
+    }
+    navMenuLast = now;
+    menu.style.display = 'none';
+    e.preventDefault(); e.stopPropagation();
+    if (item.getAttribute('data-act') === 'prev') calStickyStep(-1);
+    else if (item.getAttribute('data-act') === 'next') calStickyStep(1);
+  }
+  document.addEventListener('pointerdown', calStickyNavMenuEvent, true);
+  document.addEventListener('click', calStickyNavMenuEvent, true);
 }
 
 // ★ v351：编辑态行号条右键 → 「跳转到行号」菜单

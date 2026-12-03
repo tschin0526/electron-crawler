@@ -2647,6 +2647,7 @@ function calGpPmenuInstall() {
         if (!box || !name) return;
         e.preventDefault();
         e.stopPropagation();
+        calRecordGpJumpHistory(name, box.getAttribute('data-gp-pmenu-kind') === 'TERM'); // ★ v373
         calReturnJumpWith(btn, 'pmenu', () => calGpNavToFence(name, box.getAttribute('data-gp-pmenu-kind') === 'TERM' ? 'TERM' : 'NAME'));
       });
     }
@@ -7186,6 +7187,25 @@ function calCalCheckKey(e, uid, line) {
 //   uid 一律用「當下編輯緩衝重新解析」定位：evpN 是位置型 uid，重排後可能漂移，不能拿舊快取。
 let calMdEditTarget = null;
 let calMdEditBaseline = '';
+// ★ v367：块内行号只在围栏分组(type=gp)显示（与桌面同口径），用 class 强制控制显隐。
+const calMdEditGutter = (typeof createLineGutter === 'function') ? createLineGutter({
+  taId: 'calMdEditInput',
+  gutterId: 'calMdEditGutter',
+  innerId: 'calMdEditGutterInner',
+  chrome: 8,
+  visible: function (e) {
+    return !!e.ta && !!e.ta.offsetParent && calMdEditIsOpen() &&
+      !!calMdEditTarget && calMdEditTarget.mode === 'block' && calMdEditTarget.type === 'gp';
+  }
+}) : null;
+function calSetMdEditGutter(show) {
+  const wrap = document.getElementById('calMdEditGutterWrap');
+  if (wrap) wrap.classList.toggle('is-gp', !!show);
+  if (!calMdEditGutter) return;
+  calMdEditGutter.invalidate();
+  if (show) calMdEditGutter.start();
+  else calMdEditGutter.refresh();
+}
 // 🆕 「group 啟用（唯一小事件）」：只在「編輯內容區塊」出現，預設不啟用；原本已整組時預勾。
 let calGroupWasOn = false;
 let calGroupBaseline = false;
@@ -7315,6 +7335,7 @@ function calShowMdEditDialog(title, hint, value, target) {
   if (!ov || !inp) return;
   calExitTableMode();   // 同一個彈層也用來做表格網格，進一般模式前一定復位
   calMdEditTarget = target;
+  calSetMdEditGutter(!!(target && target.mode === 'block' && target.type === 'gp'));
   const titleEl = calMdEditEl('calMdEditTitle');
   const hintEl = calMdEditEl('calMdEditHint');
   const saveBtn = calMdEditEl('calMdEditSave');
@@ -7439,6 +7460,7 @@ function calMdEditClose() {
   if (ov) ov.style.display = 'none';
   calMdEditTarget = null;
   calMdEditBaseline = '';
+  calSetMdEditGutter(false);
   calSyncGroupUi('', null);   // 🆕 關窗一律復位，下次開任何對話框都不會殘留上次的勾選
   calExitTableMode();   // 收掉網格模式，下次開一般對話框別殘留
 }
@@ -7641,6 +7663,7 @@ if (typeof window !== 'undefined' && !window.__calTermNavBound) {
     if (!tm) return;
     e.preventDefault();
     e.stopPropagation();
+    calRecordGpJumpHistory(tm, true);   // ★ v373：术语胶囊写入历史定位讯息
     calReturnJumpWith(cap, 'term', () => calGpNavToFence(tm, 'TERM'));   // ★ 与 pmenu 定位按钮共用同一就地跳转口径
   }, true);
 }
@@ -7795,6 +7818,12 @@ function calLocateByFields(fields, sourceEl, retried, opts) {
     if (pageIdx < 0) pageIdx = calStickyPages.findIndex((n) => n &&
       calNormManualTitle(n.title) === wanted && String(n.date || '') === String(ev.date || ''));
     if (pageIdx < 0) {
+      // ★ v361：先问是否临时设为便利贴，同意后重建目录并重走一次定位（⛔避免无限重试）。
+      if (!opts.retryTemp && typeof calOfferTempSticky === 'function' &&
+          calOfferTempSticky(title, date)) {
+        return calLocateByFields(fields, sourceEl, retried,
+          Object.assign({}, opts, { retryTemp: true }));
+      }
       fail('找不到便利貼「' + title + '」（' + date + '），請到日程事件視窗使用');
       return false;
     }
@@ -7896,6 +7925,7 @@ if (typeof window !== 'undefined' && !window.__calLocateBound) {
       date: String(go.getAttribute('data-gp-locate-date') || '').trim(),
       line: Number(go.getAttribute('data-gp-locate-line'))
     };
+    calGpHistoryRecord(fields);
     calReturnJumpWith(go, 'locate', () => calLocateByFields(fields, go));
   }, true);
 }
@@ -7905,6 +7935,9 @@ function calWhereuseNav(hit, opts) {
   opts = opts || {};
   const scope = opts.scope || calReturnScope();
   if (!hit || !hit.uid || typeof document === 'undefined') return false;
+  // ★ v357：与桌面同口径——定位前记下 whereuse 命中的目标三栏（hit.line 为 0-based）。
+  calGpHistoryRecord({ title: hit.title || hit.name || '', date: hit.date || '',
+    line: (Number.isInteger(hit.line) && hit.line >= 0 ? hit.line + 1 : 1) });
   const root = calReturnRoot(scope);
   let card = null;
   if (scope === 'sticky') {
@@ -7918,6 +7951,10 @@ function calWhereuseNav(hit, opts) {
         String(n.date || '') === String(hit.date || ''));
     }
     if (idx < 0) {
+      if (!opts.retryTemp && typeof calOfferTempSticky === 'function' &&
+          calOfferTempSticky(hit.title, hit.date)) {
+        return calWhereuseNav(hit, Object.assign({}, opts, { retryTemp: true }));
+      }
       calReturnMsg(scope, '找不到便利貼「' + String(hit.title || '') + '」，請到日程事件視窗使用');
       return false;
     }
@@ -8325,20 +8362,54 @@ function calReturnEnsureDock() {
   });
   return dock;
 }
+// ★ v357：手机版「历史定位讯息」——与桌面 combo 同款，定位前记下目标便利贴/事件与行号。
+// ★ v368：只在本次运行内存里保存，重启即消失（⛔不再写 localStorage）。
+let calGpHistoryList = [];
+function calGpHistoryLoad() { return calGpHistoryList.slice(); }
+function calGpHistorySave(list) { calGpHistoryList = list.slice(0, 50); }
+function calGpHistoryRecord(info) {
+  if (!info || !info.title) return;
+  const list = calGpHistoryLoad();
+  list.unshift({ token: Date.now() + Math.floor(Math.random() * 1000), title: String(info.title),
+    date: String(info.date || ''), line: Math.max(1, +info.line || 1) });
+  calGpHistorySave(list);
+}
+function calGpHistoryRemove(token) {
+  calGpHistorySave(calGpHistoryLoad().filter((h) => +h.token !== +token));
+}
+// ★ v373：手机版名称/术语胶囊也写历史定位讯息（目标围栏起始行）。
+function calRecordGpJumpHistory(name, isTerm) {
+  const wanted = calNormManualTitle(name);
+  if (!wanted) return false;
+  const events = (typeof state !== 'undefined' && Array.isArray(state.calEvents)) ? state.calEvents : [];
+  for (let k = 0; k < events.length; k += 1) {
+    const ev = events[k];
+    if (!ev || !ev.notes) continue;
+    const lines = String(ev.notes).replace(/\r\n/g, '\n').split('\n');
+    const scan = calGpFenceScan(lines);
+    const r = (scan.ranges || []).find((x) => {
+      const raw = isTerm ? (x.termName || x.term || x.name) : x.name;
+      return calNormManualTitle(raw) === wanted;
+    });
+    if (r) {
+      calGpHistoryRecord({ title: ev.title || '', date: ev.date || '', line: r.start + 1 });
+      return true;
+    }
+  }
+  return false;
+}
 function calReturnRenderList(scope) {
   const list = document.getElementById('calReturnList');
   if (!list) return;
   const st = CAL_RETURN_STORE[scope];
   const rows = st.jump.map((e, i) => ({ e: e, idx: i + 1, manual: false }))
     .concat(st.manual.map((e, i) => ({ e: e, idx: i + 1, manual: true })));
-  if (!rows.length) {
-    list.innerHTML = '<div class="cal-return-empty">尚無定位點；點 ＋ 可把目前位置加入。</div>';
-    return;
-  }
   // ★ 与桌面 tl/noteGpReturnRenderPanel 同口径：返回点显示连续编号，手动点显示图钉 + 「手動」标签。
   const srcTag = (s) => String(s).replace(/^(便利貼|便利贴|主窗)(?=[「\s])/, (m) =>
     '<span class="cal-return-src-tag">' + m + '</span>');
-  list.innerHTML = rows.map((r) => {
+  const rowsHtml = !rows.length
+    ? '<div class="cal-return-empty">尚無定位點；點 ＋ 可把目前位置加入。</div>'
+    : rows.map((r) => {
     const f = r.e.locate || {};
     const safe = escapeHtml(r.e.label || f.title || '定位點');
     const label = srcTag(safe) + (r.manual ? ' <span class="cal-return-manual-tag">手動</span>' : '');
@@ -8350,6 +8421,26 @@ function calReturnRenderList(scope) {
       '<span class="cal-return-go">' + badge + '</span>' +
       '<span class="cal-return-item-label">' + label + '</span><span class="cal-return-item-where">' + where + '</span>' + del + '</button>';
   }).join('');
+  // ★ v357：历史定位讯息（与桌面 combo 同款，只记录+删除，不触发返回）
+  const hist = calGpHistoryLoad();
+  // ★ v369：空清单也保留标题，避免看起来像功能消失。
+  const histHtml = '<div class="cal-return-hist-title">历史定位讯息</div>' +
+    (hist.length
+      ? hist.map((h, hi) =>
+          '<div class="cal-return-hist-row"><span class="cal-return-hist-no">' + (hi + 1) + '.</span>' +
+          '<span class="cal-return-hist-mark">◆</span>' +
+          '<span class="cal-return-hist-text">便利贴「' + escapeHtml(h.title) + '」' +
+          '<span class="cal-return-item-where">' + escapeHtml(h.date || '') + ' · 第 ' + (+h.line || 1) + ' 行</span></span>' +
+          '<span class="cal-return-hist-x" data-h-token="' + h.token + '" title="刪除此历史定位訊息">✕</span></div>').join('')
+      : '<div class="cal-return-empty">尚無歷史定位訊息</div>');
+  list.innerHTML = rowsHtml + histHtml;
+  list.querySelectorAll('.cal-return-hist-x').forEach((x) => {
+    x.addEventListener('click', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      calGpHistoryRemove(+x.getAttribute('data-h-token'));
+      calReturnRenderList(scope);
+    });
+  });
 }
 function calReturnSync() {
   const dock = calReturnEnsureDock();
@@ -8377,7 +8468,10 @@ if (typeof window !== 'undefined' && !window.__calReturnNameBound) {
     e.preventDefault();
     e.stopPropagation();
     const nm = String(ref.getAttribute('data-gp-name-ref') || '').trim();
-    if (nm) calReturnJumpWith(ref, 'name', () => calGpNavToFence(nm, 'NAME'));
+    if (nm) {
+      calRecordGpJumpHistory(nm, false);   // ★ v373：名称胶囊写入历史定位讯息
+      calReturnJumpWith(ref, 'name', () => calGpNavToFence(nm, 'NAME'));
+    }
   }, true);
 }
 // 首屏建好 combo（空栈也能 ＋ 加定位点）；便利贴开/关/翻页由 sticky-notes.js 调 calReturnSync 更新作用域。

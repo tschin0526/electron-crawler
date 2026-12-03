@@ -8091,7 +8091,7 @@
     }
     // 🆕 2026-11-15：便利贴正文 {NAME=X} 名称胶囊点击 → 主进程送来 {name} → 全局搜索同名围栏并跳转。
     //    与 tlOnTermGlossaryRequest 同口径：先刷新 tlCalEvents 成当前缓冲最新事件，再跳转（便利贴可能刚编辑过）。
-    function tlOnGpNameRefRequest(payload, retry) {
+    async function tlOnGpNameRefRequest(payload, retry) {
       const name = payload && payload.name;
       if (!name) return;
       const isTerm = !!(payload && payload.isTerm);   // 🆕 2026-11-22：TERM 花刮号胶囊跳转
@@ -8109,6 +8109,10 @@
         : (typeof tlCollectGpNames === 'function' && (tlCollectGpNames().get(String(name).toLowerCase()) || []).length);
       if (!idxReady) {
         if ((+retry || 0) < 8) { setTimeout(function () { tlOnGpNameRefRequest(payload, (+retry || 0) + 1); }, 150); return; }
+      }
+      // ★ v372：目标围栏所在事件没有便利贴时先询问是否临时开启，再继续跳转。
+      if (typeof window.tlOfferTempStickyForGpName === 'function') {
+        try { await window.tlOfferTempStickyForGpName(name, isTerm); } catch (e) {}
       }
       // 🆕 2026-11-20「跳转前校准」：先以操作方（便利贴）的当前位置校准主窗；
       //   便利贴显示的事件不在主窗当前视图 → tlCalibrateMainToUnit 返回 false，主窗放弃校准。
@@ -8136,7 +8140,7 @@
       window.electronAPI.onGpTermRefRequest(function (p) { tlOnGpNameRefRequest(p); });
     }
     // 🆕 2026-11-24：便利贴 {whereuse} 位置清单「定位」→ 主窗记来源（便利贴页+滚动位置）并跳到命中位置。
-    function tlOnGpWhereuseRequest(payload, retry) {
+    async function tlOnGpWhereuseRequest(payload, retry) {
       const hit = payload && payload.hit;
       if (!hit || !hit.uid) return;
       tlCalEvents = (typeof tlLiveCalEvents === 'function')
@@ -8147,6 +8151,10 @@
         ((typeof tlIsTempSticky === 'function') && tlIsTempSticky(hit.uid));
       if (!ready) {
         if ((+retry || 0) < 8) { setTimeout(function () { tlOnGpWhereuseRequest(payload, (+retry || 0) + 1); }, 150); return; }
+      }
+      // ★ v362：whereuse 命中也可能落在没有便利贴的日程事件 → 同款询问并临时开启。
+      if (typeof window.tlOfferTempStickyForLocate === 'function') {
+        try { await window.tlOfferTempStickyForLocate({ uid: hit.uid, title: hit.title, date: hit.date }); } catch (e) {}
       }
       if (typeof tlCalibrateMainToUnit === 'function') {
         try { tlCalibrateMainToUnit(payload.fromKey, payload.fromLocalUnit); } catch (e) {}
@@ -8169,7 +8177,7 @@
     // 🆕 2026-11-30：便利贴 {locate STICKY/DATE/LINE} 点击 → 主窗记跳转层返回点 + 三栏定位（不写目标手动点）。
     // ★ 图层顺序由主进程在 wake-main-from-note 里已经处理：来源便利贴先置顶＋聚焦；
     //   这里只做主窗定位与 noFocus 的便利贴同步滚＋闪，绝不再事后 moveTop/focus。
-    function tlOnGpLocateRequest(payload, retry) {
+    async function tlOnGpLocateRequest(payload, retry) {
       const fields = payload && payload.fields;
       if (!fields || !fields.title || !/^\d{4}-\d{2}-\d{2}$/.test(String(fields.date || '')) || !(+fields.line > 0)) return;
       tlCalEvents = (typeof tlLiveCalEvents === 'function')
@@ -8185,6 +8193,10 @@
           (String(e.date || '') === String(fields.date) || String(e.endDate || '') === String(fields.date));
       });
       if (!ready && (+retry || 0) < 8) { setTimeout(function () { tlOnGpLocateRequest(payload, (+retry || 0) + 1); }, 150); return; }
+      // ★ v362：目标事件没有便利贴时先询问是否临时开启（与手机版同款），同意后再继续定位。
+      if (typeof window.tlOfferTempStickyForLocate === 'function') {
+        try { await window.tlOfferTempStickyForLocate(fields); } catch (e) {}
+      }
       if (typeof tlCalibrateMainToUnit === 'function') {
         try { tlCalibrateMainToUnit(payload.fromKey, payload.fromLocalUnit); } catch (e) {}
       }

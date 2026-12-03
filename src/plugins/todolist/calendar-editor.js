@@ -2524,6 +2524,40 @@
       if (tlIsTempSticky(uid)) await tlCloseTempSticky(uid);
       else await tlOpenEventAsTempSticky(uid);
     }
+    // ★ v362：定位前若目标事件没有便利贴，先询问是否临时开启（供 locate / whereuse 共用）。
+    window.tlOfferTempStickyForLocate = async function (info) {
+      if (!info || !window.confirm) return false;
+      const events = tlLiveCalEvents();
+      const wanted = tlNormManualTitle(info.title || '');
+      const date = String(info.date || '');
+      const dateOk = (ev) => {
+        const start = String(ev && ev.date || '');
+        const end = String(ev && ev.endDate || '');
+        if (info.uid && String(ev && ev.uid || '') === String(info.uid)) return true;
+        if (start === date || end === date) return true;
+        return !!(start && end && date >= start && date <= end);
+      };
+      const ev = events.find((x) => x && wanted && tlNormManualTitle(x.title) === wanted && dateOk(x));
+      if (!ev || !ev.uid) return false;
+      if ((parseInt(ev.sticky, 10) || 0) > 0 || tlIsTempSticky(ev.uid)) return true;
+      const ok = window.confirm('找不到便利貼「' + String(info.title || '').slice(0, 40) + '」。\n\n' +
+        '是否將此日程事件臨時設為便利貼並繼續定位？\n（僅本次使用有效，不會寫入 calendar.md）');
+      if (!ok) return false;
+      await tlOpenEventAsTempSticky(ev.uid);
+      return true;
+    };
+    // ★ v372：名称/术语胶囊跳转也要先问临时便利贴——由围栏索引反查目标事件。
+    window.tlOfferTempStickyForGpName = async function (name, isTerm) {
+      if (!name || !window.tlOfferTempStickyForLocate) return false;
+      const map = isTerm
+        ? ((typeof tlCollectGpTermFences === 'function') ? tlCollectGpTermFences() : null)
+        : ((typeof tlCollectGpNames === 'function') ? tlCollectGpNames() : null);
+      if (!map || typeof map.get !== 'function') return false;
+      const arr = map.get(String(name).toLowerCase()) || [];
+      const hit = arr[0];
+      if (!hit || !hit.title) return false;
+      return window.tlOfferTempStickyForLocate({ uid: hit.uid, title: hit.title, date: hit.date });
+    };
     // 临时开启为便利贴（仅本会话，不落盘）
     async function tlOpenEventAsTempSticky(uid) {
       if (!uid) return;

@@ -2482,6 +2482,11 @@ body.dark .cal-sticky-src-badge.is-view { color: #c4b5fd; }
   resize: none;
 }
 #calMdEditInput:focus { outline: none; border-color: var(--gold); }
+/* ★ v367：只有围栏分组(type=gp)显示块内行号，与桌面同口径 */
+.cal-md-edit-gutter-wrap { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 150px; }
+.cal-md-edit-gutter-wrap #calMdEditInput { width: auto; }
+#calMdEditGutterWrap:not(.is-gp) #calMdEditGutter { display: none !important; }
+#calMdEditGutterWrap:not(.is-gp) #calMdEditInput { margin-left: 12px !important; }
 /* 🆕 表格網格模式（區塊圓點 type=table）：引擎＝md-table-grid.js。
    .md-tg-* 三個類別由引擎產生（與桌面 md-table-grid.js 同一份鏡像）→ 改類別名要兩端 CSS 一起改。
    格線／表頭沿用本視窗的金色語彙；格子底色透明，深淺主題都靠 --bg／--text 自適應。 */
@@ -2587,6 +2592,14 @@ table.md-tg-table { width: 100%; border-collapse: collapse; }
 .cal-return-item-where { grid-column: 2 / 4; color: var(--text-secondary); font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cal-return-del { grid-column: 3; grid-row: 1; cursor: pointer; color: #c0392b; padding: 0 4px; }
 .cal-return-del:hover { background: rgba(192,57,43,.14); border-radius: 4px; }
+/* ★ v357：历史定位讯息（与桌面 combo 同款，只记录+删除） */
+.cal-return-hist-title { padding: 5px 8px 3px; color: var(--gold); font-size: 11px; font-weight: 600; }
+.cal-return-hist-row { display: grid; grid-template-columns: 22px 14px 1fr 18px; align-items: center; gap: 4px; padding: 5px 8px; border-top: 1px solid rgba(212,175,55,.18); font-size: 11px; }
+.cal-return-hist-no { color: var(--gold, #d4af37); font-weight: 600; text-align: right; }
+.cal-return-hist-mark { color: var(--gold); text-align: center; }
+.cal-return-hist-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cal-return-hist-text .cal-return-item-where { grid-column: auto; display: block; }
+.cal-return-hist-x { cursor: pointer; color: #c0392b; text-align: center; }
 
 /* 🆕 2026-12-01：窄屏把便利贴「翻页」列左移，给右下角返回的 combo 预留空间，避免两者重叠。
    只改排版，不改翻页行为；宽屏维持原本居中。 */
@@ -2611,6 +2624,9 @@ body.cal-sticky-editing .cal-sticky-foot > #calStickySaveBtn,
 body.cal-sticky-editing .cal-sticky-foot > #calStickyExitEditBtn,
 body.cal-sticky-editing .cal-sticky-foot > #calStickyPrevBtn,
 body.cal-sticky-editing .cal-sticky-foot > #calStickyNextBtn { display: none !important; }
+/* ★ v358：翻页按钮统一收进下拉菜单，底部不再直接显示左右按钮 */
+#calStickyPrevBtn, #calStickyNextBtn { display: none !important; }
+body.cal-sticky-editing .cal-sticky-foot > #calStickyNavMenuBtn { display: none !important; }
 @media (max-width: 720px) {
   /* ★ v332：编辑态多了「退出编辑」后底栏 6 个按钮会超宽。⛔不能用 justify-content:center——
      flex 居中溢出时左侧按钮会被裁到不可滚动区域（实测退出/上一张「按了没反应」，只有最右的下一张可点）。

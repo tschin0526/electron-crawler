@@ -858,7 +858,55 @@
 // v354：跳转后光标对了但画面不滚——原文大量自动折行，行号×行高算不准。
 //       行号条工厂暴露 lineTop(i)（镜像逐行真实像素位置），gotoEditLine / calGotoEditLine 改用它。
 //       五处 ?v 刷为 goto-line-real-top-20261202，APP_VERSION/manifest 1.10.165→1.10.166。
-const CACHE_NAME = 'md-editor-lite-v354';
+// v355：围栏小事件群编辑弹窗的编辑框加块内行号（从 1 开始，与便利贴原文行号无关）；
+//       复用 createLineGutter，新增 addCheckGutter 实例并在 tlOpenEditBlockDialog 启动。
+//       五处 ?v 刷为 block-edit-gutter-20261202，APP_VERSION/manifest 1.10.166→1.10.167。
+// v356：桌面便利贴 combo 增加「历史定位讯息」清单——定位前记录目标便利贴/事件与行号，
+//       每条带 ✕ 可删除；locate / whereuse 命中才记（有三栏才不会记错行）。
+//       五处 ?v 刷为 locate-history-20261202，APP_VERSION/manifest 1.10.167→1.10.168。
+// v357：手机版实现同款「历史定位讯息」——locate / whereuse 定位前记录目标三栏，
+//       combo 返回清单下方列出历史项，每条带 ✕ 可删；与桌面共用 localStorage 分端 key。
+//       五处 ?v 刷为 cal-locate-history-20261202，APP_VERSION/manifest 1.10.168→1.10.169。
+// v358：手机版翻页按钮收进底栏「☰ 翻页」下拉菜单（仿编辑操作菜单），并取消左右滑翻页避免误触。
+//       五处 ?v 刷为 nav-menu-no-swipe-20261202，APP_VERSION/manifest 1.10.169→1.10.170。
+// v359：手机版翻页菜单在「上一张 / 下一张」后面显示相邻便利贴名称（循环翻页同口径）。
+//       五处 ?v 刷为 nav-menu-name-20261202，APP_VERSION/manifest 1.10.170→1.10.171。
+// v360：翻页菜单名称去掉 <BIG>/# 等 MD 装饰（calStripTitleDecor），长度 18→22；
+//       编辑操作菜单的上一张/下一张也带同样名称。
+//       五处 ?v 刷为 nav-menu-name-clean-20261202，APP_VERSION/manifest 1.10.171→1.10.172。
+// v361：定位找不到便利贴时先询问是否将该日程事件设为临时便利贴（仅本会话），同意后重建目录并重试定位。
+//       五处 ?v 刷为 temp-sticky-offer-20261202，APP_VERSION/manifest 1.10.172→1.10.173。
+// v362：桌面版也实现定位失败询问临时便利贴——主窗 tlOfferTempStickyForLocate 共用，
+//       locate / whereuse 请求在继续定位前先询问并 tlOpenEventAsTempSticky。
+//       五处 ?v 刷为 temp-sticky-desktop-20261202，APP_VERSION/manifest 1.10.173→1.10.174。
+// v363：编辑框块内行号只在「编辑内容区块」显示；普通「编辑子事件（CheckBox）」不显示行号条。
+//       五处 ?v 刷为 block-gutter-only-20261202，APP_VERSION/manifest 1.10.174→1.10.175。
+// v364：行号条不可见时清空残留节点/宽度并 display:none，避免首次打开空白、再开残留旧数字。
+//       五处 ?v 刷为 gutter-clear-hidden-20261202，APP_VERSION/manifest 1.10.175→1.10.176。
+// v365：普通子事件编辑框仍残留行号——改用 CSS class .is-block 明确控制，打开/互切时立即切换。
+//       五处 ?v 刷为 gutter-mode-class-20261202，APP_VERSION/manifest 1.10.176→1.10.177。
+// v366：块内行号进一步限定 type==='gp'（围栏小事件群）；列表/分隔线/段落等区块不显示行号。
+//       五处 ?v 刷为 gp-gutter-only-20261202，APP_VERSION/manifest 1.10.177→1.10.178。
+// v367：手机版补上同款块内行号——编辑弹窗只有围栏分组(type=gp)显示，列表/分隔线/子事件不显示。
+//       五处 ?v 刷为 mobile-gp-gutter-20261202，APP_VERSION/manifest 1.10.178→1.10.179。
+// v368：历史定位讯息改为只在本次运行内存中保存，重启即清空（⛔不再写 localStorage）。
+//       五处 ?v 刷为 history-memory-only-20261202，APP_VERSION/manifest 1.10.179→1.10.180。
+// v369：历史定位讯息空列表也显示区块标题与占位提示，避免看起来像功能被取消。
+//       五处 ?v 刷为 history-section-placeholder-20261202，APP_VERSION/manifest 1.10.180→1.10.181。
+// v370：桌面便利贴来源行号优先用 checkbox 的权威 .ev-cb[data-line]（0-based），修正第12行记成13行。
+//       五处 ?v 刷为 source-line-cb-authority-20261202，APP_VERSION/manifest 1.10.181→1.10.182。
+// v371：v370 仍被 .md-unit 抢先；改为在 noteLocateFromRef 里直接取 .ev-md-check 内的 .ev-cb[data-line]。
+//       五处 ?v 刷为 source-line-evcb-authority-20261202，APP_VERSION/manifest 1.10.182→1.10.183。
+// v372：桌面名称/术语胶囊跳转也先询问临时便利贴（此前只有 locate/whereuse 接了）。
+//       五处 ?v 刷为 temp-sticky-name-jump-20261202，APP_VERSION/manifest 1.10.183→1.10.184。
+// v373：名称胶囊 / TERM 胶囊跳转也写入「历史定位讯息」（目标围栏起始行），两端同口径。
+//       五处 ?v 刷为 history-gp-name-term-20261202，APP_VERSION/manifest 1.10.184→1.10.185。
+// v374：桌面历史记录改为扫 sticky-note-order.events 全量事件（不再只扫已存在便利贴），
+//       解决第一次目标还不是便利贴时不记录的问题；异步补记后重绘返回清单。
+//       五处 ?v 刷为 history-all-events-20261202，APP_VERSION/manifest 1.10.185→1.10.186。
+// v375：「历史定位讯息」每行加上序号（桌面+手机版）。
+//       五处 ?v 刷为 history-numbered-20261202，APP_VERSION/manifest 1.10.186→1.10.187。
+const CACHE_NAME = 'md-editor-lite-v375';
 const ASSETS = [
   './',
   './index.html',

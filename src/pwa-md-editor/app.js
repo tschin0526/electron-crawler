@@ -8,7 +8,7 @@ const VIEWS = ['edit', 'preview', 'split', 'events'];
 
 // 📌 應用版本號（單一可信來源）。
 // 每次改動都要 +1，方便在手機上確認跑的是不是最新版（狀態列左下角會顯示）。
-const APP_VERSION = '1.10.166';
+const APP_VERSION = '1.10.187';
 
 // 可處理的文字檔副檔名白名單（對齊 todo 編輯器 TEXT_EXTS，取常用子集）
 const TEXT_EXTS = [
@@ -1695,11 +1695,20 @@ function createLineGutter(cfg) {
     inner.style.transform = 'translateY(' + (-ta.scrollTop) + 'px)';
   }
 
+  // ★ v364：不可见时清掉残留行号与预留宽度（与桌面同口径）
+  function clearRender(e) {
+    if (!e) return;
+    if (e.inner && e.inner.childNodes.length) { e.inner.textContent = ''; nums.length = 0; }
+    if (e.gutter) { e.gutter.style.display = 'none'; e.gutter.style.width = '0px'; }
+    if (e.ta) e.ta.style.marginLeft = '';
+    lastTops = null;
+  }
   function refresh() {
     const e = els();
     if (!e.ta || !e.gutter || !e.inner) return;
-    if (!cfg.visible(e)) return;
+    if (!cfg.visible(e)) { clearRender(e); return; }
     const ta = e.ta, gutter = e.gutter, inner = e.inner, m = ensureMirror();
+    if (gutter.style.display === 'none') gutter.style.display = '';
     const cs = getComputedStyle(ta);
     const lhStr = lineHeightPx(cs) + 'px';
     const lines = ta.value.replace(/\r/g, '').split('\n');
@@ -1784,7 +1793,7 @@ function createLineGutter(cfg) {
   }
   function tick() {
     const e = els();
-    if (!e.ta || !cfg.visible(e)) { raf = null; return; }
+    if (!e.ta || !cfg.visible(e)) { clearRender(e); raf = null; return; }
     const sig = signature(e.ta);
     if (sig !== lastSig) {
       lastSig = sig;
