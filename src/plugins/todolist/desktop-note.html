@@ -590,6 +590,10 @@
     #noteMarkerBox .nm-row select.nm-wide { flex: 1 1 auto; width: 100%; }
     #noteMarkerBox .nm-gp-name { display: flex; flex: 1 1 auto; min-width: 0; }
     #noteMarkerBox .nm-gp-name > select, #noteMarkerBox .nm-gp-name > input { flex: 1 1 auto; width: 100%; }
+    /* locate 标题栏：与 combo 手动定位点设定同款输入栏＋▼ 开窗，候选清单直接插在栏位下方 */
+    #noteMarkerBox .nm-sticky-pick { position: relative; display: flex; flex: 1 1 auto; min-width: 0; }
+    #noteMarkerBox .nm-sticky-pick > input.nm-wide { width: 100%; padding-right: 26px !important; }
+    #noteMarkerBox .nm-sticky-pick > .gp-return-name-picks { width: 100%; z-index: 2; }
     #noteMarkerBox .nm-schedule { display: flex; flex: 1 1 auto; flex-direction: column; gap: 4px; min-width: 0; width: 100%; }
     #noteMarkerBox .nm-schedule-values { display: flex; gap: 4px; min-width: 0; }
     #noteMarkerBox .nm-schedule-values .nm-schedule-date { flex: 1 1 auto; min-width: 0; }
@@ -2088,7 +2092,7 @@
         <div class="nm-list" id="noteMarkerList"></div>
         <div class="nm-form" id="noteMarkerForm" hidden></div>
         <div class="nm-preview" id="noteMarkerPreview" hidden></div>
-        <div class="ac-hint" id="noteMarkerHint">连按三下 Shift 可叫出本菜单 · ↑↓ 选项目、Enter 确认 · 支持专属标示、Alert 围栏、花刮号指令（include/list/pmenu）、MD 表格与代码块／行内代码；一般插入于游标（选区取代）；Alert 围栏为多行块，CheckBox 模式会自动切换为原文模式</div>
+        <div class="ac-hint" id="noteMarkerHint">连按三下 Shift 可叫出本菜单 · 清单态 ↑↓ 选项目、Enter 确认；表单态 Enter／Shift+Enter 换行、点「插入」确认 · 支持专属标示、Alert 围栏、花刮号指令（include/list/pmenu）、MD 表格与代码块／行内代码；一般插入于游标（选区取代）；Alert 围栏为多行块，CheckBox 模式会自动切换为原文模式</div>
         <div class="ac-actions">
           <button type="button" class="ac-copy" id="noteMarkerBackButton" hidden>← 重选标示</button>
           <button type="button" class="ac-copy" id="noteMarkerCancel">取消</button>
