@@ -9842,7 +9842,7 @@ function noteMarkerDetectFromSelection(raw) {
     breakdonw: 'breakdown', breawdown: 'breakdown', breardown: 'breakdown',
     enmu: 'enum'
   };
-  const headRe = '(include|list|pmenu|gp|locate|breakdown|enum|' + Object.keys(headAlias).join('|') + ')';
+  const headRe = '(include|whereuse|list|pmenu|gp|locate|breakdown|enum|' + Object.keys(headAlias).join('|') + ')';
   const tokens = text.match(/\{[^{}]*\}/g) || [];
   const token = tokens.find((t) => new RegExp('^\\{' + headRe + '\\b', 'i').test(t)) || tokens[0];
   if (!token) return noteMarkerDetectFromBracketSelection(text);
@@ -9858,6 +9858,13 @@ function noteMarkerDetectFromSelection(raw) {
     return { def: NOTE_MARKER_DEFS.find((d) => d.id === 'gp-include'),
       preset: { kind, name: p.attrs[key] || '',
         showLabel: bool('showlabel'),
+        showDirective: bool('showdirective'), folded: bool('folded') } };
+  }
+  if (head === 'whereuse') {
+    const kind = p.kind || (Object.prototype.hasOwnProperty.call(p.attrs, 'term') ? 'TERM'
+      : (Object.prototype.hasOwnProperty.call(p.attrs, 'name') ? 'NAME' : 'TEXT'));
+    return { def: NOTE_MARKER_DEFS.find((d) => d.id === 'whereuse'),
+      preset: { kind, pattern: p.attrs[kind.toLowerCase()] || '', showCount: bool('showcount'),
         showDirective: bool('showdirective'), folded: bool('folded') } };
   }
   if (head === 'list' || head === 'pmenu') {
@@ -10175,6 +10182,22 @@ const NOTE_MARKER_DEFS = [
     build: (v) => '{include ' + (v.kind === 'TERM' ? 'TERM' : (v.kind === 'picture' ? 'picture' : 'NAME')) + '=' +
       noteMarkerDirectiveQuote(v.name) + noteMarkerDirectiveBools(v, ['showLabel', 'showDirective', 'folded']) + '}'
   },
+  // ★ 2026-12-06：截图里点名要补的 {whereuse}——TERM/NAME/TEXT 三种全文位置清单，与主窗同参数口径。
+  {
+    id: 'whereuse', label: '📍 {whereuse} 位置清单', forbid: '"}',
+    syntax: '{whereuse TEXT="*关键字*" showCount=false showDirective=true folded=false}',
+    fields: [
+      { key: 'kind', label: '搜寻类型', type: 'select', def: 'TEXT',
+        options: [['TERM', 'TERM 术语'], ['NAME', 'NAME 名称'], ['TEXT', 'TEXT 文字']] },
+      { key: 'pattern', label: '查询词', type: 'text', required: true, forbid: '"}',
+        placeholder: '*关键字*（可用前后 * 通配）' },
+      noteMarkerDirectiveBoolField('showCount', '显示数量', 'false'),
+      noteMarkerDirectiveBoolField('showDirective', '显示指令', 'true'),
+      noteMarkerDirectiveBoolField('folded', '折叠', 'false'),
+    ],
+    build: (v) => noteMarkerDirectiveBuild('whereuse', String(v.kind || 'TEXT').toUpperCase(), v.pattern,
+      noteMarkerDirectiveBools(v, ['showCount', 'showDirective', 'folded']))
+  },
   noteMarkerListDirectiveDef('NAME', 'gp-list-name', '📜 {list NAME} 名称清单'),
   noteMarkerListDirectiveDef('TERM', 'gp-list-term', '📖 {list TERM} 术语清单'),
   noteMarkerPmenuDirectiveDef('NAME', 'gp-pmenu-name', '🔽 {pmenu NAME} 名称选单'),
@@ -10184,7 +10207,7 @@ const NOTE_MARKER_DEFS = [
     syntax: '{locate STICKY="标题" DATE="YYYY-MM-DD" LINE=N}',
     fields: [
       { key: 'sticky', label: '便利贴标题', type: 'sticky-pick', required: true, forbid: '"}',
-        placeholder: '目标便利贴标题（或勾选下方从便利贴选单选择）' },
+        placeholder: '目标便利贴标题（双击或点 ▼ 从选单挑）' },
       { key: 'date', label: '日期', type: 'text', required: true, forbid: '"}',
         def: () => noteMarkerInputDateTime(Date.now()).slice(0, 10), placeholder: 'YYYY-MM-DD' },
       { key: 'line', label: '行号', type: 'number', required: true, min: 1, def: '1' },
@@ -10265,6 +10288,10 @@ const NOTE_MARKER_TAP_GAP = 400;      // 相邻两下 Shift 的最大间隔（ms
 const NOTE_MARKER_TAP_COUNT = 3;
 let noteMarkerTaps = [];
 let noteMarkerDef = null;
+// ★ 2026-12-06：快捷插字浮层可从两处叫出——小圆点弹窗 #addCheckInput、左下钮进入的全文编辑 #editArea。
+//   host 决定选区读取与插入目标；⛔不能写死 #addCheckInput，否则全文编辑会把标示插进看不见的弹窗。
+let noteMarkerHostEl = null;
+function noteMarkerInput() { return noteMarkerHostEl || document.getElementById('addCheckInput'); }
 
 function noteMarkerResetTaps() { noteMarkerTaps = []; }
 // 只数 keydown（keyup 不算），长按产生的自动重复也不数 —— 否则按住 Shift 就直接弹菜单。
@@ -10278,7 +10305,7 @@ function noteMarkerTap(now) {
 function noteMarkerOv() { return document.getElementById('noteMarkerOv'); }
 function noteMarkerIsOpen() { const ov = noteMarkerOv(); return !!(ov && ov.classList.contains('show')); }
 function noteMarkerSelectedText() {
-  const inp = document.getElementById('addCheckInput');
+  const inp = noteMarkerInput();
   if (!inp || typeof inp.selectionStart !== 'number' || typeof inp.selectionEnd !== 'number') return '';
   return inp.value.slice(inp.selectionStart, inp.selectionEnd);
 }
@@ -10294,7 +10321,8 @@ function noteMarkerClose(refocus) {
   if (ov) ov.classList.remove('show');
   noteMarkerDef = null;
   noteMarkerResetTaps();
-  if (refocus) { const inp = document.getElementById('addCheckInput'); if (inp) inp.focus(); }
+  if (refocus) { const inp = noteMarkerInput(); if (inp) inp.focus(); }
+  noteMarkerHostEl = null;
 }
 function noteMarkerFieldInput(f) {
   const el = document.createElement(f.type === 'textarea' ? 'textarea' : 'input');
@@ -10663,7 +10691,7 @@ function noteMarkerUpdatePreview() {
   if (ins) ins.disabled = !r.ok;
 }
 function noteMarkerInsertAtCursor(text, block) {
-  const inp = document.getElementById('addCheckInput');
+  const inp = noteMarkerInput();
   if (!inp) return false;
   const s = typeof inp.selectionStart === 'number' ? inp.selectionStart : inp.value.length;
   const e = typeof inp.selectionEnd === 'number' ? inp.selectionEnd : s;
@@ -10769,7 +10797,7 @@ async function noteMarkerOpenList() {
   const ov = noteMarkerOv();
   if (!ov) return;
   // 表格网格模式下那颗 textarea 是隐藏的，游标不在可见内容上 → 先切回原文再插，避免写进看不见的地方
-  if (noteTableGrid && noteTableGrid.isGridVisible()) {
+  if (!noteMarkerHostEl && noteTableGrid && noteTableGrid.isGridVisible()) {
     showStickyRefreshFeedback('表格网格编辑中无法定位游标：请先按「改 Markdown 原文」切回文字编辑，再连按三下 Shift', true);
     return;
   }
@@ -10852,6 +10880,8 @@ function noteMarkerMapOffset(source, target, offset) {
   return target.length;
 }
 async function noteMarkerEnsureBlockMode() {
+  // 全文编辑本身就是 Markdown 原文，无需（也不能）从 checkbox 模式切换。
+  if (noteMarkerHostEl && noteMarkerHostEl.id === 'editArea') return true;
   const inp = document.getElementById('addCheckInput');
   if (noteCheckEditTarget) {
     if (!inp) return false;
@@ -10909,10 +10939,28 @@ function noteMarkerOnKeydown(e) {
     acInput.addEventListener('keydown', (e) => {
       if (e.isComposing || e.keyCode === 229) return;   // IME 组字中的 Shift 不算
       if (e.key === 'Shift') {
-        if (!e.repeat && noteMarkerTap(e.timeStamp)) noteMarkerOpenList();
+        if (!e.repeat && noteMarkerTap(e.timeStamp)) {
+          noteMarkerHostEl = acInput;
+          noteMarkerOpenList();
+        }
         return;
       }
       noteMarkerResetTaps();   // 中间夹了别的键＝不是「连按三下 Shift」，重新数
+    }, true);
+  }
+  // ★ 2026-12-06：左下角「切换内容模式」进入的全文编辑 #editArea 同样支持三下 Shift＋框选智能识别。
+  const editArea = document.getElementById('editArea');
+  if (editArea) {
+    editArea.addEventListener('keydown', (e) => {
+      if (e.isComposing || e.keyCode === 229) return;   // IME 组字中的 Shift 不算
+      if (e.key === 'Shift') {
+        if (!e.repeat && noteMarkerTap(e.timeStamp)) {
+          noteMarkerHostEl = editArea;
+          noteMarkerOpenList();
+        }
+        return;
+      }
+      noteMarkerResetTaps();
     }, true);
   }
   const list = document.getElementById('noteMarkerList');
@@ -10927,7 +10975,8 @@ function noteMarkerOnKeydown(e) {
     const def = NOTE_MARKER_DEFS.find((d) => d.id === item.getAttribute('data-marker'));
     if (def) {
       if (def.block) {
-        if (noteBlockEditTarget && ['code', 'gp', 'table'].includes(noteBlockEditTarget.type)) {
+        if (!(noteMarkerHostEl && noteMarkerHostEl.id === 'editArea') &&
+            noteBlockEditTarget && ['code', 'gp', 'table'].includes(noteBlockEditTarget.type)) {
           showStickyRefreshFeedback('Alert 围栏不能嵌入代码块、表格或小事件群，请从普通 Markdown 内容处插入', true);
           return;
         }
