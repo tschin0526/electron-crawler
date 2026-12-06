@@ -9794,12 +9794,79 @@ function noteMarkerParseEnumTokenText(token) {
     showDirective: bool('showDirective', true), folded: bool('folded', false)
   };
 }
+// ★ 2026-12-06：闹铃标记的「规则 ↔ 表单子栏位」共用解析，固定日期与循环规则都吃。
+//   与主窗 tlAlertMarker 正则同口径：fixed / anniversary / everyday / w1-w5 / w1,w3,w5。
+function noteMarkerParseAlertSchedule(schedule) {
+  const s = String(schedule == null ? '' : schedule).trim().replace(/\s+/g, ' ').toLowerCase();
+  let m = s.match(/^(\d{4}-\d{2}-\d{2}) (\d{2})(\d{2})$/);
+  if (m) return { mode: 'fixed', date: m[1], time: m[2] + ':' + m[3], days: [] };
+  m = s.match(/^everyday (\d{2})(\d{2})$/);
+  if (m) return { mode: 'everyday', date: '', time: m[1] + ':' + m[2], days: [] };
+  m = s.match(/^w([1-7])\s*-\s*w([1-7]) (\d{2})(\d{2})$/);
+  if (m) {
+    const days = [];
+    for (let i = +m[1]; i <= +m[2]; i++) days.push(i);
+    return { mode: 'weekdays', date: '', time: m[3] + ':' + m[4], days: days };
+  }
+  m = s.match(/^(w[1-7](?:\s*,\s*w[1-7])+) (\d{2})(\d{2})$/);
+  if (m) return { mode: 'selected-days', date: '', time: m[2] + ':' + m[3],
+    days: m[1].split(',').map((x) => parseInt(String(x).trim().replace(/^w/i, ''), 10)).filter((n) => n >= 1 && n <= 7) };
+  m = s.match(/^anniversary (\d{4}-\d{2}-\d{2}) (\d{2})(\d{2})$/);
+  if (m) return { mode: 'anniversary', date: m[1], time: m[2] + ':' + m[3], days: [] };
+  return null;
+}
+// 建闹铃原文：循环规则不带「:否」，固定日期保留「:否」（与主窗渲染/完成状态同口径）。
+function noteMarkerBuildAlertMarker(title, schedule, n, unit) {
+  const s = String(schedule == null ? '' : schedule).trim().replace(/\s+/g, ' ').toLowerCase();
+  const recurring = /^(?:anniversary \d{4}-\d{2}-\d{2} \d{4}|everyday \d{4}|w[1-7]\s*-\s*w[1-7] \d{4}|w[1-7](?:\s*,\s*w[1-7])+ \d{4})$/.test(s);
+  return '[[alert:' + String(title == null ? '' : title).trim() + ':' + s + ':' +
+    String(n == null ? '' : n).trim() + String(unit == null ? '' : unit).trim() + (recurring ? '' : ':否') + ']]';
+}
+// alert-schedule 的校验抽出来给 inline alert 与 alert 围栏共用，避免两处规则漂移。
+function noteMarkerCheckAlertSchedule(schedule) {
+  const s = String(schedule == null ? '' : schedule).trim().replace(/\s+/g, ' ').toLowerCase();
+  const fixed = s.match(/^(\d{4})-(\d{2})-(\d{2}) (\d{4})$/);
+  const anniversary = s.match(/^anniversary (\d{4}-\d{2}-\d{2}) (\d{4})$/);
+  const daily = s.match(/^everyday (\d{4})$/);
+  const weekdays = s.match(/^w([1-7])\s*-\s*w([1-7]) (\d{4})$/);
+  const weekdayList = s.match(/^(w[1-7](?:\s*,\s*w[1-7])+) (\d{4})$/);
+  const time = fixed ? fixed[4] : (anniversary ? anniversary[2]
+    : (daily ? daily[1] : (weekdayList ? weekdayList[2] : (weekdays ? weekdays[3] : ''))));
+  if (!time || Number(time.slice(0, 2)) > 23 || Number(time.slice(2, 4)) > 59) {
+    return '请选择固定日期、每天、周一至周五、自选星期或周年日，并填写有效时间';
+  }
+  if (fixed) {
+    const date = new Date(Number(fixed[1]), Number(fixed[2]) - 1, Number(fixed[3]),
+      Number(time.slice(0, 2)), Number(time.slice(2, 4)));
+    if (date.getFullYear() !== Number(fixed[1]) || date.getMonth() !== Number(fixed[2]) - 1 ||
+        date.getDate() !== Number(fixed[3])) return '固定日期无效，请检查年月日';
+  }
+  if (anniversary) {
+    const [year, month, day] = anniversary[1].split('-').map(Number);
+    const date = new Date(year, month - 1, day);
+    if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) {
+      return '周年日期无效，请检查年月日';
+    }
+  }
+  return '';
+}
+// 从选中/当前行的 [[alert:内容:规则:间隔[:是/否]]] 反查预填值；状态栏「是/否」由系统维护，不回填。
+function noteMarkerParseAlertMarker(text) {
+  const m = String(text == null ? '' : text).trim().match(
+    /^\[\[alert:([\s\S]*?):((?:\d{4}-\d{2}-\d{2} \d{4})|(?:anniversary\s+\d{4}-\d{2}-\d{2}\s+\d{4})|(?:everyday\s+\d{4})|(?:w[1-7]\s*-\s*w[1-7]\s+\d{4})|(?:w[1-7](?:\s*,\s*w[1-7])+\s+\d{4}))\s*:\s*([1-9]\d*)\s*(m|h|d)(?:\s*:\s*[^\]]*)?\]\]$/i
+  );
+  if (!m) return null;
+  return { msg: m[1].trim(), schedule: m[2].trim().replace(/\s+/g, ' ').toLowerCase(),
+    n: m[3], unit: m[4].toLowerCase() };
+}
 // 🆕 三下 Shift 时从选区反查该开哪一个插字表单：只认花刮号指令，产出 { def, preset }。
 //   参数值口径与 noteMarkerDirectiveQuote 一致（双引号/单引号/中文引号/裸值），大小写不敏感。
 function noteMarkerParseDirectiveAttrs(token) {
   const m = String(token || '').trim().match(/^\{([A-Za-z_][\w-]*)([\s\S]*)\}$/);
   if (!m) return null;
-  const body = m[2] || '';
+  const bodyRaw = m[2] || '';
+  // {NAME="X"} 这种「头＋=＋值」写法没有空格，bodyRaw 以 = 开头；剥掉 = 后统一交给各 head 分支解析。
+  const body = bodyRaw.replace(/^\s*=\s*/, '');
   const attrs = {};
   const re = /([A-Za-z_][\w-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|\u201C([^\u201D]*)\u201D|([^\s}]+))/g;
   let mm;
@@ -9807,14 +9874,21 @@ function noteMarkerParseDirectiveAttrs(token) {
     attrs[mm[1].toLowerCase()] = mm[2] != null ? mm[2] : (mm[3] != null ? mm[3] : (mm[4] != null ? mm[4] : (mm[5] || '')));
   }
   const kind = (body.trim().match(/^(NAME|TERM|picture)\b/i) || [])[1] || '';
-  return { head: m[1], body: body, attrs: attrs, kind: kind ? (kind.toLowerCase() === 'picture' ? 'picture' : kind.toUpperCase()) : '' };
+  return { head: m[1], body: body, bodyRaw: bodyRaw, attrs: attrs,
+    kind: kind ? (kind.toLowerCase() === 'picture' ? 'picture' : kind.toUpperCase()) : '' };
 }
 // 🆕 2026-12-04：选字后感知——选中 [[术语]]／纯文字词组时直接开 TERM 编辑框并预填。
 //   ⛔只认 {...} 会让 [[便利贴]] 退化成通用清单，用户三下 Shift 后还要自己找「📖 术语解释」。
 function noteMarkerDetectFromBracketSelection(raw) {
   const text = String(raw == null ? '' : raw).trim();
   if (!text) return null;
-  const RESERVED = /^(alert|cp|cr|dl|remind|bookmark)\b/i;   // 这些 [[...]] 另有专属含义，交给清单别抢
+  // ★ 2026-12-06：闹铃标记不再被 RESERVED 吞掉——固定日期与 everyday/weekdays 等循环规则都回填 alert 表单。
+  const alertHit = noteMarkerParseAlertMarker(text);
+  if (alertHit) {
+    const def = (typeof NOTE_MARKER_DEFS !== 'undefined' ? NOTE_MARKER_DEFS : []).find((d) => d.id === 'alert');
+    return def ? { def: def, preset: alertHit } : null;
+  }
+  const RESERVED = /^(alert|cp|cr|dl|remind|bookmark)\b/i;   // 其余 [[...]] 另有专属含义，交给清单别抢
   const m = text.match(/^\[\[([^\]\n]*)\]\]$/);
   let inner = null;
   if (m) inner = m[1];
@@ -9842,7 +9916,7 @@ function noteMarkerDetectFromSelection(raw) {
     breakdonw: 'breakdown', breawdown: 'breakdown', breardown: 'breakdown',
     enmu: 'enum'
   };
-  const headRe = '(include|whereuse|list|pmenu|gp|locate|breakdown|enum|' + Object.keys(headAlias).join('|') + ')';
+  const headRe = '(include|name|whereuse|list|pmenu|gp|locate|breakdown|enum|' + Object.keys(headAlias).join('|') + ')';
   const tokens = text.match(/\{[^{}]*\}/g) || [];
   const token = tokens.find((t) => new RegExp('^\\{' + headRe + '\\b', 'i').test(t)) || tokens[0];
   if (!token) return noteMarkerDetectFromBracketSelection(text);
@@ -9851,6 +9925,19 @@ function noteMarkerDetectFromSelection(raw) {
   const bool = (k) => Object.prototype.hasOwnProperty.call(p.attrs, k) ? String(p.attrs[k]) : '';
   const headRaw = p.head.toLowerCase();
   const head = headAlias[headRaw] || headRaw;
+  // ★ 2026-12-06：{NAME="X"} 是独立名称引用，不是 {include NAME=...}；主窗/VIEW 都要求 { 紧邻 NAME=。
+  if (head === 'name') {
+    let name = String(p.attrs.name || '').trim();
+    if (!name && /^=/.test(String(p.bodyRaw || '').trim())) {
+      // {NAME=...}：= 已被 noteMarkerParseDirectiveAttrs 剥掉，body 就是值本身（含引号或裸值）。
+      name = noteMarkerUnquoteEnumName(p.body);
+    }
+    if (!name) {
+      const bare = p.body.trim().match(/^NAME\s*=\s*([\s\S]+)$/i);
+      if (bare) name = noteMarkerUnquoteEnumName(bare[1]);
+    }
+    return { def: NOTE_MARKER_DEFS.find((d) => d.id === 'name-ref'), preset: { name: name } };
+  }
   if (head === 'include') {
     const kind = p.kind || (Object.prototype.hasOwnProperty.call(p.attrs, 'term') ? 'TERM'
       : (Object.prototype.hasOwnProperty.call(p.attrs, 'picture') ? 'picture' : 'NAME'));
@@ -9963,6 +10050,68 @@ function noteMarkerStickyTitleControl(f) {
   caret.addEventListener('click', open);
   return wrap;
 }
+// ★ 2026-12-06：{NAME} 围栏名称栏也向 locate 标题栏看齐——输入框＋▼／双击／输入模糊筛选开窗。
+//   候选沿用 noteMarkerLoadGpNameChoices() 的围栏名称（同一份 NAME/TERM 快照），点选只回填名称栏。
+function noteMarkerNamePickControl(f, choices) {
+  const wrap = document.createElement('span');
+  wrap.className = 'nm-name-pick gp-return-name-field';
+  const input = noteMarkerFieldInput(f);
+  input.classList.add('nm-wide');
+  wrap.appendChild(input);
+  const caret = document.createElement('button');
+  caret.type = 'button';
+  caret.className = 'gp-return-name-caret';
+  caret.title = '点此或双击输入框，列出可能的围栏名称';
+  caret.textContent = '\u25BC';
+  wrap.appendChild(caret);
+  const open = (e) => {
+    if (e) { e.preventDefault(); e.stopPropagation(); }
+    const old = wrap.querySelector('.gp-return-name-picks');
+    if (old && old.parentNode) old.parentNode.removeChild(old);
+    const needle = noteNormManualTitle(input.value);
+    const seen = Object.create(null);
+    const names = (Array.isArray(choices) ? choices : []).map((n) => String(n == null ? '' : n).trim()).filter((s) => {
+      if (!s || seen[s]) return false;
+      if (needle && noteNormManualTitle(s).indexOf(needle) < 0) return false;
+      seen[s] = true;
+      return true;
+    });
+    if (!names.length) { showNoteMoveToast('找不到符合的围栏名称', true); return; }
+    const box = document.createElement('div');
+    box.className = 'gp-return-name-picks';
+    const head = document.createElement('div');
+    head.className = 'gp-return-name-picks-head';
+    head.textContent = '找到 ' + names.length + ' 笔围栏名称，请选择：';
+    box.appendChild(head);
+    names.forEach((nm) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'gp-return-name-pick';
+      b.setAttribute('data-name', nm);
+      const label = document.createElement('span');
+      label.className = 'gp-return-name-pick-title';
+      label.textContent = nm;
+      b.appendChild(label);
+      b.addEventListener('click', (ev) => {
+        ev.preventDefault(); ev.stopPropagation();
+        input.value = nm;
+        if (box.parentNode) box.parentNode.removeChild(box);
+        noteMarkerUpdatePreview();
+      });
+      box.appendChild(b);
+    });
+    wrap.appendChild(box);
+  };
+  let timer = null;
+  input.addEventListener('input', () => {
+    clearTimeout(timer);
+    if (!String(input.value || '').trim()) return;
+    timer = setTimeout(open, 180);
+  });
+  input.addEventListener('dblclick', open);
+  caret.addEventListener('click', open);
+  return wrap;
+}
 function noteMarkerGpNameControl(f, kind, choices) {
   const wrap = document.createElement('span');
   wrap.className = 'nm-gp-name';
@@ -10042,14 +10191,17 @@ function noteMarkerPmenuDirectiveDef(kind, id, label) {
 const NOTE_MARKER_DEFS = [
   {
     id: 'alert', label: '⏰ 闹铃提醒', forbid: ']',
-    syntax: '[[alert:内容:YYYY-MM-DD HHmm:间隔:否]]',
+    syntax: '[[alert:内容:固定日期或循环规则:间隔]]（循环规则省略 :否）',
     fields: [
       { key: 'msg', label: '提醒内容', type: 'text', required: true, placeholder: '要提醒什么事' },
-      { key: 'when', label: '下次提醒', type: 'datetime', required: true, def: () => noteMarkerInputDateTime(Date.now() + 60000) },
-      { key: 'interval', label: '重响间隔', type: 'interval', required: true, numKey: 'n', unitKey: 'unit',
+      { key: 'schedule', label: '日期／循环规则', type: 'alert-schedule', required: true,
+        defMode: 'fixed', defDate: () => noteMarkerInputDateTime(Date.now() + 60000).slice(0, 10),
+        defTime: () => noteMarkerInputDateTime(Date.now() + 60000).slice(11) },
+      { key: 'n', label: '重响间隔', type: 'interval', required: true, numKey: 'n', unitKey: 'unit',
         defNum: '1', defUnit: 'm', options: [['m', '分钟'], ['h', '小时'], ['d', '天']] },
     ],
-    build: (v) => '[[alert:' + v.msg + ':' + v.when.replace('T', ' ').replace(':', '') + ':' + v.n + v.unit + ':否]]'
+    check: (v) => noteMarkerCheckAlertSchedule(v.schedule),
+    build: (v) => noteMarkerBuildAlertMarker(v.msg, v.schedule, v.n, v.unit)
   },
   {
     id: 'alert-fence', label: '⏰ Alert 围栏',
@@ -10066,30 +10218,8 @@ const NOTE_MARKER_DEFS = [
         def: () => noteMarkerSelectedText(), placeholder: '可留空；选取的文字会带入提示正文' },
     ],
     check: (v) => {
-      const schedule = String(v.schedule || '').trim().replace(/\s+/g, ' ').toLowerCase();
-      const fixed = schedule.match(/^(\d{4})-(\d{2})-(\d{2}) (\d{4})$/);
-      const anniversary = schedule.match(/^anniversary (\d{4}-\d{2}-\d{2}) (\d{4})$/);
-      const daily = schedule.match(/^everyday (\d{4})$/);
-      const weekdays = schedule.match(/^w([1-7])\s*-\s*w([1-7]) (\d{4})$/);
-      const weekdayList = schedule.match(/^(w[1-7](?:\s*,\s*w[1-7])+) (\d{4})$/);
-      const time = fixed ? fixed[4] : (anniversary ? anniversary[2]
-        : (daily ? daily[1] : (weekdayList ? weekdayList[2] : (weekdays ? weekdays[3] : ''))));
-      if (!time || Number(time.slice(0, 2)) > 23 || Number(time.slice(2, 4)) > 59) {
-        return '请选择固定日期、每天、周一至周五、自选星期或周年日，并填写有效时间';
-      }
-      if (fixed) {
-        const date = new Date(Number(fixed[1]), Number(fixed[2]) - 1, Number(fixed[3]),
-          Number(time.slice(0, 2)), Number(time.slice(2, 4)));
-        if (date.getFullYear() !== Number(fixed[1]) || date.getMonth() !== Number(fixed[2]) - 1 ||
-            date.getDate() !== Number(fixed[3])) return '固定日期无效，请检查年月日';
-      }
-      if (anniversary) {
-        const [year, month, day] = anniversary[1].split('-').map(Number);
-        const date = new Date(year, month - 1, day);
-        if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) {
-          return '周年日期无效，请检查年月日';
-        }
-      }
+      const scheduleError = noteMarkerCheckAlertSchedule(v.schedule);
+      if (scheduleError) return scheduleError;
       let inCodeFence = false;
       for (const line of String(v.content || '').split(/\r?\n/)) {
         if (/^\s*(```|~~~)/.test(line)) { inCodeFence = !inCodeFence; continue; }
@@ -10099,10 +10229,7 @@ const NOTE_MARKER_DEFS = [
     },
     build: (v) => {
       const schedule = String(v.schedule).trim().replace(/\s+/g, ' ').toLowerCase();
-      const recurring = /^(?:anniversary \d{4}-\d{2}-\d{2} \d{4}|everyday \d{4}|w[1-7]\s*-\s*w[1-7] \d{4}|w[1-7](?:\s*,\s*w[1-7])+ \d{4})$/.test(schedule);
-      const marker = recurring
-        ? '[[alert:' + v.title + ':' + schedule + ':' + v.n + v.unit + ']]'
-        : '[[alert:' + v.title + ':' + schedule + ':' + v.n + v.unit + ':否]]';
+      const marker = noteMarkerBuildAlertMarker(v.title, schedule, v.n, v.unit);
       const content = String(v.content || '').replace(/\r\n?/g, '\n').replace(/^\n+|\n+$/g, '') ||
         '在这里填写闹铃提示内容';
       const lines = ['{gpG|fg=黄,bg=渐变(黑→紫)|alert}', marker];
@@ -10181,6 +10308,17 @@ const NOTE_MARKER_DEFS = [
     //   picture 设 showLabel=true 会显示「测试用图片1.png」，完全有用。
     build: (v) => '{include ' + (v.kind === 'TERM' ? 'TERM' : (v.kind === 'picture' ? 'picture' : 'NAME')) + '=' +
       noteMarkerDirectiveQuote(v.name) + noteMarkerDirectiveBools(v, ['showLabel', 'showDirective', 'folded']) + '}'
+  },
+  // ★ 2026-12-06：独立 {NAME="X"} 名称引用也要能被快捷插字／框选感知编辑。
+  //   ⛔与 {include NAME=...} 分开：这里生成的是「跳到同名围栏」的引用胶囊，不是插入围栏内容。
+  {
+    id: 'name-ref', label: '🔗 {NAME} 名称引用', forbid: '"}',
+    syntax: '{NAME="围栏名称"}',
+    fields: [
+      { key: 'name', label: '围栏名称', type: 'name-pick', gpKind: 'NAME', required: true, forbid: '"}',
+        placeholder: '双击或点 ▼ 从围栏名称选单挑' },
+    ],
+    build: (v) => '{NAME=' + noteMarkerDirectiveQuote(v.name) + '}'
   },
   // ★ 2026-12-06：截图里点名要补的 {whereuse}——TERM/NAME/TEXT 三种全文位置清单，与主窗同参数口径。
   {
@@ -10291,6 +10429,8 @@ let noteMarkerDef = null;
 // ★ 2026-12-06：快捷插字浮层可从两处叫出——小圆点弹窗 #addCheckInput、左下钮进入的全文编辑 #editArea。
 //   host 决定选区读取与插入目标；⛔不能写死 #addCheckInput，否则全文编辑会把标示插进看不见的弹窗。
 let noteMarkerHostEl = null;
+// 无选区时从当前行列出的候选：点选后再开对应表单；⛔与 NOTE_MARKER_DEFS 清单混在一起会失去预填值。
+let noteMarkerLineHitsCache = [];
 function noteMarkerInput() { return noteMarkerHostEl || document.getElementById('addCheckInput'); }
 
 function noteMarkerResetTaps() { noteMarkerTaps = []; }
@@ -10323,6 +10463,7 @@ function noteMarkerClose(refocus) {
   noteMarkerResetTaps();
   if (refocus) { const inp = noteMarkerInput(); if (inp) inp.focus(); }
   noteMarkerHostEl = null;
+  noteMarkerLineHitsCache = [];
 }
 function noteMarkerFieldInput(f) {
   const el = document.createElement(f.type === 'textarea' ? 'textarea' : 'input');
@@ -10449,6 +10590,23 @@ function noteMarkerApplyPreset(def, preset) {
     }
     el.value = String(preset[key]);
   });
+  // alert-schedule 没有 #nmf_<key> 本体：把「YYYY-MM-DD HHmm / everyday HHmm / …」摊回Mode/Date/Time/Day 子栏。
+  def.fields.forEach((f) => {
+    if (f.type !== 'alert-schedule') return;
+    const p = noteMarkerParseAlertSchedule(preset[f.key]);
+    if (!p) return;
+    const modeEl = document.getElementById('nmf_' + f.key + 'Mode');
+    const dateEl = document.getElementById('nmf_' + f.key + 'Date');
+    const timeEl = document.getElementById('nmf_' + f.key + 'Time');
+    if (modeEl) modeEl.value = p.mode;
+    if (dateEl) dateEl.value = p.date;
+    if (timeEl) timeEl.value = p.time;
+    for (let i = 1; i <= 7; i++) {
+      const cb = document.getElementById('nmf_' + f.key + 'Day' + i);
+      if (cb) cb.checked = p.days.indexOf(i) >= 0;
+    }
+    noteMarkerSyncAlertSchedule();
+  });
   const nameField = def.fields.find((f) => f.type === 'gp-name');
   if (nameField) {
     const val = preset[nameField.key];
@@ -10474,7 +10632,8 @@ async function noteMarkerShowForm(def, preset, reference) {
   const back = document.getElementById('noteMarkerBackButton');
   const ins = document.getElementById('noteMarkerInsert');
   if (!list || !form || !title || !back || !ins) return;
-  const nameChoices = def.fields.some((f) => f.type === 'gp-name') ? await noteMarkerLoadGpNameChoices() : null;
+  const nameChoices = def.fields.some((f) => f.type === 'gp-name' || f.type === 'name-pick')
+    ? await noteMarkerLoadGpNameChoices() : null;
   title.textContent = def.label + ' — 填写内容';
   list.hidden = true;
   list.textContent = '';
@@ -10505,6 +10664,8 @@ async function noteMarkerShowForm(def, preset, reference) {
       const kindSel = form.querySelector('#nmf_kind');
       const initialKind = preset && preset.kind ? String(preset.kind) : (f.gpKind || (kindSel ? kindSel.value : 'NAME'));
       ctl.appendChild(noteMarkerGpNameControl(f, initialKind, nameChoices));
+    } else if (f.type === 'name-pick') {
+      ctl.appendChild(noteMarkerNamePickControl(f, (nameChoices && nameChoices[f.gpKind || 'NAME']) || []));
     } else if (f.type === 'sticky-pick') {
       ctl.appendChild(noteMarkerStickyTitleControl(f));
     } else {
@@ -10558,6 +10719,7 @@ async function noteMarkerShowForm(def, preset, reference) {
 }
 function noteMarkerShowList() {
   noteMarkerDef = null;
+  noteMarkerLineHitsCache = [];
   const list = document.getElementById('noteMarkerList');
   const form = document.getElementById('noteMarkerForm');
   const preview = document.getElementById('noteMarkerPreview');
@@ -10793,6 +10955,125 @@ function noteMarkerFocusFirstItem() {
   const items = noteMarkerListItems();
   if (items.length) items[0].focus();
 }
+// ★ 2026-12-06：没有框选时，以游标所在「行」为感知对象（两处编辑器共用 noteMarkerInput）。
+//   同时回传该行在全文中的起止偏移，行级选单点选后要把该 token 设为选区，确认时才能真正「取代」它。
+function noteMarkerCurrentLineRange() {
+  const inp = noteMarkerInput();
+  if (!inp || typeof inp.selectionStart !== 'number') return { text: '', start: 0, end: 0 };
+  const pos = inp.selectionStart;
+  const value = String(inp.value == null ? '' : inp.value);
+  const start = value.lastIndexOf('\n', Math.max(0, pos - 1)) + 1;
+  let end = value.indexOf('\n', pos);
+  if (end < 0) end = value.length;
+  return { text: value.slice(start, end), start: start, end: end };
+}
+function noteMarkerCurrentLineText() {
+  return noteMarkerCurrentLineRange().text;
+}
+// 扫该行所有「可格式化标示」：{...} 指令与 [[...]] 标记；保留栏位有专属表单者，同一个 token 去重。
+function noteMarkerLineHits() {
+  const range = noteMarkerCurrentLineRange();
+  const line = range.text;
+  const out = [];
+  const seen = new Set();
+  const re = /\{[^{}\n]*\}|\[\[[^\]\n]*\]\]/g;
+  let m;
+  while ((m = re.exec(line)) !== null) {
+    const token = m[0];
+    const hit = noteMarkerDetectFromSelection(token);
+    if (!hit || !hit.def || !hit.def.id) continue;
+    const key = hit.def.id + '\u0000' + token;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ def: hit.def, preset: hit.preset || {}, token: token,
+      start: range.start + m.index, end: range.start + m.index + token.length });
+  }
+  return out;
+}
+// 一行有多个可编辑标示时，沿用清单浮层列出「表单名 + 原文 token」让使用者自己挑。
+function noteMarkerShowLinePicks(hits) {
+  const ov = noteMarkerOv();
+  const list = document.getElementById('noteMarkerList');
+  const form = document.getElementById('noteMarkerForm');
+  const preview = document.getElementById('noteMarkerPreview');
+  const title = document.getElementById('noteMarkerTitle');
+  const back = document.getElementById('noteMarkerBackButton');
+  const ins = document.getElementById('noteMarkerInsert');
+  if (!ov || !list) return;
+  noteMarkerDef = null;
+  noteMarkerLineHitsCache = hits || [];
+  if (form) { form.hidden = true; form.textContent = ''; }
+  if (preview) preview.hidden = true;
+  if (back) back.hidden = true;
+  if (ins) ins.hidden = true;
+  if (title) title.textContent = '此行找到 ' + noteMarkerLineHitsCache.length + ' 个可编辑标示，请选择';
+  list.hidden = false;
+  list.textContent = '';
+  const head = document.createElement('div');
+  head.className = 'nm-line-picks-head';
+  head.textContent = '点选要编辑的那一个（确认后取代原文标示）：';
+  list.appendChild(head);
+  noteMarkerLineHitsCache.forEach((h, i) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'nm-item nm-line-pick';
+    b.setAttribute('data-line-pick', String(i));
+    const label = document.createElement('span');
+    label.className = 'nm-line-pick-label';
+    label.textContent = h.def.label;
+    const token = document.createElement('span');
+    token.className = 'nm-line-pick-token';
+    token.textContent = h.token;
+    b.appendChild(label);
+    b.appendChild(token);
+    list.appendChild(b);
+  });
+  ov.classList.add('show');
+  noteMarkerFocusFirstItem();
+}
+// 感知命中后的共同开表单流程：TERM 属性只当参照、不预填，避免保存时把别处定义复制过来。
+async function noteMarkerOpenDetected(hit) {
+  const ov = noteMarkerOv();
+  if (!ov || !hit || !hit.def) return;
+  const preset = hit.preset || {};
+  let reference = null;
+  if (hit.def.id === 'term' && preset.term) {
+    try {
+      const wanted = String(preset.term).trim().toLowerCase();
+      let found = null;
+      try {
+        const all = await ipcRenderer.invoke('sticky-note-term-fields');
+        found = (all || []).find((t) => String((t && t.term) || '').trim().toLowerCase() === wanted);
+        if (found) {
+          reference = {};
+          ['def', 'domain', 'release', 'parent'].forEach((k) => {
+            const raw = found[k];
+            const best = Array.isArray(raw)
+              ? raw.map((v) => String(v == null ? '' : v).trim()).filter(Boolean).sort((a, b) => b.length - a.length)[0]
+              : String(raw == null ? '' : raw).trim();
+            if (best) reference[k] = best;
+          });
+        }
+      } catch (_) {
+        const terms = await ipcRenderer.invoke('sticky-note-terms');
+        found = (terms || []).find((t) => String((t && t.term) || '').trim().toLowerCase() === wanted);
+        if (found) {
+          reference = {};
+          ['def', 'domain', 'release', 'parent'].forEach((k) => {
+            const v = String(found[k] == null ? '' : found[k]).trim();
+            if (v) reference[k] = v;
+          });
+        }
+      }
+    } catch (_) { /* 字典读取失败不影响表单，仍可用选区自带值 */ }
+  }
+  ov.classList.add('show');
+  await noteMarkerShowForm(hit.def, preset, reference);
+  if (reference) {
+    const title = document.getElementById('noteMarkerTitle');
+    if (title) title.textContent += '（原有值仅作参照，留空＝不改动）';
+  }
+}
 async function noteMarkerOpenList() {
   const ov = noteMarkerOv();
   if (!ov) return;
@@ -10802,51 +11083,15 @@ async function noteMarkerOpenList() {
     return;
   }
   // 🆕 选区辨认：选中现成花刮号指令时，直接开对应表单并预填，不再要求先从清单挑一项。
-  const hit = noteMarkerDetectFromSelection(noteMarkerSelectedText());
+  let hit = noteMarkerDetectFromSelection(noteMarkerSelectedText());
+  // ★ 2026-12-06：没有框选时改以游标所在行感知；多个可编辑标示先开选择清单。
+  if (!hit || !hit.def) {
+    const hits = noteMarkerLineHits();
+    if (hits.length > 1) { noteMarkerShowLinePicks(hits); return; }
+    if (hits.length === 1) hit = hits[0];
+  }
   if (hit && hit.def) {
-    const preset = hit.preset || {};
-    let reference = null;
-    // ★ TERM 感知：已有属性只在栏位下方当「原有值」参照显示，⛔不写进输入框——
-    //   写进输入框会随插入一起落盘，等于把别处的定义复制一份到每个术语上。
-    //   字典与主进程 sticky-note-terms（自动标示术语同源）一致。
-    if (hit.def.id === 'term' && preset.term) {
-      try {
-        const wanted = String(preset.term).trim().toLowerCase();
-        let found = null;
-        try {
-          // 新口径：每个栏位收集全部不同值（同一 TERM 散在不同位置的设定都要看得到）。
-          const all = await ipcRenderer.invoke('sticky-note-term-fields');
-          found = (all || []).find((t) => String((t && t.term) || '').trim().toLowerCase() === wanted);
-          if (found) {
-            reference = {};
-            ['def', 'domain', 'release', 'parent'].forEach((k) => {
-              const raw = found[k];
-              const best = Array.isArray(raw)
-                ? raw.map((v) => String(v == null ? '' : v).trim()).filter(Boolean).sort((a, b) => b.length - a.length)[0]
-                : String(raw == null ? '' : raw).trim();
-              if (best) reference[k] = best;
-            });
-          }
-        } catch (_) {
-          // 兼容旧主进程：只有合并后的单值字典时仍显示那一条。
-          const terms = await ipcRenderer.invoke('sticky-note-terms');
-          found = (terms || []).find((t) => String((t && t.term) || '').trim().toLowerCase() === wanted);
-          if (found) {
-            reference = {};
-            ['def', 'domain', 'release', 'parent'].forEach((k) => {
-              const v = String(found[k] == null ? '' : found[k]).trim();
-              if (v) reference[k] = v;
-            });
-          }
-        }
-      } catch (_) { /* 字典读取失败不影响表单，仍可用选区自带值 */ }
-    }
-    ov.classList.add('show');
-    await noteMarkerShowForm(hit.def, preset, reference);
-    if (reference) {
-      const title = document.getElementById('noteMarkerTitle');
-      if (title) title.textContent += '（原有值仅作参照，留空＝不改动）';
-    }
+    await noteMarkerOpenDetected(hit);
     return;
   }
   noteMarkerShowList();
@@ -10968,6 +11213,21 @@ function noteMarkerOnKeydown(e) {
     const item = e.target.closest('.nm-item');
     if (!item) return;
     e.stopPropagation();
+    // ★ 当前行多标示的选择清单：按索引取回原文 token 与预填值，走同一套感知表单流程。
+    const pickIdx = item.getAttribute('data-line-pick');
+    if (pickIdx != null) {
+      const picked = noteMarkerLineHitsCache[+pickIdx];
+      if (picked) {
+        // ★ 行级感知是「编辑」而非「另插一段」：先把该 token 设为选区，确认后 noteMarkerInsertAtCursor 会取代它。
+        const inp = noteMarkerInput();
+        if (inp && typeof inp.setSelectionRange === 'function' &&
+            Number.isInteger(picked.start) && Number.isInteger(picked.end)) {
+          try { inp.setSelectionRange(picked.start, picked.end); } catch (_) { /* 焦点不在编辑框时仍保留原游标 */ }
+        }
+        await noteMarkerOpenDetected(picked);
+      }
+      return;
+    }
     if (item.getAttribute('data-action') === 'table') {
       noteMarkerStartTableInsertion();
       return;

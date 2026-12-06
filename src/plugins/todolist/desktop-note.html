@@ -576,6 +576,11 @@
        这样「鼠标悬停」与「键盘选中」看起来是同一件事，不会多出一套视觉语言。 */
     #noteMarkerBox .nm-item:focus-visible { outline: 2px solid #D4AF37; outline-offset: 1px; background: rgba(212,175,55,.28); }
     #noteMarkerBox .nm-item .nm-syntax { display: block; margin-top: 2px; font-size: 10px; opacity: .68; font-family: ui-monospace, Menlo, Consolas, monospace; word-break: break-all; }
+    /* 无框选时以游标所在行感知：一行多个标示的选择清单 */
+    #noteMarkerBox .nm-line-picks-head { font-size: 10px; color: #9a7b12; padding: 0 2px 2px; }
+    #noteMarkerBox .nm-line-pick { display: flex; align-items: baseline; gap: 8px; }
+    #noteMarkerBox .nm-line-pick-label { flex: 0 0 auto; font-weight: 600; }
+    #noteMarkerBox .nm-line-pick-token { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; opacity: .8; font-family: ui-monospace, Menlo, Consolas, monospace; }
     #noteMarkerBox .nm-form { display: flex; flex-direction: column; gap: 6px; }
     #noteMarkerBox .nm-row { display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 4px 6px; align-items: center; }
     #noteMarkerBox .nm-row > .nm-label { font-size: 11px; opacity: .9; }
@@ -591,9 +596,12 @@
     #noteMarkerBox .nm-gp-name { display: flex; flex: 1 1 auto; min-width: 0; }
     #noteMarkerBox .nm-gp-name > select, #noteMarkerBox .nm-gp-name > input { flex: 1 1 auto; width: 100%; }
     /* locate 标题栏：与 combo 手动定位点设定同款输入栏＋▼ 开窗，候选清单直接插在栏位下方 */
-    #noteMarkerBox .nm-sticky-pick { position: relative; display: flex; flex: 1 1 auto; min-width: 0; }
-    #noteMarkerBox .nm-sticky-pick > input.nm-wide { width: 100%; padding-right: 26px !important; }
-    #noteMarkerBox .nm-sticky-pick > .gp-return-name-picks { width: 100%; z-index: 2; }
+    #noteMarkerBox .nm-sticky-pick, #noteMarkerBox .nm-name-pick { position: relative; display: flex; flex: 1 1 auto; min-width: 0; }
+    #noteMarkerBox .nm-sticky-pick > input.nm-wide, #noteMarkerBox .nm-name-pick > input.nm-wide { width: 100%; padding-right: 26px !important; }
+    #noteMarkerBox .nm-sticky-pick > .gp-return-name-picks, #noteMarkerBox .nm-name-pick > .gp-return-name-picks {
+      position: absolute; left: 0; right: 0; top: 100%; width: 100%; z-index: 2;
+      max-height: 190px; overflow-y: auto; margin-top: 2px;
+    }
     #noteMarkerBox .nm-schedule { display: flex; flex: 1 1 auto; flex-direction: column; gap: 4px; min-width: 0; width: 100%; }
     #noteMarkerBox .nm-schedule-values { display: flex; gap: 4px; min-width: 0; }
     #noteMarkerBox .nm-schedule-values .nm-schedule-date { flex: 1 1 auto; min-width: 0; }
