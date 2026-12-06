@@ -4174,19 +4174,41 @@
       const b = (k) => tlGpDrawerBool(box, k);
       const patternCtrl = tlGpDrawerCtrl(box, 'pattern');
       const pattern = patternCtrl ? String(patternCtrl.value == null ? '' : patternCtrl.value) : '';
-      // ★ 必须放在 gp-name-list-box 之前：whereuse 框也带该类（复用 list 的临时过滤），
+      // ★ 必须放在 gp-name-list-box 之前：whereuse/breakdown 框也带该类（复用 list 的临时过滤），
       //   否则这里会误判成 {list NAME}。临时 pattern 没有对应指令参数，不伪造进「当前执行」。
+      if (box.classList.contains('gp-breakdown-box')) {
+        const ctrl = tlGpDrawerCtrl(box, 'term');
+        const val = tlWhereuseCleanTerm(ctrl ? String(ctrl.value == null ? '' : ctrl.value).trim()
+          : String(box.getAttribute('data-gp-breakdown') || ''));
+        return ['{BREAKDOWN TERM=' + q(val),
+          'showCount=' + (b('showCount') ? 'true' : 'false'),
+          'showDirective=' + (b('showDirective') ? 'true' : 'false'),
+          'folded=' + (b('folded') ? 'true' : 'false')].join(' ') + '}';
+      }
       if (box.classList.contains('gp-whereuse-box')) {
         const kind = String(box.getAttribute('data-gp-whereuse-kind') || 'TERM').toUpperCase();
         const paramKey = kind === 'NAME' ? 'name' : kind === 'TEXT' ? 'text' : 'term';
         const attrKey = kind === 'NAME' ? 'NAME' : kind === 'TEXT' ? 'TEXT' : 'TERM';
-        const ctrl = tlGpDrawerCtrl(box, paramKey);
+        // ★ 旧 HTML 的 TEXT 框控件键可能是 term；⛔只读 text 会拿不到当前值。
+        const ctrl = tlGpDrawerCtrl(box, paramKey) || (kind === 'TEXT' ? tlGpDrawerCtrl(box, 'term') : null);
         let val = ctrl ? String(ctrl.value == null ? '' : ctrl.value).trim()
           : String(box.getAttribute('data-gp-whereuse') || '');
         if (kind === 'NAME') val = tlWhereuseNameCleanName(val);   // 避免渲染后 <em> 污染「当前执行」
         if (kind === 'TEXT') val = tlWhereuseTextCleanText(val);   // 🆕 避免 *X* 被 <em> 污染
         return ['{whereuse ' + attrKey + '=' + q(val),
           'showCount=' + (b('showCount') ? 'true' : 'false'),
+          'showDirective=' + (b('showDirective') ? 'true' : 'false'),
+          'folded=' + (b('folded') ? 'true' : 'false')].join(' ') + '}';
+      }
+      if (box.classList.contains('gp-enum-box')) {
+        // ★ enum 框同时带 gp-pmenu-box（共用结果框/委托），必须排在 pmenu 之前。
+        let specs = [];
+        try { specs = JSON.parse(String(box.getAttribute('data-gp-enum-items') || '[]')); } catch (_) { specs = []; }
+        const parts = (Array.isArray(specs) ? specs : []).map((it) =>
+          String((it && it.kind) || 'NAME').toUpperCase() + '=' + q(String((it && it.name) || '')));
+        return ['{enum' + (parts.length ? ' ' + parts.join(',') : ''),
+          'layout=' + String(box.getAttribute('data-gp-enum-layout') || 'vertical'),
+          'action=' + String(box.getAttribute('data-gp-enum-action') || 'show'),
           'showDirective=' + (b('showDirective') ? 'true' : 'false'),
           'folded=' + (b('folded') ? 'true' : 'false')].join(' ') + '}';
       }
@@ -4234,16 +4256,36 @@
         else c.value = String(val == null ? '' : val);
       };
       const isWhere = box.classList.contains('gp-whereuse-box');
+      const isBreakdown = box.classList.contains('gp-breakdown-box');
       const isPmenu = box.classList.contains('gp-pmenu-box');
+      const isEnum = box.classList.contains('gp-enum-box');
       const isList = box.classList.contains('gp-name-list-box');
       let whereQ = null;   // whereuse 查询词（清洗后）
-      if (isWhere) {
+      let enumParsed = null;
+      if (isEnum) {
+        enumParsed = tlParseEnumToken(directive);
+        setCtrl('layout', enumParsed.layout, false);
+        setCtrl('action', enumParsed.action, false);
+        setCtrl('showDirective', enumParsed.showDirective !== false, true);
+        setCtrl('folded', enumParsed.folded, true);
+      } else if (isBreakdown) {
+        const p = tlParseBreakdownToken(directive);
+        setCtrl('term', p.term, false);
+        setCtrl('showCount', p.showCount, true);
+        setCtrl('showDirective', p.showDirective !== false, true);
+        setCtrl('folded', p.folded, true);
+        whereQ = p.term;
+      } else if (isWhere) {
         const kind = String(box.getAttribute('data-gp-whereuse-kind') || 'TERM').toUpperCase();
         const p = kind === 'NAME' ? tlParseWhereuseNameToken(directive)
           : kind === 'TEXT' ? tlParseWhereuseTextToken(directive)
           : tlParseWhereuseToken(directive);
         whereQ = kind === 'NAME' ? p.name : kind === 'TEXT' ? p.text : p.term;
-        setCtrl(kind === 'NAME' ? 'name' : kind === 'TEXT' ? 'text' : 'term', whereQ, false);
+        // ★ 按实际存在的控件键写回原文值；两个键同在时都同步，避免末尾 change 用旧值覆盖初始化。
+        const qKey = kind === 'NAME' ? 'name' : (tlGpDrawerCtrl(box, 'text') ? 'text' : 'term');
+        setCtrl(qKey, whereQ, false);
+        if (qKey === 'text') setCtrl('term', whereQ, false);
+        else if (kind === 'TEXT') setCtrl('text', whereQ, false);
         setCtrl('showCount', p.showCount, true);
         setCtrl('showDirective', p.showDirective !== false, true);
         setCtrl('folded', p.folded, true);
@@ -4282,7 +4324,9 @@
       }
       // 立即生效：whereuse 用重渲染（重搜＋payload 更新，内部含 GpDrawerSync）；
       //   其余走 ApplyGpParams（include 改名 / list / pmenu 过滤）＋ 组字同步。
-      if (isWhere) tlGpWhereuseRerender(box, whereQ || '');
+      if (isEnum) tlGpEnumRerender(box, enumParsed || tlParseEnumToken(directive));
+      else if (isBreakdown) tlGpBreakdownRerender(box, whereQ || '');
+      else if (isWhere) tlGpWhereuseRerender(box, whereQ || '');
       else { tlApplyGpParams(box, tlCollectGpTempParams(box)); tlGpDrawerSync(box); }
       // 派发 change 复用委托链：写回缓存＋抽屉/执行文字同步。
       const EventCtor = doc && doc.defaultView && doc.defaultView.Event;
@@ -4315,7 +4359,7 @@
     }
     function tlGpDirectiveReplaceInNotes(notes, oldDir, newDir, ordinal) {
       if (ordinal < 0 || !oldDir || !newDir) return null;
-      const re = /\{(?:include|whereuse|list|pmenu)\b[^\}]*\}/gi;
+      const re = /\{(?:include|whereuse|list|pmenu|enum|breakdown)\b[^\}]*\}/gi;
       const want = tlGpDirectiveNorm(oldDir);
       let seen = -1;
       let replaced = false;
@@ -4364,7 +4408,12 @@
         if (showToast) showToast('写入失败：' + ((err && err.message) || err), 'danger');
         return false;
       }
-      if (ok && showToast) showToast('设定已写回文本并存档');
+      if (ok) {
+        // ★ 写回成功后同步抽屉两栏：否则「文本中的指令」仍是旧值，用户会以为保存没作用。
+        if (dirEl) dirEl.textContent = newDir;
+        tlGpDrawerSync(box);
+        if (showToast) showToast('设定已写回文本并存档');
+      }
       return ok;
     }
     // 把 include 索引对应的已渲染正文随 HTML 下发：便利贴窗没有主窗的内存 index，
@@ -4596,12 +4645,34 @@
         if (nameCtrl) nameCtrl.value = chosen;
         if (chosen) tlGpDrawerApplyName(box, chosen);
       }
+      // ★ breakdown 的输入框是 TERM 本体：换词要重算关系树，⛔不能落进 gp-name-list-box 的 pattern 过滤。
+      if (box.classList && box.classList.contains('gp-breakdown-box')) {
+        if ('term' in p) {
+          const q = String(p.term == null ? '' : p.term).trim();
+          if (q !== String(box.getAttribute('data-gp-breakdown') || '').trim()) tlGpBreakdownRerender(box, q);
+        }
+        return;
+      }
       // ★ whereuse 的输入框是查询词本体（TERM／NAME）：换词要重跑搜索，⛔不能落进 gp-name-list-box 的 pattern 过滤。
       if (box.classList && box.classList.contains('gp-whereuse-box')) {
-        if ('term' in p || 'name' in p) {
-          const term = String(('name' in p ? p.name : p.term) == null ? '' : ('name' in p ? p.name : p.term)).trim();
+        if ('term' in p || 'name' in p || 'text' in p) {
+          const raw = 'name' in p ? p.name : ('text' in p ? p.text : p.term);
+          const term = String(raw == null ? '' : raw).trim();
           const old = String(box.getAttribute('data-gp-whereuse') || '').trim();
           if (term !== old) tlGpWhereuseRerender(box, term);
+        }
+        return;
+      }
+      // ★ enum 框同时带 gp-pmenu-box：layout/action 变化必须重造菜单结构，⛔不能落进 pattern 过滤。
+      if (box.classList && box.classList.contains('gp-enum-box')) {
+        if ('layout' in p || 'action' in p) {
+          let specs = [];
+          try { specs = JSON.parse(String(box.getAttribute('data-gp-enum-items') || '[]')); } catch (_) { specs = []; }
+          tlGpEnumRerender(box, {
+            items: Array.isArray(specs) ? specs : [],
+            layout: String('layout' in p ? p.layout : (box.getAttribute('data-gp-enum-layout') || 'vertical')),
+            action: String('action' in p ? p.action : (box.getAttribute('data-gp-enum-action') || 'show'))
+          });
         }
         return;
       }
@@ -4688,8 +4759,10 @@
       const hasWhereuse = TL_WHEREUSE_RE_ANY.test(srcText);
       const hasWhereuseName = TL_WHEREUSE_NAME_RE_ANY.test(srcText);
       const hasWhereuseText = TL_WHEREUSE_TEXT_RE_ANY.test(srcText);
+      const hasBreakdown = TL_BREAKDOWN_RE_ANY.test(srcText);
       const hasLocate = TL_LOCATE_RE_ANY.test(srcText);
-      if (!hasList && !hasPmenu && !hasTermList && !hasWhereuse && !hasWhereuseName && !hasWhereuseText && !hasLocate && !/\{include\s+(?:name|TERM|picture)\s*=/i.test(srcText)) {
+      const hasEnum = TL_ENUM_RE_ANY.test(srcText);
+      if (!hasList && !hasPmenu && !hasEnum && !hasTermList && !hasWhereuse && !hasWhereuseName && !hasWhereuseText && !hasBreakdown && !hasLocate && !/\{include\s+(?:name|TERM|picture)\s*=/i.test(srcText)) {
         return renderMarkdown(tlRenderNameRefs(tlRenderTermDefs(tlRenderNoteMarkersLines(text))));
       }
       // ⚠️ 占位符必须是普通 ASCII：真实 renderMarkdown 的后处理会剥离 NUL(\u0000) 控制字符，
@@ -4719,6 +4792,13 @@
           return tok;
         });
       }
+      if (hasEnum) {
+        prepared = tlExpandGpEnums(prepared, (parsed, items, directive, showDirective, folded, srcLine) => {
+          const tok = '%%TLENUM_' + (seq++) + '_ZZ%%';
+          ph.set(tok, { parsed, items, directive, showDirective, folded, srcLine, isEnum: true });
+          return tok;
+        }, 0);
+      }
       if (hasTermList) {
         prepared = tlExpandGpTermLists(prepared, (list, showCount, directive, folded, pattern, showDirective, onlyFenced) => {
           const tok = '%%TLTERM_' + (seq++) + '_ZZ%%';
@@ -4747,6 +4827,13 @@
           return tok;
         });
       }
+      if (hasBreakdown) {
+        prepared = tlExpandGpBreakdown(prepared, (tree, directive, showCount, folded, showDirective) => {
+          const tok = '%%TLBRK_' + (seq++) + '_ZZ%%';
+          ph.set(tok, { tree, directive, showCount, folded, showDirective, isBreakdown: true });
+          return tok;
+        });
+      }
       if (hasLocate) {
         prepared = tlExpandGpLocates(prepared, (p) => {
           const tok = '%%GPLOC_' + (seq++) + '_ZZ%%';
@@ -4758,10 +4845,12 @@
       const whereuseHits = {};
       ph.forEach((v, tok) => {
         const box = v.isLocate ? tlGpLocateChipHtml(v)
+          : v.isBreakdown ? tlGpBreakdownBoxHtml(v.tree, v.directive, v.showCount, v.folded, v.showDirective)
           : v.isWhereuseText ? tlGpWhereuseBoxHtml(v.text, v.hits, v.showCount, v.directive, v.folded, v.showDirective, v.boxNo, 'TEXT')
           : v.isWhereuseName ? tlGpWhereuseBoxHtml(v.name, v.hits, v.showCount, v.directive, v.folded, v.showDirective, v.boxNo, 'NAME')
           : v.isWhereuse ? tlGpWhereuseBoxHtml(v.term, v.hits, v.showCount, v.directive, v.folded, v.showDirective, v.boxNo)
           : v.isPmenu ? tlGpPmenuBoxHtml(v.items, v.directive, v.folded, v.pattern, v.kind, v.showDirective)
+          : v.isEnum ? tlGpEnumBoxHtml(v.parsed, v.items, v.directive, v.showDirective, v.folded, v.srcLine)
           : v.isTermList ? tlGpTermListBoxHtml(v.list, v.showCount, v.directive, v.folded, v.pattern, v.showDirective, v.onlyFenced)
           : v.isList ? tlGpNameListBoxHtml(v.list, v.showCount, v.directive, v.folded, v.pattern, v.showDirective)
           : tlGpIncludeBoxHtml(v.raw, v.nm, v.showLabel, v.directive, v.showDirective, v.kind, v.folded, index, v.missing);
@@ -4781,8 +4870,10 @@
       const hasWhereuse = TL_WHEREUSE_RE_ANY.test(String(line));
       const hasWhereuseName = TL_WHEREUSE_NAME_RE_ANY.test(String(line));
       const hasWhereuseText = TL_WHEREUSE_TEXT_RE_ANY.test(String(line));
+      const hasBreakdown = TL_BREAKDOWN_RE_ANY.test(String(line));
       const hasLocate = TL_LOCATE_RE_ANY.test(String(line));
-      if (!hasList && !hasPmenu && !hasTermList && !hasWhereuse && !hasWhereuseName && !hasWhereuseText && !hasLocate && !/\{include\s/.test(String(line))) {
+      const hasEnum = TL_ENUM_RE_ANY.test(String(line));
+      if (!hasList && !hasPmenu && !hasEnum && !hasTermList && !hasWhereuse && !hasWhereuseName && !hasWhereuseText && !hasBreakdown && !hasLocate && !/\{include\s/.test(String(line))) {
         return tlTaskLineHtml(line, uid, i, forceEditable, seqOpts);
       }
       let seq = 0;
@@ -4809,6 +4900,13 @@
           return tok;
         });
       }
+      if (hasEnum) {
+        prepared = tlExpandGpEnums(prepared, (parsed, items, directive, showDirective, folded, srcLine) => {
+          const tok = '%%TLENUM_' + (seq++) + '_ZZ%%';
+          ph.set(tok, { parsed, items, directive, showDirective, folded, srcLine, isEnum: true });
+          return tok;
+        }, i);
+      }
       if (hasTermList) {
         prepared = tlExpandGpTermLists(prepared, (list, showCount, directive, folded, pattern, showDirective, onlyFenced) => {
           const tok = '%%TLTERM_' + (seq++) + '_ZZ%%';
@@ -4837,6 +4935,13 @@
           return tok;
         });
       }
+      if (hasBreakdown) {
+        prepared = tlExpandGpBreakdown(prepared, (tree, directive, showCount, folded, showDirective) => {
+          const tok = '%%TLBRK_' + (seq++) + '_ZZ%%';
+          ph.set(tok, { tree, directive, showCount, folded, showDirective, isBreakdown: true });
+          return tok;
+        });
+      }
       if (hasLocate) {
         prepared = tlExpandGpLocates(prepared, (p) => {
           const tok = '%%GPLOC_' + (seq++) + '_ZZ%%';
@@ -4848,10 +4953,12 @@
       const whereuseHits = {};
       ph.forEach((v, tok) => {
         const box = v.isLocate ? tlGpLocateChipHtml(v)
+          : v.isBreakdown ? tlGpBreakdownBoxHtml(v.tree, v.directive, v.showCount, v.folded, v.showDirective)
           : v.isWhereuseText ? tlGpWhereuseBoxHtml(v.text, v.hits, v.showCount, v.directive, v.folded, v.showDirective, v.boxNo, 'TEXT')
           : v.isWhereuseName ? tlGpWhereuseBoxHtml(v.name, v.hits, v.showCount, v.directive, v.folded, v.showDirective, v.boxNo, 'NAME')
           : v.isWhereuse ? tlGpWhereuseBoxHtml(v.term, v.hits, v.showCount, v.directive, v.folded, v.showDirective, v.boxNo)
           : v.isPmenu ? tlGpPmenuBoxHtml(v.items, v.directive, v.folded, v.pattern, v.kind, v.showDirective)
+          : v.isEnum ? tlGpEnumBoxHtml(v.parsed, v.items, v.directive, v.showDirective, v.folded, v.srcLine)
           : v.isTermList ? tlGpTermListBoxHtml(v.list, v.showCount, v.directive, v.folded, v.pattern, v.showDirective, v.onlyFenced)
           : v.isList ? tlGpNameListBoxHtml(v.list, v.showCount, v.directive, v.folded, v.pattern, v.showDirective)
           : tlGpIncludeBoxHtml(v.raw, v.nm, v.showLabel, v.directive, v.showDirective, v.kind, v.folded, index, v.missing);
@@ -5232,7 +5339,10 @@
             if (!box || !name) return;
             e.preventDefault();
             e.stopPropagation();
-            const isTerm = box.getAttribute('data-gp-pmenu-kind') === 'TERM';
+            // ★ 与便利贴窗同口径：enum 的种类在按钮 data-nav-kind，pmenu 的种类在结果框 data-gp-pmenu-kind。
+            const navKind = String(btn.getAttribute('data-gp-pmenu-kind') || btn.getAttribute('data-nav-kind') ||
+              (box && box.getAttribute('data-gp-pmenu-kind') || ''));
+            const isTerm = navKind.toUpperCase() === 'TERM';
             const evCard = typeof btn.closest === 'function' ? btn.closest('.ev-item') : null;
             const uid = (evCard && evCard.getAttribute('data-uid')) ||
               (btn.closest('[data-uid]') && btn.closest('[data-uid]').getAttribute('data-uid')) || '';
@@ -5278,6 +5388,208 @@
       });
     }
     tlGpPmenuInstall();
+    // ========== 🆕 2026-12-04：{enum TERM="X",NAME="Y" …} 主动列举选单 ==========
+    // 语义：与 {pmenu} 共用「候选池 + 结果框 + 委托」，差别在 pmenu 靠 pattern 检索围栏生成选单，
+    //   enum 则按指令里主动列举的顺序成项。TERM 项取 tlCollectGpPmenuItems('','TERM',true)（含术语资讯），
+    //   NAME 项取 ('','NAME',true)（具名围栏正文）；⛔不再自己扫一遍行程。
+    // 参数：layout=vertical|horizontal（默认 vertical）；action=show|jump（默认 show）；
+    //   showDirective/folded 沿用全项目口径。
+    const TL_ENUM_RE_ANY = /\{enum\b[^}]*\}/i;
+    const TL_ENUM_RE_ONE = /\{enum\b[^}]*\}/gi;
+    function tlParseEnumToken(token) {
+      const s = String(token == null ? '' : token);
+      const items = [];
+      const re = /\b(TERM|NAME)\s*=\s*(?:"([^"]*)"|'([^']*)'|“([^”]*)”|‘([^’]*)’|([^,\s}]+))/gi;
+      let m;
+      while ((m = re.exec(s)) !== null) {
+        const raw = [m[2], m[3], m[4], m[5], m[6]].find((x) => x != null);
+        const nm = String(raw == null ? '' : raw).trim();
+        if (nm) items.push({ kind: m[1].toUpperCase(), name: nm });
+      }
+      const read = (key) => {
+        const mm = s.match(new RegExp('(?:^|[\\s,])' + key + '\\s*=\\s*(?:"([^"]*)"|\'([^\']*)\'|([^\\s,}]+))', 'i'));
+        if (!mm) return '';
+        return String([mm[1], mm[2], mm[3]].find((x) => x != null) || '').trim();
+      };
+      const bool = (key, dflt) => {
+        const v = read(key).toLowerCase();
+        if (!v) return dflt;
+        return v === 'true' || v === 'on' || v === '1' || v === 'yes';
+      };
+      const lv = read('layout').toLowerCase();
+      const av = read('action').toLowerCase();
+      return {
+        items: items,
+        layout: (lv === 'horizontal' || lv === 'h') ? 'horizontal' : 'vertical',
+        action: (av === 'jump' || av === 'locate') ? 'jump' : 'show',
+        showCount: bool('showCount', false),
+        folded: bool('folded', false),
+        showDirective: read('showDirective') ? bool('showDirective', true) : null
+      };
+    }
+    function tlBuildEnumItems(parsed) {
+      const list = (parsed && Array.isArray(parsed.items)) ? parsed.items : [];
+      const pools = {
+        TERM: (typeof tlCollectGpPmenuItems === 'function') ? tlCollectGpPmenuItems('', 'TERM', true) : [],
+        NAME: (typeof tlCollectGpPmenuItems === 'function') ? tlCollectGpPmenuItems('', 'NAME', true) : []
+      };
+      const maps = {};
+      Object.keys(pools).forEach((k) => {
+        maps[k] = new Map();
+        (Array.isArray(pools[k]) ? pools[k] : []).forEach((it) => {
+          const nm = String((it && it.name) || '').trim().toLowerCase();
+          if (nm && !maps[k].has(nm)) maps[k].set(nm, it);
+        });
+      });
+      return list.map((spec) => {
+        const kind = String(spec.kind || 'NAME').toUpperCase();
+        const name = String(spec.name || '').trim();
+        const hit = (maps[kind] || maps.NAME).get(name.toLowerCase());
+        const found = !!hit;
+        const hasFence = !!(hit && hit.hasFence);
+        const body = found
+          ? String((hit && hit.body) || '')
+          : '找不到' + (kind === 'TERM' ? '术语「' : '具名围栏「') + tlEscapeHtml(name) + '」对应的内容。';
+        return { kind: kind, name: name, body: body, hasFence: hasFence, found: found, hasNav: found && (kind === 'NAME' || hasFence) };
+      });
+    }
+    function tlEnumBodyHtml(items, layout, action) {
+      const arr = Array.isArray(items) ? items : [];
+      const attr = (it) => {
+        const html = tlRenderGpBodyHtml(it.body);
+        const nav = it.hasNav ? ' data-nav-name="' + tlEscapeHtml(it.name) + '"' : '';
+        return ' data-content="' + tlEscapeHtml(html) + '" data-item-name="' + tlEscapeHtml(it.name) + '"' +
+          ' data-nav-kind="' + tlEscapeHtml(it.kind) + '"' + nav;
+      };
+      const label = (it) => (it.kind === 'TERM' ? '\u{1F4D6} ' : '') + '{ } ' + tlEscapeHtml(it.name);
+      const chipLabel = (it) => (it.kind === 'TERM' ? '\u{1F4D6} ' : '') + '<span class="gp-brace-mark">{ }</span>' + tlEscapeHtml(it.name);
+      // 隐藏的「定位」按钮恒输出（三端同口径）：横式 chips 也要有，否则 action=jump 点选无反应。
+      const navBtn = '<button type="button" class="gp-pmenu-nav-btn gp-enum-nav-btn" hidden title="跳转到该内容位置">定位</button>';
+      let menu;
+      if (layout === 'horizontal') {
+        menu = '<div class="gp-enum-chips">' + arr.map((it) =>
+          '<button type="button" class="gp-enum-chip' + (it.hasNav ? '' : ' is-missing') + '"' + attr(it) + '>' + chipLabel(it) + '</button>'
+        ).join('') + '</div>' + navBtn;
+      } else {
+        menu = '<div class="gp-pmenu-nav-row"><select class="gp-pmenu-select gp-enum-select" aria-label="选择枚举项目">' +
+          '<option value="">请选择…</option>' + arr.map((it, i) =>
+            '<option value="' + i + '"' + attr(it) + '>' + label(it) + '</option>').join('') + '</select>' + navBtn + '</div>';
+      }
+      const content = action === 'show'
+        ? '<div class="gp-pmenu-content">选择上方菜单项目以显示内容</div>' : '';
+      return menu + content;
+    }
+    function tlGpEnumBoxHtml(parsed, items, directive, showDirective, folded, srcLine) {
+      const showDir = showDirective !== false;
+      const layout = (parsed && parsed.layout) || 'vertical';
+      const action = (parsed && parsed.action) || 'show';
+      const spec = JSON.stringify((parsed && parsed.items) || []).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+      const badge = '<span class="gp-include-badge is-name" title="主动列举选单"><span class="gp-brace-mark">{ }</span></span>';
+      const foldAttr = folded === true ? ' checked data-gp-fold-default="1"'
+        : folded === false ? ' data-gp-fold-default="0"' : '';
+      const fold = '<label class="gp-include-fold" title="折叠/展开内容"><input type="checkbox" class="gp-include-fold-cb"' + foldAttr + '><span class="gp-include-fold-ico">\u25BE</span></label>';
+      const legend = '<legend class="gp-include-label">' + fold + badge + '枚举选单 <span class="gp-name-list-total">' + ((items || []).length) + '</span></legend>';
+      const dirHtml = '<div class="gp-include-directive"' + (showDir ? '' : ' hidden') + '>' + tlEscapeHtml(directive || '') + '</div>' + tlGpExecDirectiveHtml(showDir);
+      const filterBar = '<div class="gp-list-filter-bar">' +
+        '<label class="gp-temp-name"><span>排列</span><select data-gp-temp-param="layout"><option value="vertical"' + (layout === 'vertical' ? ' selected' : '') + '>直式</option><option value="horizontal"' + (layout === 'horizontal' ? ' selected' : '') + '>横式</option></select></label>' +
+        '<label class="gp-temp-name"><span>点选</span><select data-gp-temp-param="action"><option value="show"' + (action === 'show' ? ' selected' : '') + '>输出结果</option><option value="jump"' + (action === 'jump' ? ' selected' : '') + '>跳转定位</option></select></label>' +
+        tlGpTempToggle('showDirective', '显示指令', showDir, '临时切换 showDirective') +
+        tlGpTempToggle('folded', '折叠', !!folded, '临时切换 folded（与折叠箭头同步）') +
+        '<span class="gp-list-filter-count">' + ((items || []).length) + '/' + ((items || []).length) + '</span></div>';
+      return '<fieldset class="gp-include-box gp-pmenu-box gp-enum-box" data-gp-enum="1" data-gp-enum-layout="' + tlEscapeHtml(layout) +
+        '" data-gp-enum-action="' + tlEscapeHtml(action) + '" data-gp-enum-items="' + spec + '"' +
+        (Number.isFinite(+srcLine) ? ' data-gp-src-line="' + (+srcLine) + '"' : '') + '>' + legend + dirHtml +
+        tlGpDrawerHtml(filterBar) + '<div class="gp-include-body">' + tlEnumBodyHtml(items, layout, action) + '</div></fieldset>';
+    }
+    function tlGpEnumRerender(box, parsed) {
+      if (!box) return;
+      const items = tlBuildEnumItems(parsed);
+      const layout = parsed.layout || 'vertical';
+      const action = parsed.action || 'show';
+      box.setAttribute('data-gp-enum-layout', layout);
+      box.setAttribute('data-gp-enum-action', action);
+      const body = box.querySelector ? box.querySelector('.gp-include-body') : null;
+      if (body) body.innerHTML = tlEnumBodyHtml(items, layout, action);
+      const cnt = box.querySelector ? box.querySelector('.gp-list-filter-count') : null;
+      if (cnt) cnt.textContent = items.length + '/' + items.length;
+      const total = box.querySelector ? box.querySelector('.gp-name-list-total') : null;
+      if (total) total.textContent = String(items.length);
+      tlGpDrawerSync(box);
+    }
+    function tlEnumJump(box, kind, name, ref) {
+      const k = String(kind || 'NAME').toUpperCase();
+      if (!name) return;
+      const evCard = ref && ref.closest ? (ref.closest('.ev-item') || ref.closest('[data-uid]')) : null;
+      const uid = (evCard && evCard.getAttribute('data-uid')) || '';
+      const titleEl = evCard && evCard.querySelector ? evCard.querySelector('.ev-title') : null;
+      const label = '主窗' + (titleEl && titleEl.textContent.trim() ? '「' + titleEl.textContent.trim().slice(0, 24) + '」' : '');
+      tlGpReturnPrepare('main', '', 0, { label: label, uid: uid, localUnit: ref ? tlRefLocalUnit(ref) : null, locate: ref ? tlLocateFromRef(ref) : null });
+      if (k === 'TERM') tlJumpToGpTerm(name); else tlJumpToGpName(name);
+    }
+    function tlGpEnumInstall() {
+      if (typeof window !== 'undefined' && !window.__tlEnumNavBound) {
+        window.__tlEnumNavBound = true;
+        document.addEventListener('click', (e) => {
+          const btn = e.target && e.target.closest && e.target.closest('.gp-enum-nav-btn');
+          if (!btn || btn.hidden) return;
+          const box = btn.closest('.gp-enum-box');
+          const name = String(btn.getAttribute('data-nav-name') || '').trim();
+          if (!box || !name) return;
+          e.preventDefault(); e.stopPropagation();
+          tlEnumJump(box, btn.getAttribute('data-nav-kind'), name, btn);
+        });
+      }
+      if (typeof window !== 'undefined' && window.__tlEnumBound) return;
+      if (typeof window !== 'undefined') window.__tlEnumBound = true;
+      if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
+      const apply = (box, ref) => {
+        if (!box || !ref) return;
+        const action = String(box.getAttribute('data-gp-enum-action') || 'show');
+        const name = String(ref.getAttribute('data-nav-name') || '').trim();
+        const kind = String(ref.getAttribute('data-nav-kind') || 'NAME');
+        if (action === 'jump') {
+          if (name) tlEnumJump(box, kind, name, ref);
+          return;
+        }
+        const out = box.querySelector ? box.querySelector('.gp-pmenu-content') : null;
+        if (out) out.innerHTML = String(ref.getAttribute('data-content') || '选择上方菜单项目以显示内容');
+        const navBtn = box.querySelector ? box.querySelector('.gp-enum-nav-btn') : null;
+        if (navBtn) {
+          navBtn.hidden = !name;
+          if (name) {
+            navBtn.setAttribute('data-nav-name', name);
+            navBtn.setAttribute('data-nav-kind', kind);
+          } else {
+            navBtn.removeAttribute('data-nav-name');
+            navBtn.removeAttribute('data-nav-kind');
+          }
+        }
+      };
+      document.addEventListener('change', (e) => {
+        const sel = e.target && e.target.classList && e.target.classList.contains('gp-enum-select') ? e.target : null;
+        if (!sel) return;
+        const box = sel.closest ? sel.closest('.gp-enum-box') : null;
+        const opt = sel.selectedOptions && sel.selectedOptions[0];
+        if (box && opt && opt.value) apply(box, opt);
+      });
+      document.addEventListener('click', (e) => {
+        const chip = e.target && e.target.closest && e.target.closest('.gp-enum-chip');
+        if (!chip) return;
+        const box = chip.closest ? chip.closest('.gp-enum-box') : null;
+        if (box) { e.preventDefault(); e.stopPropagation(); apply(box, chip); }
+      });
+    }
+    tlGpEnumInstall();
+    function tlExpandGpEnums(text, renderInsert, baseLine) {
+      const src = String(text == null ? '' : text);
+      if (!TL_ENUM_RE_ANY.test(src)) return src;
+      const base = Number.isFinite(+baseLine) ? +baseLine : 0;
+      return src.replace(TL_ENUM_RE_ONE, (m, offset) => {
+        const p = tlParseEnumToken(m);
+        const srcLine = base + src.slice(0, offset).split('\n').length - 1;
+        return renderInsert(p, tlBuildEnumItems(p), m, p.showDirective, p.folded, srcLine);
+      });
+    }
     // ========== 🆕 2026-11-21：{list TERM} 列出全部术语（与 {list NAME} 同口径） ==========
     // 语法：{list TERM showCount=true folded=false}／{list TERM="*关键字*" ...}。
     //   ★ 数据源＝tlCollectTerms()（[[term:释义:领域]] 与围栏 TERM= 都已合并计数），
@@ -5616,7 +5928,8 @@
           if (!o.hits) o = { hits: o, corpus: [] };
           if (!o.hits[boxNo]) return;
           o.hits[boxNo] = hits;
-          el.setAttribute('data-gp-whereuse-hits', tlGpWhereuseJson(o));
+          // ★ setAttribute 不要再套 tlGpWhereuseJson：属性值会被 DOM 原样读回，实体转义会让 JSON.parse 失败并丢掉 corpus。
+          el.setAttribute('data-gp-whereuse-hits', JSON.stringify(o));
         } catch (_) {}
       });
     }
@@ -5638,6 +5951,173 @@
       if (total) total.textContent = String(hits.length);
       tlGpWhereusePayloadUpdate(box, hits);
       tlGpDrawerSync(box);
+    }
+    // ========== 🆕 2026-12-04：{BREAKDOWN TERM="..."} 术语关系树 ==========
+    // 语义：以 TERM 第 5 栏「父阶」为边，向上追祖先、向下递归子孙，树形展示。
+    //   数据源＝tlCollectTerms()（与术语表/{list TERM} 同口径，绝不再扫一遍行程）。
+    //   节点胶囊沿用 {list TERM} 的 .tl-term-cap + data-gp-term-nav → 现有点击定位委托直接生效。
+    const TL_BREAKDOWN_RE_ANY = /\{breakdown\s+TERM\b[^}]*\}/i;
+    const TL_BREAKDOWN_RE_ONE = /\{breakdown\s+TERM\b[^}]*\}/gi;
+    const TL_BREAKDOWN_MAX_DEPTH = 8;   // 与 {include} 深度上限同口径，兼作环guard
+    function tlParseBreakdownToken(token) {
+      const s = String(token == null ? '' : token);
+      const term = tlWhereuseCleanTerm(tlWhereuseReadTerm(s));
+      const readBool = (key) => {
+        const m = s.match(new RegExp('(?:^|\\s)' + key + '\\s*=\\s*(?:"([^"\\n]*)"|\'([^\'\\n]*)\'|([^\\s}]+))', 'i'));
+        let v = '';
+        if (m) { for (let i = 1; i < m.length; i++) if (m[i] != null) { v = String(m[i]).trim(); break; } }
+        v = v.toLowerCase();
+        return v === 'true' || v === 'on' || v === '1' || v === 'yes';
+      };
+      const sd = s.match(/\bshowDirective\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s}]+))/i);
+      let showDirective = null;
+      if (sd) {
+        let v = '';
+        for (let i = 1; i < sd.length; i++) if (sd[i] != null) { v = String(sd[i]).trim().toLowerCase(); break; }
+        showDirective = v === 'true' || v === 'on' || v === '1' || v === 'yes';
+      }
+      return { term: term, showCount: readBool('showCount'), folded: readBool('folded'), showDirective: showDirective };
+    }
+    function tlBreakdownTermMap() {
+      const map = new Map();
+      (typeof tlCollectTerms === 'function' ? tlCollectTerms() : []).forEach((t) => {
+        const nm = String((t && t.term) || '').trim();
+        if (nm) map.set(nm.toLowerCase(), t);
+      });
+      return map;
+    }
+    function tlBuildTermBreakdown(term) {
+      const q = String(term == null ? '' : term).trim();
+      const key = q.toLowerCase();
+      const map = tlBreakdownTermMap();
+      const self = map.get(key) || null;
+      const nodeOf = (t) => ({
+        term: String((t && t.term) || ''), def: String((t && t.def) || ''),
+        domain: String((t && t.domain) || ''), release: String((t && t.release) || ''),
+        parent: String((t && t.parent) || ''), count: Math.max(0, +((t && t.count) || 0) || 0),
+        hasFence: !!(t && t.hasFence), fenceDesc: String((t && t.fenceDesc) || '')
+      });
+      const seen = new Set([key]);
+      const ancestors = [];
+      if (self) {
+        let cur = self;
+        for (let i = 0; i < TL_BREAKDOWN_MAX_DEPTH; i++) {
+          const p = String(cur.parent || '').trim();
+          if (!p) break;
+          const pk = p.toLowerCase();
+          if (seen.has(pk)) break;
+          seen.add(pk);
+          const pt = map.get(pk);
+          ancestors.unshift(nodeOf(pt || { term: p }));
+          if (!pt) break;
+          cur = pt;
+        }
+      }
+      const sortNodes = (arr) => {
+        const ascii = (s) => /^[0-9A-Za-z]/.test(s);
+        return arr.sort((a, b) => {
+          const aa = ascii(a.node.term), bb = ascii(b.node.term);
+          if (aa !== bb) return aa ? -1 : 1;
+          return a.node.term.localeCompare(b.node.term, aa ? 'en' : 'zh-Hans-CN');
+        });
+      };
+      const childrenOf = (k, depth, path) => {
+        if (depth >= TL_BREAKDOWN_MAX_DEPTH) return [];
+        const out = [];
+        map.forEach((t, tk) => {
+          if (String(t.parent || '').trim().toLowerCase() !== k) return;
+          if (path.has(tk)) return;
+          const nextPath = new Set(path); nextPath.add(tk);
+          out.push({ node: nodeOf(t), children: childrenOf(tk, depth + 1, nextPath) });
+        });
+        return sortNodes(out);
+      };
+      return { term: q, found: !!self, self: self ? nodeOf(self) : null, ancestors: ancestors, children: childrenOf(key, 0, seen) };
+    }
+    function tlBreakdownCapHtml(n) {
+      const brace = n.hasFence ? '<span class="gp-brace-mark" title="有围栏详细说明">{ }</span> ' : '';
+      const nav = n.hasFence ? ' data-gp-term-nav="' + tlEscapeHtml(n.term) + '"' : '';
+      const parts = [n.def, n.domain ? '领域：' + n.domain : '', n.release ? '发行：' + n.release : '',
+        n.fenceDesc ? '围栏说明：' + n.fenceDesc.slice(0, 160) : ''].filter(Boolean);
+      const tip = parts.length ? ' title="' + tlEscapeHtml(parts.join('\n')) + '"' : '';
+      return '<span class="tl-term"><span class="tl-term-cap" data-term="' + tlEscapeHtml(n.term) + '"' + nav + tip + '>📖 ' + brace + tlEscapeHtml(n.term) +
+        (n.domain ? '<span class="tl-term-domain">' + tlEscapeHtml(n.domain) + '</span>' : '') +
+        (n.release ? '<span class="tl-term-release">' + tlEscapeHtml(n.release) + '</span>' : '') +
+        '</span></span>';
+    }
+    function tlBreakdownTreeHtml(tree, showCount) {
+      const t = tree || {};
+      const lineHtml = (n, glyph, cls) => {
+        const cnt = '<span class="gp-name-list-count"' + (showCount ? '' : ' hidden') + '>×' + (+n.count || 0) + '</span>';
+        const def = n.def ? '<span class="gp-breakdown-def">' + tlEscapeHtml(n.def) + '</span>'
+          : '<span class="gp-breakdown-def is-empty">（无释义）</span>';
+        const fence = n.fenceDesc ? '<span class="gp-breakdown-fence">{ } ' + tlEscapeHtml(n.fenceDesc.slice(0, 120)) + '</span>' : '';
+        return '<span class="gp-breakdown-line ' + cls + '"><span class="gp-breakdown-glyph">' + glyph + '</span>' +
+          tlBreakdownCapHtml(n) + def + cnt + fence + '</span>';
+      };
+      const branchHtml = (node, depth) => {
+        if (!node || !node.node) return '';
+        const kids = (node.children || []).map((c) => branchHtml(c, depth + 1)).join('');
+        return '<li class="gp-breakdown-node" data-term="' + tlEscapeHtml(node.node.term) + '">' +
+          lineHtml(node.node, depth <= 0 ? '└─' : '  └─', 'is-child') +
+          (kids ? '<ul class="gp-breakdown-tree gp-breakdown-children">' + kids + '</ul>' : '') + '</li>';
+      };
+      if (!t.found) {
+        return '<div class="gp-include-missing" role="status">找不到 TERM「' + tlEscapeHtml(t.term || '') +
+          '」的定义。语法：<code>[[术语:释义:领域:发行:父阶]]</code>；父阶写在第 5 栏。</div>';
+      }
+      const anc = (t.ancestors || []).map((n) => '<li class="gp-breakdown-node is-ancestor" data-term="' +
+        tlEscapeHtml(n.term) + '">' + lineHtml(n, '⬆', 'is-ancestor') + '</li>').join('');
+      const kids = (t.children || []).map((c) => branchHtml(c, 0)).join('');
+      let total = 1 + (t.ancestors || []).length + (t.children || []).length;
+      return '<ul class="gp-breakdown-tree">' +
+        (anc ? '<li class="gp-breakdown-group-label">⬆ 父链</li>' + anc : '') +
+        '<li class="gp-breakdown-node is-root" data-term="' + tlEscapeHtml(t.self.term) + '">' +
+          lineHtml(t.self, '🌳', 'is-root') +
+          (kids ? '<ul class="gp-breakdown-tree gp-breakdown-children">' + kids + '</ul>' : '') + '</li>' +
+        (kids ? '' : '<li class="gp-breakdown-empty">「' + tlEscapeHtml(t.self.term) + '」目前没有子节点（没有任何术语把第 5 栏写成它）。</li>') +
+        '</ul>';
+    }
+    function tlGpBreakdownBoxHtml(tree, directive, showCount, folded, showDirective) {
+      const showDir = showDirective !== false;
+      const t = tree || {};
+      const total = (t.ancestors || []).length + 1 + (t.children || []).length;
+      const filterBar = '<div class="gp-list-filter-bar"><input type="text" class="gp-list-filter-input" data-gp-temp-param="term" aria-label="临时更换 TERM 重算关系树（不写入文件）" placeholder="输入 TERM 重算关系树（不写入文件）" value="' + tlEscapeHtml(t.term || '') + '">' +
+        tlGpTempToggle('showCount', '显示数量', !!showCount, '临时切换 showCount') +
+        tlGpTempToggle('showDirective', '显示指令', showDir, '临时切换 showDirective') +
+        tlGpTempToggle('folded', '折叠', !!folded, '临时切换 folded（与折叠箭头同步）') +
+        '<span class="gp-list-filter-count">' + total + '/' + total + '</span></div>';
+      const foldAttr = folded === true ? ' checked data-gp-fold-default="1"'
+        : folded === false ? ' data-gp-fold-default="0"' : '';
+      const fold = '<label class="gp-include-fold" title="折叠/展开内容"><input type="checkbox" class="gp-include-fold-cb"' + foldAttr + '><span class="gp-include-fold-ico">\u25BE</span></label>';
+      const legend = '<legend class="gp-include-label">' + fold +
+        '<span class="gp-include-badge is-term" title="术语关系树（父阶双向递归）">\u{1F4D6}</span>术语关系树 <span class="gp-name-list-total"' + (showCount ? '' : ' hidden') + '>' + total + '</span></legend>';
+      const dirHtml = '<div class="gp-include-directive"' + (showDir ? '' : ' hidden') + '>' + tlEscapeHtml(directive || '') + '</div>' + tlGpExecDirectiveHtml(showDir);
+      return '<fieldset class="gp-include-box gp-name-list-box gp-breakdown-box" data-gp-breakdown="' + tlEscapeHtml(t.term || '') + '">' +
+        legend + dirHtml + tlGpDrawerHtml(filterBar) + '<div class="gp-include-body">' + tlBreakdownTreeHtml(t, showCount) + '</div></fieldset>';
+    }
+    function tlGpBreakdownRerender(box, term) {
+      if (!box) return;
+      const q = String(term == null ? '' : term).trim();
+      const tree = tlBuildTermBreakdown(q);
+      box.setAttribute('data-gp-breakdown', q);
+      const body = box.querySelector ? box.querySelector('.gp-include-body') : null;
+      const showCount = tlGpDrawerBool(box, 'showCount');
+      if (body) body.innerHTML = tlBreakdownTreeHtml(tree, showCount);
+      const total = (tree.ancestors || []).length + 1 + (tree.children || []).length;
+      const cnt = box.querySelector ? box.querySelector('.gp-list-filter-count') : null;
+      if (cnt) cnt.textContent = total + '/' + total;
+      const sum = box.querySelector ? box.querySelector('.gp-name-list-total') : null;
+      if (sum) sum.textContent = String(total);
+      tlGpDrawerSync(box);
+    }
+    function tlExpandGpBreakdown(text, renderInsert) {
+      const src = String(text == null ? '' : text);
+      if (!TL_BREAKDOWN_RE_ANY.test(src)) return src;
+      return src.replace(TL_BREAKDOWN_RE_ONE, (m) => {
+        const p = tlParseBreakdownToken(m);
+        return renderInsert(tlBuildTermBreakdown(p.term), tlWhereuseCleanDirective(m, p.term), p.showCount, p.folded, p.showDirective);
+      });
     }
     function tlExpandGpWhereuse(text, renderInsert) {
       const src = String(text == null ? '' : text);
@@ -8081,6 +8561,17 @@
       window.tlLocateFromWhereuseRef = tlLocateFromWhereuseRef;
       window.tlLocateByFields = tlLocateByFields;     // ★ 表单提交与返回点共用的三栏定位核心
       window.tlParseLocateToken = tlParseLocateToken; // 🆕 {locate} 指令解析入口（便于三端一致性验证）
+      window.tlParseBreakdownToken = tlParseBreakdownToken;   // 🆕 {BREAKDOWN TERM} 三端一致性验证入口
+      window.tlBuildTermBreakdown = tlBuildTermBreakdown;
+      window.tlBreakdownTreeHtml = tlBreakdownTreeHtml;
+      window.tlGpBreakdownBoxHtml = tlGpBreakdownBoxHtml;
+      window.tlExpandGpBreakdown = tlExpandGpBreakdown;
+      window.tlParseEnumToken = tlParseEnumToken;      // 🆕 {enum} 三端一致性验证入口
+      window.tlBuildEnumItems = tlBuildEnumItems;
+      window.tlEnumBodyHtml = tlEnumBodyHtml;
+      window.tlGpEnumBoxHtml = tlGpEnumBoxHtml;
+      window.tlGpEnumRerender = tlGpEnumRerender;  // ★ 主窗 change 实际走 VIEW 委托，需转交本函数（不依赖 D）
+      window.tlExpandGpEnums = tlExpandGpEnums;
       window.tlGpReturnRenderPanel = tlGpReturnRenderPanel;
       window.tlWhereuseJump = tlWhereuseJump;        // 🆕 2026-11-24：便利贴 whereuse 定位 IPC 入口
       // 🆕 2026-11-27：whereuse 定位与手动定位点设定共用组件的测试/复用入口
@@ -8133,7 +8624,7 @@
       //   ⚠️ 绝不可按参数值/属性文字找：同一份备注里常有两条同名指令（不同行），
       //   从头遍历 data-gp-include 会先命中前面那行，用户实测第13行错跳到第5行。
       //   占位符按原文顺序注入 → DOM 里 box 顺序 === 原文指令出现顺序，故可用序号精确定位。
-      const dirRe = new RegExp('\\x7b(?:include|whereuse|list|pmenu|locate)\\b[^\\x7d]*\\x7d', 'gi');
+      const dirRe = new RegExp('\\x7b(?:include|whereuse|list|pmenu|locate|enum|breakdown)\\b[^\\x7d]*\\x7d', 'gi');
       const own = raw.match(dirRe);
       if (!own || !own.length) return null;
       let scope = row, start = 0, span = Infinity;
@@ -8408,7 +8899,7 @@
         //   只在【该行确有花刮号指令且够长】时启用：收集后面所有「属于这一行」的片段，
         //   取最后一个可见元素作为命中点（⛔不能选隐藏的指令原文，否则看不到闪烁）。
         //   这条分支不动普通行，避免全局行序映射被放宽而错位。
-        if (want.length >= 20 && /\x7b(?:include|whereuse|list|pmenu|gp)/i.test(String(lines[i] || ''))) {
+        if (want.length >= 20 && /\x7b(?:include|whereuse|list|pmenu|enum|breakdown|gp)/i.test(String(lines[i] || ''))) {
           for (let k = j; k < cands.length; k += 1) {
             const got = tlManualLineCompact(cands[k].textContent);
             if (got && got.length >= 4 && want.indexOf(got) >= 0 && !(cands[k].matches && cands[k].matches('.gp-include-directive, .gp-exec-directive'))) {

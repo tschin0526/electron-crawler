@@ -345,8 +345,14 @@ function pruneGpParamTempByHtml(id, html) {
       explicit[String(key).toLowerCase()] = true;
       return _all;
     });
+    // ★ enum 的 layout/action 是「选单呈现方式」的临时设定：用户调完再点选/跳转，
+    //   主窗 sync 会把新 HTML 推回来；若因原文显式写了这两个参数就剔除缓存，
+    //   每次执行后都会还原成原文的横式/直接输出（用户回报「执行后又变回设定前」）。
+    //   这两个键只在 enum 框豁免，直到用户点「原文初始化」或「保存设定」才改变。
+    const isEnumBox = box.indexOf('gp-enum-box') >= 0;
     let changed = false;
     Object.keys(rec).forEach((key) => {
+      if (isEnumBox && (key === 'layout' || key === 'action')) return;
       if (!explicit[String(key).toLowerCase()]) return;
       delete rec[key];
       changed = true;
@@ -1305,8 +1311,57 @@ function stickyTermCompleteness(t) {
 //   字典来源＝扫描 stickyNoteAllEvents（随 sticky-note-sync 带来，结构与 tlCalEvents 一致）的 title+notes 里 [[term...]] 标记。
 //   同名合併採「逐欄位 mergeTermFields」（與桌面 tlCollectTerms 同口徑）：只拿有值的一欄補／覆蓋，
 //   絕不整條替換，否則「只寫了父階」的一條會抹掉別處的釋義／領域／發行。
-ipcMain.handle('sticky-note-terms', async () => {
-  const terms = new Map();
+// ── 2026-12-04：TERM 围栏详细说明里的「释义：/领域：/发行：/首发：/父阶：」也算参照值 ──
+// 只用于 sticky-note-term-fields（快捷插字参照），⛔不改 sticky-note-terms 旧合并字典口径。
+function stickyGpFenceOfLine(line) {
+  const s = String(line == null ? '' : line).trim();
+  let m = s.match(/^\{[ \t]*\/[ \t]*(?:group|gp)[ \t]*:?[ \t]*([^{}|]*)(?:\|[^{}]*)?\}[ \t]*$/i);
+  if (m) return { kind: 'close', key: String(m[1] || '').trim() };
+  m = s.match(/^\{[ \t]*(?:group|gp)[ \t]*:?[ \t]*([^{}|]*)(?:\|[^{}]*)?\}[ \t]*$/i);
+  if (m) return { kind: 'open', key: String(m[1] || '').trim() };
+  return null;
+}
+function stickyGpFenceScan(lines) {
+  const ranges = [];
+  let inCode = false, open = null;
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = String(lines[i] == null ? '' : lines[i]);
+    if (/^\s*(```|~~~)/.test(line)) { inCode = !inCode; continue; }
+    if (inCode) continue;
+    const f = stickyGpFenceOfLine(line);
+    if (!f) continue;
+    if (f.kind === 'open') { if (!open) open = { i: i, key: f.key }; continue; }
+    if (open && open.key === f.key) {
+      ranges.push({ start: open.i, end: i, key: f.key });
+      open = null;
+    }
+  }
+  return ranges;
+}
+function stickyGpFenceTermName(line) {
+  const s = String(line == null ? '' : line);
+  const m = s.match(/(?:^|[,|])\s*TERM\s*=\s*(?:"([^"\n]*)"|'([^'\n]*)'|“([^”\n]*)”|‘([^’\n]*)’|([^\s,}|]+))/i);
+  if (!m) return '';
+  for (let i = 1; i < m.length; i += 1) if (m[i] != null) return String(m[i]).trim();
+  return '';
+}
+function stickyTermFieldsFromLine(line) {
+  const s = String(line == null ? '' : line)
+    .replace(/^\s*[-*+]\s+(?:\[[ xX]\]\s+)?/, '').trim();
+  const out = [];
+  const add = (key, re) => {
+    const m = s.match(re);
+    if (m && m[1]) out.push({ key: key, value: String(m[1]).trim() });
+  };
+  add('def', /^(?:释义|定義|定义)\s*[:：]\s*(.+)$/);
+  add('domain', /^(?:领域|領域)\s*[:：]\s*(.+)$/);
+  add('release', /^(?:发行|發行|首发|首發)\s*[:：]\s*(.+)$/);
+  add('parent', /^(?:父阶术语|父階術語|父阶|父階)\s*[:：]\s*(.+)$/);
+  return out;
+}
+// 全部 [[term…]] 出现（不合并）：一份给「自动标示术语」的合并字典，一份给快捷插字的全值收集。
+function stickyTermOccurrences() {
+  const out = [];
   const scan = (text) => {
     if (!text) return;
     let inFence = false;
@@ -1315,21 +1370,73 @@ ipcMain.handle('sticky-note-terms', async () => {
       if (inFence) return;
       String(line).replace(/\[\[([^\]\n]+)\]\]/g, (m, inner) => {
         const t = parseStickyTermToken(inner);
-        if (!t) return m;
-        const key = t.term.toLowerCase();
-        let rec = terms.get(key);
-        if (!rec) { rec = { term: t.term, def: '', domain: '', release: '', parent: '' }; terms.set(key, rec); }
-        const better = stickyTermCompleteness(t) > stickyTermCompleteness(rec);
-        if (t.def && (better || !rec.def)) rec.def = t.def;
-        if (t.domain && (better || !rec.domain)) rec.domain = t.domain;
-        if (t.release && (better || !rec.release)) rec.release = t.release;
-        if (t.parent && (better || !rec.parent)) rec.parent = t.parent;
+        if (t) out.push(t);
         return m;
       });
     });
   };
   (stickyNoteAllEvents || []).forEach((ev) => { scan(ev.title); scan(ev.notes); });
+  return out;
+}
+// 参照值专用：inline [[term:…]] + TERM 围栏详细说明正文里的字段行。
+function stickyTermFieldOccurrences() {
+  const out = stickyTermOccurrences();
+  (stickyNoteAllEvents || []).forEach((ev) => {
+    [ev.title, ev.notes].forEach((txt) => {
+      if (!txt) return;
+      const lines = String(txt).replace(/\r\n/g, '\n').split('\n');
+      stickyGpFenceScan(lines).forEach((r) => {
+        const term = stickyGpFenceTermName(lines[r.start] || '');
+        if (!term) return;
+        lines.slice(r.start + 1, r.end).forEach((line) => {
+          stickyTermFieldsFromLine(line).forEach((f) => {
+            if (!f.value) return;
+            const rec = { term: term, def: '', domain: '', release: '', parent: '' };
+            rec[f.key] = f.value;
+            out.push(rec);
+          });
+        });
+      });
+    });
+  });
+  return out;
+}
+ipcMain.handle('sticky-note-terms', async () => {
+  const terms = new Map();
+  stickyTermOccurrences().forEach((t) => {
+    const key = t.term.toLowerCase();
+    let rec = terms.get(key);
+    if (!rec) { rec = { term: t.term, def: '', domain: '', release: '', parent: '' }; terms.set(key, rec); }
+    const better = stickyTermCompleteness(t) > stickyTermCompleteness(rec);
+    if (t.def && (better || !rec.def)) rec.def = t.def;
+    if (t.domain && (better || !rec.domain)) rec.domain = t.domain;
+    if (t.release && (better || !rec.release)) rec.release = t.release;
+    if (t.parent && (better || !rec.parent)) rec.parent = t.parent;
+  });
   return Array.from(terms.values());
+});
+// 🆕 2026-12-04：同一 TERM 在不同便利贴会出现同一栏位的不同版本 → **每个栏位只取一个最完整的版本**（最长者）。
+//   例：第1处写参数1、第2处写参数2、第3处写更完整的参数2、第4处写参数3 → 取 参数1 + 第3处的参数2 + 参数3。
+//   ⛔不能用 stickyTermCompleteness（那是整条记录的权重，会让「只有领域」的短记录被高分记录盖掉）。
+//   扫描范围＝inline [[term:…]] ＋ TERM 围栏详细说明正文；不改 sticky-note-terms 旧字典口径。
+ipcMain.handle('sticky-note-term-fields', async () => {
+  const fields = ['def', 'domain', 'release', 'parent'];
+  const map = new Map();
+  const add = (term, field, value) => {
+    const key = String(term == null ? '' : term).trim().toLowerCase();
+    const val = String(value == null ? '' : value).trim();
+    if (!key || !val) return;
+    let rec = map.get(key);
+    if (!rec) {
+      rec = { term: String(term).trim() };
+      fields.forEach((f) => { rec[f] = ''; });
+      map.set(key, rec);
+    }
+    // 同栏位多次出现：留最长的那个（等长时保留先出现的）。
+    if (val.length > String(rec[field] || '').length) rec[field] = val;
+  };
+  stickyTermFieldOccurrences().forEach((t) => fields.forEach((f) => add(t.term, f, t[f])));
+  return Array.from(map.values());
 });
 function requestStickyNoteClose(win) {
   const requestId = 'sticky-menu-close-' + Date.now() + '-' + (++stickyMenuCloseSeq);

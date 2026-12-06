@@ -906,7 +906,19 @@
 //       五处 ?v 刷为 history-all-events-20261202，APP_VERSION/manifest 1.10.185→1.10.186。
 // v375：「历史定位讯息」每行加上序号（桌面+手机版）。
 //       五处 ?v 刷为 history-numbered-20261202，APP_VERSION/manifest 1.10.186→1.10.187。
-const CACHE_NAME = 'md-editor-lite-v375';
+// v376：自动标示术语只加 [[ ]] 外框，不再把 TERM 说明一起写进正文（两端同口径）。
+//       五处 ?v 刷为 autoterm-plain-marker-20261202，APP_VERSION/manifest 1.10.187→1.10.188。
+// v377：桌面便利贴编辑态内容刷新时保留 textarea 游标与滚动位置，避免 Enter 后输入点跳回开头。
+//       五处 ?v 刷为 caret-keep-20261202，APP_VERSION/manifest 1.10.188→1.10.189。
+// v378：桌面便利贴编辑态 Enter 换行时锁定游标画面位置（只下移一行；底部时只上推刚好可见）。
+//       五处 ?v 刷为 enter-caret-stable-20261202，APP_VERSION/manifest 1.10.189→1.10.190。
+// v379：桌面便利贴退出编辑改为三选弹窗：保存并退出 / 放弃改动并退出 / 留在编辑。
+//       五处 ?v 刷为 discard-edit-exit-20261202，APP_VERSION/manifest 1.10.190→1.10.191。
+// v388：手机版行号圈示渲染态编辑小圆点（主编辑区/便利贴/区块弹层共用 createLineGutter.dotLines）；
+//       五处 ?v 刷为 note-dot-gutter-20261206，APP_VERSION/manifest 1.10.199→1.10.200。
+// v389：补可编辑 checkbox ✎ 圆点的全局 data-line（原先只有 ro 分支写），否则任务行收不进行号圈选快照；
+//       五处 ?v 刷为 note-dot-task-line-20261206，APP_VERSION/manifest 1.10.200→1.10.201。
+const CACHE_NAME = 'md-editor-lite-v389';
 const ASSETS = [
   './',
   './index.html',

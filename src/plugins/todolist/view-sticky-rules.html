@@ -111,6 +111,39 @@
   #toast { position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); padding: 7px 16px; border-radius: 999px; background: var(--gold); color: #2b2400; font-weight: 600; opacity: 0; transition: opacity .25s; pointer-events: none; }
   #toast.show { opacity: 1; }
   #toast.danger { background: #c0392b; color: #fff; }
+
+    /* 🆕 2026-12-04：{BREAKDOWN TERM} 术语关系树（沿用 gp-include-box 体系） */
+    .gp-breakdown-box .gp-include-body { display: block; }
+    .gp-breakdown-tree { list-style: none; margin: 0; padding: 0 0 0 1.1em; border-left: 1px dotted rgba(127,127,127,.55); }
+    .gp-breakdown-tree > .gp-breakdown-tree, .gp-breakdown-children { margin-left: .9em; }
+    .gp-breakdown-node { margin: .12em 0; }
+    .gp-breakdown-line { display: flex; flex-wrap: wrap; align-items: center; gap: .35em; line-height: 1.5; }
+    .gp-breakdown-glyph { flex: 0 0 auto; font-size: .85em; color: var(--ev-muted, #888); white-space: pre; }
+    .gp-breakdown-line.is-root { font-weight: 600; }
+    .gp-breakdown-line.is-root .gp-breakdown-glyph { color: #D4AF37; }
+    .gp-breakdown-line.is-ancestor { opacity: .85; }
+    .gp-breakdown-def { font-size: .85em; color: var(--ev-muted, #888); }
+    .gp-breakdown-def.is-empty { opacity: .6; font-style: italic; }
+    .gp-breakdown-fence { flex: 0 0 100%; font-size: .78em; color: var(--ev-muted, #888); padding-left: 1.4em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .gp-breakdown-group-label { list-style: none; margin: .2em 0 0; font-size: .8em; color: var(--ev-muted, #888); }
+    .gp-breakdown-empty { list-style: none; margin: .12em 0; font-size: .8em; color: var(--ev-muted, #888); font-style: italic; }
+    /* 🆕 2026-12-04：{enum} 主动列举选单（VIEW 无 pmenu 样式，独立补全） */
+    .gp-enum-chips { display: flex; flex-wrap: wrap; align-items: center; gap: .35em; }
+    .gp-enum-chip {
+      font: inherit; font-size: .85em; padding: .3em .65em; white-space: nowrap;
+      border: 1px solid rgba(212,175,55,.55); border-radius: 999px;
+      background-color: rgba(212,175,55,.08); color: var(--ev-text, #333); cursor: pointer;
+    }
+    .gp-enum-chip:hover { background-color: rgba(212,175,55,.18); }
+    .gp-enum-chip.is-missing { opacity: .6; border-style: dashed; }
+    .gp-enum-box .gp-list-filter-bar { display: flex; align-items: center; gap: .4em; flex-wrap: wrap; }
+    .gp-enum-box .gp-list-filter-bar .gp-temp-name { display: inline-flex; align-items: center; gap: .25em; font-size: .85em; white-space: nowrap; }
+    .gp-enum-box .gp-list-filter-bar select {
+      font: inherit; font-size: .85em; padding: .2em .35em;
+      border: 1px solid rgba(212,175,55,.55); border-radius: 6px;
+      background-color: var(--ev-card, #fff); color: var(--ev-text, #333); cursor: pointer;
+    }
+    .gp-enum-box .gp-list-filter-count { font-size: .8em; color: var(--ev-muted, #888); white-space: nowrap; }
 </style>
 </head>
 <body>

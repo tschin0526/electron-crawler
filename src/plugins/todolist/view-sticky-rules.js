@@ -960,18 +960,40 @@
     const b = (k) => gpGpDrawerBool(box, k);
     const patternCtrl = gpGpDrawerCtrl(box, 'pattern');
     const pattern = patternCtrl ? String(patternCtrl.value == null ? '' : patternCtrl.value) : '';
-    // ★ whereuse 框带 gp-name-list-box（复用临时过滤），必须先判它，否则误显示成 {list NAME}。
+    // ★ whereuse/breakdown 框带 gp-name-list-box（复用临时过滤），必须先判它们，否则误显示成 {list NAME}。
+    if (box.classList.contains('gp-breakdown-box')) {
+      const ctrl = gpGpDrawerCtrl(box, 'term');
+      const val = gpWhereuseCleanTerm(ctrl ? String(ctrl.value == null ? '' : ctrl.value).trim()
+        : String(box.getAttribute('data-gp-breakdown') || ''));
+      return ['{BREAKDOWN TERM=' + q(val),
+        'showCount=' + (b('showCount') ? 'true' : 'false'),
+        'showDirective=' + (b('showDirective') ? 'true' : 'false'),
+        'folded=' + (b('folded') ? 'true' : 'false')].join(' ') + '}';
+    }
     if (box.classList.contains('gp-whereuse-box')) {
       const kind = String(box.getAttribute('data-gp-whereuse-kind') || 'TERM').toUpperCase();
       const paramKey = kind === 'NAME' ? 'name' : kind === 'TEXT' ? 'text' : 'term';
       const attrKey = kind === 'NAME' ? 'NAME' : kind === 'TEXT' ? 'TEXT' : 'TERM';
-      const ctrl = gpGpDrawerCtrl(box, paramKey);
+      // ★ 桌面渲染的 TEXT 框控件键是 term，VIEW/LITE 是 text；⛔只读 text 会拿不到当前值。
+      const ctrl = gpGpDrawerCtrl(box, paramKey) || (kind === 'TEXT' ? gpGpDrawerCtrl(box, 'term') : null);
       let val = ctrl ? String(ctrl.value == null ? '' : ctrl.value).trim()
         : String(box.getAttribute('data-gp-whereuse') || '');
       if (kind === 'NAME') val = gpWhereuseNameCleanName(val);
       if (kind === 'TEXT') val = gpWhereuseTextCleanText(val);
       return ['{whereuse ' + attrKey + '=' + q(val),
         'showCount=' + (b('showCount') ? 'true' : 'false'),
+        'showDirective=' + (b('showDirective') ? 'true' : 'false'),
+        'folded=' + (b('folded') ? 'true' : 'false')].join(' ') + '}';
+    }
+    // ★ enum 框同时带 gp-pmenu-box（共用结果框），必须排在 pmenu 之前。
+    if (box.classList.contains('gp-enum-box')) {
+      let specs = [];
+      try { specs = JSON.parse(String(box.getAttribute('data-gp-enum-items') || '[]')); } catch (_) { specs = []; }
+      const parts = (Array.isArray(specs) ? specs : []).map((it) =>
+        String((it && it.kind) || 'NAME').toUpperCase() + '=' + q(String((it && it.name) || '')));
+      return ['{enum' + (parts.length ? ' ' + parts.join(',') : ''),
+        'layout=' + String(box.getAttribute('data-gp-enum-layout') || 'vertical'),
+        'action=' + String(box.getAttribute('data-gp-enum-action') || 'show'),
         'showDirective=' + (b('showDirective') ? 'true' : 'false'),
         'folded=' + (b('folded') ? 'true' : 'false')].join(' ') + '}';
     }
@@ -1018,16 +1040,37 @@
       else c.value = String(val == null ? '' : val);
     };
     const isWhere = box.classList.contains('gp-whereuse-box');
+    const isBreakdown = box.classList.contains('gp-breakdown-box');
     const isPmenu = box.classList.contains('gp-pmenu-box');
+    const isEnum = box.classList.contains('gp-enum-box');
     const isList = box.classList.contains('gp-name-list-box');
     let whereQ = null;
-    if (isWhere) {
+    let enumParsed = null;
+    if (isEnum) {
+      enumParsed = gpParseEnumToken(directive);
+      setCtrl('layout', enumParsed.layout, false);
+      setCtrl('action', enumParsed.action, false);
+      setCtrl('showDirective', enumParsed.showDirective !== false, true);
+      setCtrl('folded', enumParsed.folded, true);
+    } else if (isBreakdown) {
+      const p = gpParseBreakdownToken(directive);
+      setCtrl('term', p.term, false);
+      setCtrl('showCount', p.showCount, true);
+      setCtrl('showDirective', p.showDirective !== false, true);
+      setCtrl('folded', p.folded, true);
+      whereQ = p.term;
+    } else if (isWhere) {
       const kind = String(box.getAttribute('data-gp-whereuse-kind') || 'TERM').toUpperCase();
       const p = kind === 'NAME' ? gpParseWhereuseNameToken(directive)
         : kind === 'TEXT' ? gpParseWhereuseTextToken(directive)
         : gpParseWhereuseTokenLocal(directive);
       whereQ = kind === 'NAME' ? p.name : kind === 'TEXT' ? p.text : p.term;
-      setCtrl(kind === 'NAME' ? 'name' : kind === 'TEXT' ? 'text' : 'term', whereQ, false);
+      // ★ 桌面渲染的 TEXT 框控件键是 term：按实际存在的键写，且两个键同在时都同步，
+      //   否则末尾派发的 change 会拿旧值把原文初始化再次覆盖回去（按钮看起来「没作用」）。
+      const qKey = kind === 'NAME' ? 'name' : (gpGpDrawerCtrl(box, 'text') ? 'text' : 'term');
+      setCtrl(qKey, whereQ, false);
+      if (qKey === 'text') setCtrl('term', whereQ, false);
+      else if (kind === 'TEXT') setCtrl('text', whereQ, false);
       setCtrl('showCount', p.showCount, true);
       setCtrl('showDirective', p.showDirective !== false, true);
       setCtrl('folded', p.folded, true);
@@ -1063,7 +1106,9 @@
       setCtrl('showDirective', p.showDirective === true, true);
       setCtrl('folded', p.folded === true, true);
     }
-    if (isWhere) gpWhereuseRerender(box, whereQ || '', D);
+    if (isEnum) gpEnumRerenderAdapt(box, enumParsed || gpParseEnumToken(directive));
+    else if (isBreakdown) gpGpBreakdownRerender(box, whereQ || '', D);
+    else if (isWhere) gpWhereuseRerender(box, whereQ || '', D);
     else { gpApplyGpParams(box, gpCollectGpTempParams(box)); gpGpDrawerSync(box); }
     const EventCtor = doc && doc.defaultView && doc.defaultView.Event;
     const ctrls = box.querySelectorAll('[data-gp-temp-param]') || [];
@@ -1096,7 +1141,7 @@
   }
   function gpGpDirectiveReplaceInNotes(notes, oldDir, newDir, ordinal) {
     if (ordinal < 0 || !oldDir || !newDir) return null;
-    const re = /\{(?:include|whereuse|list|pmenu)\b[^\}]*\}/gi;
+    const re = /\{(?:include|whereuse|list|pmenu|enum|breakdown)\b[^\}]*\}/gi;
     const want = gpGpDirectiveNorm(oldDir);
     let seen = -1;
     let replaced = false;
@@ -1205,6 +1250,20 @@
       if (!drawer || drawer.getAttribute('data-gp-drawer-hydrated') === '1') return;
       drawer.setAttribute('data-gp-drawer-hydrated', '1');
       gpGpDrawerSync(box);
+      // ★ enum 的 layout/action 是临时参数：主进程下发 HTML 只把缓存值注入控件，
+      //   菜单结构仍来自原文（横式 chips）。控件与 data-gp-enum-* 不一致时必须重建菜单，
+      //   否则刷新后「控件直式、结果横式」。重建后 data 与控件一致，MutationObserver 不会循环。
+      if (box.classList && box.classList.contains('gp-enum-box')) {
+        const lay = box.querySelector ? box.querySelector('[data-gp-temp-param="layout"]') : null;
+        const act = box.querySelector ? box.querySelector('[data-gp-temp-param="action"]') : null;
+        const curLay = lay ? String(lay.value == null ? '' : lay.value) : '';
+        const curAct = act ? String(act.value == null ? '' : act.value) : '';
+        const wantLay = String(box.getAttribute('data-gp-enum-layout') || 'vertical');
+        const wantAct = String(box.getAttribute('data-gp-enum-action') || 'show');
+        if ((curLay && curLay !== wantLay) || (curAct && curAct !== wantAct)) {
+          gpApplyGpParams(box, gpCollectGpTempParams(box));
+        }
+      }
       const st = state[String(ord)] || {};
       if (st.open) drawer.classList.add('is-open');
       if (typeof st.x === 'number' && typeof st.y === 'number') {
@@ -1365,12 +1424,36 @@
       if (nameCtrl) nameCtrl.value = chosen;
       if (chosen) gpDrawerApplyName(box, chosen);
     }
+    // ★ breakdown 的输入框是 TERM 本体：换词要重算关系树，⛔不能落进 gp-name-list-box 的 pattern 过滤。
+    if (box.classList && box.classList.contains('gp-breakdown-box')) {
+      if ('term' in p) {
+        const q = String(p.term == null ? '' : p.term).trim();
+        if (q !== String(box.getAttribute('data-gp-breakdown') || '').trim())
+          gpGpBreakdownRerender(box, q, (typeof window !== 'undefined' && window.gpGpDrawerD) || null);
+      }
+      return;
+    }
     // ★ whereuse 的输入框是查询词本体（TERM／NAME）：换词要重跑搜索，⛔不能落进 gp-name-list-box 的 pattern 过滤。
     if (box.classList && box.classList.contains('gp-whereuse-box')) {
-      if ('term' in p || 'name' in p) {
-        const term = String(('name' in p ? p.name : p.term) == null ? '' : ('name' in p ? p.name : p.term)).trim();
+      // ★ TEXT whereuse 的控件键是 text（VIEW/LITE 渲染口径），桌面旧框可能是 term；两者都要认。
+      if ('term' in p || 'name' in p || 'text' in p) {
+        const raw = 'name' in p ? p.name : ('text' in p ? p.text : p.term);
+        const term = String(raw == null ? '' : raw).trim();
         const old = String(box.getAttribute('data-gp-whereuse') || '').trim();
         if (term !== old) gpWhereuseRerender(box, term, (typeof window !== 'undefined' && window.gpGpDrawerD) || null);
+      }
+      return;
+    }
+    // ★ enum 框同时带 gp-pmenu-box：layout/action 变化必须重造菜单结构，⛔不能落进 pattern 过滤。
+    if (box.classList && box.classList.contains('gp-enum-box')) {
+      if ('layout' in p || 'action' in p) {
+        let specs = [];
+        try { specs = JSON.parse(String(box.getAttribute('data-gp-enum-items') || '[]')); } catch (_) { specs = []; }
+        gpEnumRerenderAdapt(box, {
+          items: Array.isArray(specs) ? specs : [],
+          layout: String('layout' in p ? p.layout : (box.getAttribute('data-gp-enum-layout') || 'vertical')),
+          action: String('action' in p ? p.action : (box.getAttribute('data-gp-enum-action') || 'show'))
+        });
       }
       return;
     }
@@ -1458,8 +1541,10 @@
     const hasWhereuse = GP_WHEREUSE_RE_ANY.test(String(rawText || ''));
     const hasWhereuseName = GP_WHEREUSE_NAME_RE_ANY.test(String(rawText || ''));
     const hasWhereuseText = GP_WHEREUSE_TEXT_RE_ANY.test(String(rawText || ''));
+    const hasBreakdown = GP_BREAKDOWN_RE_ANY.test(String(rawText || ''));
     const hasLocate = GP_LOCATE_RE_ANY.test(String(rawText || ''));
-    if (!hasList && !hasPmenu && !hasTermList && !hasWhereuse && !hasWhereuseName && !hasWhereuseText && !hasLocate && !GP_INCLUDE_RE_ANY.test(rawText)) return renderText(rawText);
+    const hasEnum = GP_ENUM_RE_ANY.test(String(rawText || ''));
+    if (!hasList && !hasPmenu && !hasEnum && !hasTermList && !hasWhereuse && !hasWhereuseName && !hasWhereuseText && !hasBreakdown && !hasLocate && !GP_INCLUDE_RE_ANY.test(rawText)) return renderText(rawText);
     // 占位符用普通 ASCII（真 renderer 剥 NUL 控制字符 → 裸露标记、注入失败）；%%TLINC_n_ZZ%% 真引擎验证可原样穿过。
     let seq = 0;
     const ph = new Map();
@@ -1490,6 +1575,13 @@
         ph.set(tok, { isPmenu: true, directive: m, folded: p.folded, pattern: p.pattern, kind: kind, all: p.all, showDirective: p.showDirective });
         return tok;
       });
+    }
+    if (hasEnum) {
+      prepared = gpExpandGpEnums(prepared, (p, items, directive, showDirective, folded, srcLine) => {
+        const tok = '%%TLENUM_' + (seq++) + '_ZZ%%';
+        ph.set(tok, { isEnum: true, parsed: p, items, directive, showDirective, folded, srcLine });
+        return tok;
+      }, D, 0);
     }
     if (hasTermList) {
       prepared = String(prepared).replace(GP_TERM_LIST_RE_ONE, (m) => {
@@ -1529,6 +1621,13 @@
         return tok;
       });
     }
+    if (hasBreakdown) {
+      prepared = gpExpandGpBreakdown(prepared, (tree, directive, showCount, folded, showDirective) => {
+        const tok = '%%TLBRK_' + (seq++) + '_ZZ%%';
+        ph.set(tok, { isBreakdown: true, tree, directive, showCount, folded, showDirective });
+        return tok;
+      }, D);
+    }
     if (hasLocate) {
       prepared = String(prepared).replace(GP_LOCATE_RE_ONE, (m) => {
         const p = gpParseLocateToken(m);
@@ -1541,10 +1640,12 @@
     const whereuseHits = {};
     ph.forEach((v, tok) => {
       const box = v.isLocate ? gpLocateChipHtml(v, D)
+        : v.isBreakdown ? gpGpBreakdownBoxHtml(v.tree, v.directive, v.showCount, v.folded, v.showDirective, D)
         : v.isWhereuseText ? gpGpWhereuseBoxHtml(v.text, v.hits, v.showCount, v.directive, v.folded, v.showDirective, v.boxNo, D, 'TEXT')
         : v.isWhereuseName ? gpGpWhereuseBoxHtml(v.name, v.hits, v.showCount, v.directive, v.folded, v.showDirective, v.boxNo, D, 'NAME')
         : v.isWhereuse ? gpGpWhereuseBoxHtml(v.term, v.hits, v.showCount, v.directive, v.folded, v.showDirective, v.boxNo, D)
         : v.isPmenu ? gpPmenuBoxHtml(v.directive, v.folded, v.pattern, D, v.kind, v.all, v.showDirective)
+        : v.isEnum ? gpGpEnumBoxHtml(v.parsed, v.items, v.directive, v.showDirective, v.folded, D, v.srcLine)
         : v.isTermList ? gpTermListBoxHtml(v.list, v.showCount, v.directive, v.folded, D, v.pattern, v.showDirective, v.onlyFenced)
         : v.isList ? gpNameListBoxHtml(v.list, v.showCount, v.directive, v.folded, D, v.pattern, v.showDirective)
         : gpIncludeBoxHtml(v.raw, v.nm, D, v.showLabel, v.directive, v.showDirective, v.kind, v.folded, idx, v.missing);
@@ -1693,6 +1794,212 @@
     return out;
   }
   // ★ NAME 与 TERM 共享相同的渲染结构：序号 + 位置(行号) + 事件标题+日期 + 内容 + 定位按钮。
+  // ========== 🆕 2026-12-04：{BREAKDOWN TERM="..."} 术语关系树（VIEW 引擎，与桌面/LITE 同口径） ==========
+  const GP_BREAKDOWN_RE_ANY = /\{breakdown\s+TERM\b[^}]*\}/i;
+  const GP_BREAKDOWN_RE_ONE = /\{breakdown\s+TERM\b[^}]*\}/gi;
+  const GP_BREAKDOWN_MAX_DEPTH = 8;
+  function gpBreakdownReadTerm(s) {
+    const m = String(s).match(/\bTERM\s*=\s*"([^}]*)"/i) || String(s).match(/\bTERM\s*=\s*'([^}]*)'/i);
+    return m ? gpWhereuseCleanTerm(m[1]) : '';
+  }
+  function gpParseBreakdownToken(token) {
+    const s = String(token == null ? '' : token);
+    const term = gpBreakdownReadTerm(s);
+    const readBool = (key) => {
+      const m = s.match(new RegExp('(?:^|\\s)' + key + '\\s*=\\s*(?:"([^"\\n]*)"|\'([^\'\\n]*)\'|([^\\s}]+))', 'i'));
+      let v = '';
+      if (m) { for (let i = 1; i < m.length; i++) if (m[i] != null) { v = String(m[i]).trim(); break; } }
+      v = v.toLowerCase();
+      return v === 'true' || v === 'on' || v === '1' || v === 'yes';
+    };
+    const sd = s.match(/\bshowDirective\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s}]+))/i);
+    let showDirective = null;
+    if (sd) {
+      let v = '';
+      for (let i = 1; i < sd.length; i++) if (sd[i] != null) { v = String(sd[i]).trim().toLowerCase(); break; }
+      showDirective = v === 'true' || v === 'on' || v === '1' || v === 'yes';
+    }
+    return { term: term, showCount: readBool('showCount'), folded: readBool('folded'), showDirective: showDirective };
+  }
+  // VIEW 无 tlCollectTerms：从 D.gpEvents 现场建父阶图（用本地 gpTermInfoOf，5 段口径与桌面同源）。
+  function gpBreakdownTermMap(D) {
+    const map = new Map();
+    const events = (D && D.gpEvents) || [];
+    const esc = (s) => (D && typeof D.esc === 'function') ? D.esc(s) : String(s == null ? '' : s);
+    const bump = (t) => {
+      const nm = String((t && t.term) || '').trim();
+      if (!nm) return;
+      const key = nm.toLowerCase();
+      let rec = map.get(key);
+      if (!rec) { rec = { term: nm, def: '', domain: '', release: '', parent: '', count: 0, hasFence: false, fenceDesc: '' }; map.set(key, rec); }
+      rec.count += 1;
+      if (t.def && !rec.def) rec.def = t.def;
+      if (t.domain && !rec.domain) rec.domain = t.domain;
+      if (t.release && !rec.release) rec.release = t.release;
+      if (t.parent && !rec.parent) rec.parent = t.parent;
+    };
+    (Array.isArray(events) ? events : []).forEach((ev) => {
+      if (!ev) return;
+      [ev.title, ev.notes].forEach((txt) => {
+        String(txt == null ? '' : txt).replace(/\[\[([^\]\n]+)\]\]/g, (m, inner) => {
+          const info = gpTermInfoOf(inner);   // VIEW 本地 5 段 TERM 解析器（与桌面 tlParseTermToken 同口径）
+          if (info) bump(info);
+          return m;
+        });
+      });
+    });
+    // 围栏 TERM= 视为有详细说明（与 gpCollectGpTermList 同口径）。
+    (Array.isArray(events) ? events : []).forEach((ev) => {
+      if (!ev || !ev.notes) return;
+      const lines = String(ev.notes).replace(/\r\n/g, '\n').split('\n');
+      (gpFenceScan(lines).ranges || []).forEach((r) => {
+        const attrs = extractGpAttrsLocal(lines[r.start] || '');
+        const tm = String((attrs && attrs.termName) || '').trim();
+        if (!tm) return;
+        const rec = map.get(tm.toLowerCase()) || { term: tm, def: '', domain: '', release: '', parent: '', count: 0, hasFence: true, fenceDesc: '' };
+        rec.hasFence = true;
+        const fc = lines.slice(r.start + 1, r.end).join('\n').trim();
+        if (fc && (!rec.fenceDesc || fc.length > rec.fenceDesc.length)) rec.fenceDesc = fc;
+        map.set(tm.toLowerCase(), rec);
+      });
+    });
+    return map;
+  }
+  function gpBuildTermBreakdown(term, D) {
+    const q = String(term == null ? '' : term).trim();
+    const key = q.toLowerCase();
+    const map = gpBreakdownTermMap(D);
+    const self = map.get(key) || null;
+    const nodeOf = (t) => ({
+      term: String((t && t.term) || ''), def: String((t && t.def) || ''),
+      domain: String((t && t.domain) || ''), release: String((t && t.release) || ''),
+      parent: String((t && t.parent) || ''), count: Math.max(0, +((t && t.count) || 0) || 0),
+      hasFence: !!(t && t.hasFence), fenceDesc: String((t && t.fenceDesc) || '')
+    });
+    const seen = new Set([key]);
+    const ancestors = [];
+    if (self) {
+      let cur = self;
+      for (let i = 0; i < GP_BREAKDOWN_MAX_DEPTH; i++) {
+        const p = String(cur.parent || '').trim();
+        if (!p) break;
+        const pk = p.toLowerCase();
+        if (seen.has(pk)) break;
+        seen.add(pk);
+        const pt = map.get(pk);
+        ancestors.unshift(nodeOf(pt || { term: p }));
+        if (!pt) break;
+        cur = pt;
+      }
+    }
+    const sortNodes = (arr) => {
+      const ascii = (s) => /^[0-9A-Za-z]/.test(s);
+      return arr.sort((a, b) => {
+        const aa = ascii(a.node.term), bb = ascii(b.node.term);
+        if (aa !== bb) return aa ? -1 : 1;
+        return a.node.term.localeCompare(b.node.term, aa ? 'en' : 'zh-Hans-CN');
+      });
+    };
+    const childrenOf = (k, depth, path) => {
+      if (depth >= GP_BREAKDOWN_MAX_DEPTH) return [];
+      const out = [];
+      map.forEach((t, tk) => {
+        if (String(t.parent || '').trim().toLowerCase() !== k) return;
+        if (path.has(tk)) return;
+        const nextPath = new Set(path); nextPath.add(tk);
+        out.push({ node: nodeOf(t), children: childrenOf(tk, depth + 1, nextPath) });
+      });
+      return sortNodes(out);
+    };
+    return { term: q, found: !!self, self: self ? nodeOf(self) : null, ancestors: ancestors, children: childrenOf(key, 0, seen) };
+  }
+  function gpBreakdownCapHtml(n, D) {
+    const esc = (s) => (D && typeof D.esc === 'function') ? D.esc(s) : String(s == null ? '' : s);
+    const brace = n.hasFence ? '<span class="gp-brace-mark" title="有围栏详细说明">{ }</span> ' : '';
+    const nav = n.hasFence ? ' data-gp-term-nav="' + esc(n.term) + '"' : '';
+    const parts = [n.def, n.domain ? '领域：' + n.domain : '', n.release ? '发行：' + n.release : '',
+      n.fenceDesc ? '围栏说明：' + n.fenceDesc.slice(0, 160) : ''].filter(Boolean);
+    const tip = parts.length ? ' title="' + esc(parts.join('\n')) + '"' : '';
+    return '<span class="tl-term"><span class="tl-term-cap" data-term="' + esc(n.term) + '"' + nav + tip + '>📖 ' + brace + esc(n.term) +
+      (n.domain ? '<span class="tl-term-domain">' + esc(n.domain) + '</span>' : '') +
+      (n.release ? '<span class="tl-term-release">' + esc(n.release) + '</span>' : '') +
+      '</span></span>';
+  }
+  function gpBreakdownTreeHtml(tree, showCount, D) {
+    const esc = (s) => (D && typeof D.esc === 'function') ? D.esc(s) : String(s == null ? '' : s);
+    const t = tree || {};
+    const lineHtml = (n, glyph, cls) => {
+      const cnt = '<span class="gp-name-list-count"' + (showCount ? '' : ' hidden') + '>×' + (+n.count || 0) + '</span>';
+      const def = n.def ? '<span class="gp-breakdown-def">' + esc(n.def) + '</span>'
+        : '<span class="gp-breakdown-def is-empty">（无释义）</span>';
+      const fence = n.fenceDesc ? '<span class="gp-breakdown-fence">{ } ' + esc(n.fenceDesc.slice(0, 120)) + '</span>' : '';
+      return '<span class="gp-breakdown-line ' + cls + '"><span class="gp-breakdown-glyph">' + glyph + '</span>' +
+        gpBreakdownCapHtml(n, D) + def + cnt + fence + '</span>';
+    };
+    const branchHtml = (node, depth) => {
+      if (!node || !node.node) return '';
+      const kids = (node.children || []).map((c) => branchHtml(c, depth + 1)).join('');
+      return '<li class="gp-breakdown-node" data-term="' + esc(node.node.term) + '">' +
+        lineHtml(node.node, depth <= 0 ? '└─' : '  └─', 'is-child') +
+        (kids ? '<ul class="gp-breakdown-tree gp-breakdown-children">' + kids + '</ul>' : '') + '</li>';
+    };
+    if (!t.found) {
+      return '<div class="gp-include-missing" role="status">找不到 TERM「' + esc(t.term || '') +
+        '」的定义。语法：<code>[[术语:释义:领域:发行:父阶]]</code>；父阶写在第 5 栏。</div>';
+    }
+    const anc = (t.ancestors || []).map((n) => '<li class="gp-breakdown-node is-ancestor" data-term="' +
+      esc(n.term) + '">' + lineHtml(n, '⬆', 'is-ancestor') + '</li>').join('');
+    const kids = (t.children || []).map((c) => branchHtml(c, 0)).join('');
+    return '<ul class="gp-breakdown-tree">' +
+      (anc ? '<li class="gp-breakdown-group-label">⬆ 父链</li>' + anc : '') +
+      '<li class="gp-breakdown-node is-root" data-term="' + esc(t.self.term) + '">' +
+        lineHtml(t.self, '🌳', 'is-root') +
+        (kids ? '<ul class="gp-breakdown-tree gp-breakdown-children">' + kids + '</ul>' : '') + '</li>' +
+      (kids ? '' : '<li class="gp-breakdown-empty">「' + esc(t.self.term) + '」目前没有子节点（没有任何术语把第 5 栏写成它）。</li>') +
+      '</ul>';
+  }
+  function gpGpBreakdownBoxHtml(tree, directive, showCount, folded, showDirective, D) {
+    const esc = (s) => (D && typeof D.esc === 'function') ? D.esc(s) : String(s == null ? '' : s);
+    const showDir = showDirective !== false;
+    const t = tree || {};
+    const total = (t.ancestors || []).length + 1 + (t.children || []).length;
+    const filterBar = '<div class="gp-list-filter-bar"><input type="text" class="gp-list-filter-input" data-gp-temp-param="term" aria-label="临时更换 TERM 重算关系树（不写入文件）" placeholder="输入 TERM 重算关系树（不写入文件）" value="' + esc(t.term || '') + '">' +
+      gpTempToggle(D, 'showCount', '显示数量', !!showCount, '临时切换 showCount') +
+      gpTempToggle(D, 'showDirective', '显示指令', showDir, '临时切换 showDirective') +
+      gpTempToggle(D, 'folded', '折叠', !!folded, '临时切换 folded（与折叠箭头同步）') +
+      '<span class="gp-list-filter-count">' + total + '/' + total + '</span></div>';
+    const foldAttr = folded === true ? ' checked data-gp-fold-default="1"'
+      : folded === false ? ' data-gp-fold-default="0"' : '';
+    const fold = '<label class="gp-include-fold" title="折叠/展开内容"><input type="checkbox" class="gp-include-fold-cb"' + foldAttr + '><span class="gp-include-fold-ico">\u25BE</span></label>';
+    const legend = '<legend class="gp-include-label">' + fold +
+      '<span class="gp-include-badge is-term" title="术语关系树（父阶双向递归）">\u{1F4D6}</span>术语关系树 <span class="gp-name-list-total"' + (showCount ? '' : ' hidden') + '>' + total + '</span></legend>';
+    const dirHtml = '<div class="gp-include-directive"' + (showDir ? '' : ' hidden') + '>' + esc(directive || '') + '</div>' + gpGpExecDirectiveHtml(showDir);
+    return '<fieldset class="gp-include-box gp-name-list-box gp-breakdown-box" data-gp-breakdown="' + esc(t.term || '') + '">' +
+      legend + dirHtml + gpGpDrawerHtml(filterBar) + '<div class="gp-include-body">' + gpBreakdownTreeHtml(t, showCount, D) + '</div></fieldset>';
+  }
+  function gpGpBreakdownRerender(box, term, D) {
+    if (!box) return;
+    const q = String(term == null ? '' : term).trim();
+    const tree = gpBuildTermBreakdown(q, D);
+    box.setAttribute('data-gp-breakdown', q);
+    const body = box.querySelector ? box.querySelector('.gp-include-body') : null;
+    const showCount = gpGpDrawerBool(box, 'showCount');
+    if (body) body.innerHTML = gpBreakdownTreeHtml(tree, showCount, D);
+    const total = (tree.ancestors || []).length + 1 + (tree.children || []).length;
+    const cnt = box.querySelector ? box.querySelector('.gp-list-filter-count') : null;
+    if (cnt) cnt.textContent = total + '/' + total;
+    const sum = box.querySelector ? box.querySelector('.gp-name-list-total') : null;
+    if (sum) sum.textContent = String(total);
+    gpGpDrawerSync(box);
+  }
+  function gpExpandGpBreakdown(text, renderInsert, D) {
+    const src = String(text == null ? '' : text);
+    if (!GP_BREAKDOWN_RE_ANY.test(src)) return src;
+    return src.replace(GP_BREAKDOWN_RE_ONE, (m) => {
+      const p = gpParseBreakdownToken(m);
+      return renderInsert(gpBuildTermBreakdown(p.term, D), gpWhereuseCleanDirective(m, p.term), p.showCount, p.folded, p.showDirective);
+    });
+  }
   function gpWhereuseListHtml(term, hits, esc, kind) {
     const entries = hits || [];
     const k = String(kind || 'TERM').toUpperCase();
@@ -1777,7 +2084,9 @@
         if (!o.hits) o = { hits: o, corpus: [] };
         if (!o.hits[boxNo]) return;
         o.hits[boxNo] = hits;
-        el.setAttribute('data-gp-whereuse-hits', gpWhereuseJson(o));
+        // ★ setAttribute 写的是属性值，DOM 不再解码实体；⛔不能套 gpWhereuseJson（那是拼 HTML 字符串用的，
+        //   会把 " 转 &quot; → 下次 getAttribute+JSON.parse 抛错 → 整份 corpus 被丢弃，清空输入后重搜全 0）。
+        el.setAttribute('data-gp-whereuse-hits', JSON.stringify(o));
       } catch (_) {}
     });
   }
@@ -2275,6 +2584,262 @@
     else navBtn.removeAttribute('data-nav-name');
   }
   gpPmenuInstall();
+  // ========== 🆕 2026-12-04：{enum TERM="X",NAME="Y" …} 主动列举选单（共享 VIEW 引擎） ==========
+  //   与 pmenu 共用候选池/结果框/委托；差别：enum 按指令主动列举，保持出现顺序。
+  //   参数：layout=vertical|horizontal（默认 vertical）；action=show|jump（默认 show）。
+  const GP_ENUM_RE_ANY = /\{enum\b[^}]*\}/i;
+  const GP_ENUM_RE_ONE = /\{enum\b[^}]*\}/gi;
+  function gpParseEnumToken(token) {
+    const s = String(token == null ? '' : token);
+    const items = [];
+    const re = /\b(TERM|NAME)\s*=\s*(?:"([^"]*)"|'([^']*)'|“([^”]*)”|‘([^’]*)’|([^,\s}]+))/gi;
+    let m;
+    while ((m = re.exec(s)) !== null) {
+      const raw = [m[2], m[3], m[4], m[5], m[6]].find((x) => x != null);
+      const nm = String(raw == null ? '' : raw).trim();
+      if (nm) items.push({ kind: m[1].toUpperCase(), name: nm });
+    }
+    const read = (key) => {
+      const mm = s.match(new RegExp('(?:^|[\\s,])' + key + '\\s*=\\s*(?:"([^"]*)"|\'([^\']*)\'|([^\\s,}]+))', 'i'));
+      if (!mm) return '';
+      return String([mm[1], mm[2], mm[3]].find((x) => x != null) || '').trim();
+    };
+    const bool = (key, dflt) => {
+      const v = read(key).toLowerCase();
+      if (!v) return dflt;
+      return v === 'true' || v === 'on' || v === '1' || v === 'yes';
+    };
+    const lv = read('layout').toLowerCase();
+    const av = read('action').toLowerCase();
+    return {
+      items: items,
+      layout: (lv === 'horizontal' || lv === 'h') ? 'horizontal' : 'vertical',
+      action: (av === 'jump' || av === 'locate') ? 'jump' : 'show',
+      showCount: bool('showCount', false),
+      folded: bool('folded', false),
+      showDirective: read('showDirective') ? bool('showDirective', true) : null
+    };
+  }
+  function gpBuildEnumItems(parsed, D) {
+    const list = (parsed && Array.isArray(parsed.items)) ? parsed.items : [];
+    const pools = {
+      TERM: gpCollectGpPmenuItems('', D, 'TERM', true),
+      NAME: gpCollectGpPmenuItems('', D, 'NAME', true)
+    };
+    const maps = {};
+    Object.keys(pools).forEach((k) => {
+      maps[k] = new Map();
+      (Array.isArray(pools[k]) ? pools[k] : []).forEach((it) => {
+        const nm = String((it && it.name) || '').trim().toLowerCase();
+        if (nm && !maps[k].has(nm)) maps[k].set(nm, it);
+      });
+    });
+    const esc = (s) => (D && typeof D.esc === 'function') ? D.esc(s) : String(s == null ? '' : s);
+    return list.map((spec) => {
+      const kind = String(spec.kind || 'NAME').toUpperCase();
+      const name = String(spec.name || '').trim();
+      const hit = (maps[kind] || maps.NAME).get(name.toLowerCase());
+      const found = !!hit;
+      const hasFence = !!(hit && hit.hasFence);
+      const body = found
+        ? String((hit && hit.body) || '')
+        : '找不到' + (kind === 'TERM' ? '术语「' : '具名围栏「') + esc(name) + '」对应的内容。';
+      return { kind: kind, name: name, body: body, hasFence: hasFence, found: found, hasNav: found && (kind === 'NAME' || hasFence) };
+    });
+  }
+  function gpEnumBodyHtml(items, layout, action, D) {
+    const arr = Array.isArray(items) ? items : [];
+    const esc = (s) => (D && typeof D.esc === 'function') ? D.esc(s) : String(s == null ? '' : s);
+    const attr = (it) => {
+      const html = gpRenderGpBodyHtml(it.body, D);
+      const nav = it.hasNav ? ' data-nav-name="' + esc(it.name) + '"' : '';
+      return ' data-content="' + esc(html) + '" data-item-name="' + esc(it.name) + '"' +
+        ' data-nav-kind="' + esc(it.kind) + '"' + nav;
+    };
+    const label = (it) => (it.kind === 'TERM' ? '\u{1F4D6} ' : '') + '{ } ' + esc(it.name);
+    // chip 沿用正文胶囊惯例：TERM 加 📖，名称徽标统一 .gp-brace-mark 输出 { }（option 内不能放标签，用纯文字版）。
+    const chipLabel = (it) => (it.kind === 'TERM' ? '\u{1F4D6} ' : '') + '<span class="gp-brace-mark">{ }</span>' + esc(it.name);
+    // 隐藏的「定位」按钮恒输出：横式 chips 也要有，否则 action=jump 时 gpEnumJump 找不到按钮直接 return。
+    const navBtn = '<button type="button" class="gp-pmenu-nav-btn gp-enum-nav-btn" hidden title="跳转到该内容位置">定位</button>';
+    let menu;
+    if (layout === 'horizontal') {
+      menu = '<div class="gp-enum-chips">' + arr.map((it) =>
+        '<button type="button" class="gp-enum-chip' + (it.hasNav ? '' : ' is-missing') + '"' + attr(it) + '>' + chipLabel(it) + '</button>'
+      ).join('') + '</div>' + navBtn;
+    } else {
+      menu = '<div class="gp-pmenu-nav-row"><select class="gp-pmenu-select gp-enum-select" aria-label="选择枚举项目">' +
+        '<option value="">请选择…</option>' + arr.map((it, i) =>
+          '<option value="' + i + '"' + attr(it) + '>' + label(it) + '</option>').join('') + '</select>' + navBtn + '</div>';
+    }
+    const content = action === 'show'
+      ? '<div class="gp-pmenu-content">选择上方菜单项目以显示内容</div>' : '';
+    return menu + content;
+  }
+  function gpGpEnumBoxHtml(parsed, items, directive, showDirective, folded, D, srcLine) {
+    const esc = (s) => (D && typeof D.esc === 'function') ? D.esc(s) : String(s == null ? '' : s);
+    const showDir = showDirective !== false;
+    const layout = (parsed && parsed.layout) || 'vertical';
+    const action = (parsed && parsed.action) || 'show';
+    const spec = JSON.stringify((parsed && parsed.items) || []).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+    const badge = '<span class="gp-include-badge is-name" title="主动列举选单"><span class="gp-brace-mark">{ }</span></span>';
+    const foldAttr = folded === true ? ' checked data-gp-fold-default="1"'
+      : folded === false ? ' data-gp-fold-default="0"' : '';
+    const fold = '<label class="gp-include-fold" title="折叠/展开内容"><input type="checkbox" class="gp-include-fold-cb"' + foldAttr + '><span class="gp-include-fold-ico">\u25BE</span></label>';
+    const legend = '<legend class="gp-include-label">' + fold + badge + '枚举选单 <span class="gp-name-list-total">' + ((items || []).length) + '</span></legend>';
+    const dirHtml = '<div class="gp-include-directive"' + (showDir ? '' : ' hidden') + '>' + esc(directive || '') + '</div>' + gpGpExecDirectiveHtml(showDir);
+    const filterBar = '<div class="gp-list-filter-bar">' +
+      '<label class="gp-temp-name"><span>排列</span><select data-gp-temp-param="layout"><option value="vertical"' + (layout === 'vertical' ? ' selected' : '') + '>直式</option><option value="horizontal"' + (layout === 'horizontal' ? ' selected' : '') + '>横式</option></select></label>' +
+      '<label class="gp-temp-name"><span>点选</span><select data-gp-temp-param="action"><option value="show"' + (action === 'show' ? ' selected' : '') + '>输出结果</option><option value="jump"' + (action === 'jump' ? ' selected' : '') + '>跳转定位</option></select></label>' +
+      gpTempToggle(D, 'showDirective', '显示指令', showDir, '临时切换 showDirective') +
+      gpTempToggle(D, 'folded', '折叠', !!folded, '临时切换 folded（与折叠箭头同步）') +
+      '<span class="gp-list-filter-count">' + ((items || []).length) + '/' + ((items || []).length) + '</span></div>';
+    return '<fieldset class="gp-include-box gp-pmenu-box gp-enum-box" data-gp-enum="1" data-gp-enum-layout="' + esc(layout) +
+      '" data-gp-enum-action="' + esc(action) + '" data-gp-enum-items="' + spec + '"' +
+      (Number.isFinite(+srcLine) ? ' data-gp-src-line="' + (+srcLine) + '"' : '') + '>' + legend + dirHtml +
+      gpGpDrawerHtml(filterBar) + '<div class="gp-include-body">' + gpEnumBodyHtml(items, layout, action, D) + '</div></fieldset>';
+  }
+  // ★ 主窗适配：index.html 里本引擎先于 calendar-editor.js 载入并占用 __gpPmenuBound，
+  //   所以主窗的 change/input 实际走本引擎的 gpApplyGpParams；但 window.gpGpDrawerD
+  //   只由本引擎的 gpIncludeBoxHtml 赋值，主窗渲染走桌面 payload → D 恒为 null →
+  //   gpRenderGpBodyHtml 解引用 D.inline 抛错 → body 不重渲染（截图「exec 直式、结果横的」）。
+  //   主窗有桌面 rerender 时直接转交（不依赖 D）；便利贴窗走 gpGpEnumRerender 的 D-free 分支。
+  function gpEnumRerenderAdapt(box, parsed) {
+    if (!box) return;
+    if (typeof window !== 'undefined' && typeof window.tlGpEnumRerender === 'function') {
+      window.tlGpEnumRerender(box, parsed);
+      return;
+    }
+    gpGpEnumRerender(box, parsed, (typeof window !== 'undefined' && window.gpGpDrawerD) || null);
+  }
+  // ★ 便利贴窗只收到主窗渲染好的 HTML（desktop-note.js: span.innerHTML = 主窗 HTML），
+  //   从不调用本引擎的 gpIncludeBoxHtml → window.gpGpDrawerD 恒为 null。
+  //   重渲染时不能再调 gpBuildEnumItems(gpRenderGpBodyHtml 需 D)，改为从既有菜单 DOM 读回
+  //   已渲染好的 data-content/data-nav-*，这样横式 chips ↔ 直式 select 互换不依赖 D。
+  function gpEnumItemsFromRenderedDom(box) {
+    if (!box || typeof box.querySelectorAll !== 'function') return [];
+    const nodes = box.querySelectorAll('.gp-enum-chip, .gp-enum-select option[value]:not([value=""])') || [];
+    return Array.prototype.map.call(nodes, (el) => {
+      const name = String(el.getAttribute && el.getAttribute('data-item-name') || '');
+      return {
+        kind: String(el.getAttribute && el.getAttribute('data-nav-kind') || 'NAME').toUpperCase(),
+        name: name,
+        html: String(el.getAttribute && el.getAttribute('data-content') || ''),
+        hasNav: !!(el.getAttribute && el.getAttribute('data-nav-name'))
+      };
+    }).filter((it) => !!it.name);
+  }
+  function gpEnumBodyHtmlFromRendered(items, layout, action) {
+    const arr = Array.isArray(items) ? items : [];
+    const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const attr = (it) => {
+      const nav = it.hasNav ? ' data-nav-name="' + esc(it.name) + '"' : '';
+      return ' data-content="' + esc(it.html) + '" data-item-name="' + esc(it.name) + '"' +
+        ' data-nav-kind="' + esc(it.kind) + '"' + nav;
+    };
+    const label = (it) => (it.kind === 'TERM' ? '\u{1F4D6} ' : '') + '{ } ' + esc(it.name);
+    const chipLabel = (it) => (it.kind === 'TERM' ? '\u{1F4D6} ' : '') + '<span class="gp-brace-mark">{ }</span>' + esc(it.name);
+    const navBtn = '<button type="button" class="gp-pmenu-nav-btn gp-enum-nav-btn" hidden title="跳转到该内容位置">定位</button>';
+    let menu;
+    if (layout === 'horizontal') {
+      menu = '<div class="gp-enum-chips">' + arr.map((it) =>
+        '<button type="button" class="gp-enum-chip' + (it.hasNav ? '' : ' is-missing') + '"' + attr(it) + '>' + chipLabel(it) + '</button>'
+      ).join('') + '</div>' + navBtn;
+    } else {
+      menu = '<div class="gp-pmenu-nav-row"><select class="gp-pmenu-select gp-enum-select" aria-label="选择枚举项目">' +
+        '<option value="">请选择…</option>' + arr.map((it, i) =>
+          '<option value="' + i + '"' + attr(it) + '>' + label(it) + '</option>').join('') + '</select>' + navBtn + '</div>';
+    }
+    const content = action === 'show'
+      ? '<div class="gp-pmenu-content">选择上方菜单项目以显示内容</div>' : '';
+    return menu + content;
+  }
+  function gpGpEnumRerender(box, parsed, D) {
+    if (!box) return;
+    const layout = (parsed && parsed.layout) || 'vertical';
+    const action = (parsed && parsed.action) || 'show';
+    const hasD = !!(D && typeof D.markdown === 'function' && typeof D.inline === 'function');
+    // ⛔ 必须先从旧 DOM 读回项目，再覆写 body.innerHTML，否则横式 chips 会被先删掉。
+    const items = hasD ? gpBuildEnumItems(parsed, D) : gpEnumItemsFromRenderedDom(box);
+    box.setAttribute('data-gp-enum-layout', layout);
+    box.setAttribute('data-gp-enum-action', action);
+    const body = box.querySelector ? box.querySelector('.gp-include-body') : null;
+    if (body) body.innerHTML = hasD ? gpEnumBodyHtml(items, layout, action, D) : gpEnumBodyHtmlFromRendered(items, layout, action);
+    const cnt = box.querySelector ? box.querySelector('.gp-list-filter-count') : null;
+    if (cnt) cnt.textContent = items.length + '/' + items.length;
+    const total = box.querySelector ? box.querySelector('.gp-name-list-total') : null;
+    if (total) total.textContent = String(items.length);
+    gpGpDrawerSync(box);
+  }
+  function gpEnumJump(box, kind, name) {
+    if (!name) return;
+    const k = String(kind || 'NAME').toUpperCase();
+    const W = typeof window !== 'undefined' ? window : {};
+    // 主窗：直接走桌面跳转核心（calendar-editor.js 暴露到 window）。
+    if (typeof W.tlGpReturnPrepare === 'function' && typeof W.tlJumpToGpTerm === 'function') {
+      W.tlGpReturnPrepare('main', '', 0, {});
+      if (k === 'TERM') W.tlJumpToGpTerm(name);
+      else if (typeof W.tlJumpToGpName === 'function') W.tlJumpToGpName(name);
+      return;
+    }
+    // 便利贴窗：复用结果框「定位」按钮的既有 IPC 委托（desktop-note.js 绑 .gp-pmenu-nav-btn）。
+    const navBtn = box && box.querySelector ? box.querySelector('.gp-pmenu-nav-btn') : null;
+    if (!navBtn) return;
+    navBtn.hidden = false;
+    navBtn.setAttribute('data-nav-name', name);
+    navBtn.setAttribute('data-gp-pmenu-kind', k);
+    if (typeof navBtn.click === 'function') navBtn.click();
+    navBtn.hidden = true;
+  }
+  function gpGpEnumInstall() {
+    if (typeof window !== 'undefined' && window.__gpEnumBound) return;
+    if (typeof window !== 'undefined') window.__gpEnumBound = true;
+    if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
+    const apply = (box, ref) => {
+      if (!box || !ref) return;
+      const action = String(box.getAttribute('data-gp-enum-action') || 'show');
+      const name = String(ref.getAttribute('data-nav-name') || '').trim();
+      const kind = String(ref.getAttribute('data-nav-kind') || 'NAME');
+      if (action === 'jump') {
+        // 主窗已由 calendar-editor.js 的 enum 委托处理，避免双跳。
+        if (typeof window !== 'undefined' && window.__tlEnumBound) return;
+        if (name) gpEnumJump(box, kind, name);
+        return;
+      }
+      const out = box.querySelector ? box.querySelector('.gp-pmenu-content') : null;
+      if (out) out.innerHTML = String(ref.getAttribute('data-content') || '选择上方菜单项目以显示内容');
+      const navBtn = box.querySelector ? box.querySelector('.gp-enum-nav-btn') : null;
+      if (navBtn) {
+        navBtn.hidden = !name;
+        navBtn.setAttribute('data-gp-pmenu-kind', kind);
+        if (name) navBtn.setAttribute('data-nav-name', name);
+        else navBtn.removeAttribute('data-nav-name');
+      }
+    };
+    document.addEventListener('change', (e) => {
+      const sel = e.target && e.target.classList && e.target.classList.contains('gp-enum-select') ? e.target : null;
+      if (!sel) return;
+      const box = sel.closest ? sel.closest('.gp-enum-box') : null;
+      const opt = sel.selectedOptions && sel.selectedOptions[0];
+      if (box && opt && opt.value) apply(box, opt);
+    });
+    document.addEventListener('click', (e) => {
+      const chip = e.target && e.target.closest && e.target.closest('.gp-enum-chip');
+      if (!chip) return;
+      const box = chip.closest ? chip.closest('.gp-enum-box') : null;
+      if (box) { e.preventDefault(); e.stopPropagation(); apply(box, chip); }
+    });
+  }
+  gpGpEnumInstall();
+  function gpExpandGpEnums(text, renderInsert, D, baseLine) {
+    const src = String(text == null ? '' : text);
+    if (!GP_ENUM_RE_ANY.test(src)) return src;
+    const base = Number.isFinite(+baseLine) ? +baseLine : 0;
+    return src.replace(GP_ENUM_RE_ONE, (m, offset) => {
+      const p = gpParseEnumToken(m);
+      const srcLine = base + src.slice(0, offset).split('\n').length - 1;
+      return renderInsert(p, gpBuildEnumItems(p, D), m, p.showDirective, p.folded, srcLine);
+    });
+  }
   // ========== 🆕 2026-11-21：{list TERM} 术语清单（共享 VIEW 引擎） ==========
   const GP_TERM_LIST_RE_ANY = /\{list\s+TERM\b[^}]*\}/i;
   const GP_TERM_LIST_RE_ONE = /\{list\s+TERM\b[^}]*\}/gi;

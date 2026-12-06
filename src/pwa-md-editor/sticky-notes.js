@@ -1937,6 +1937,7 @@ let calStickyEditMode = false;
 let calStickyEditDirty = false;
 let calStickyEditSavePending = false;
 let calStickyEditDirtyTimer = null;
+let calStickyDotLines = new Set();   // ★ 2026-12-06：渲染态编辑小圆点所在原文行号（1-based）
 
 function calStickyCurrentEvent() {
   return ((typeof state !== 'undefined' && Array.isArray(state.calEvents)) ? state.calEvents : [])
@@ -2136,6 +2137,10 @@ function calStickySetEditMode(edit) {
   }
   // ★ v344：先记渲染视图当前可见行（body 仍可见），再进编辑。
   const enterTopLine = edit && !calStickyEditMode ? calStickyRenderedScrollLine() : -1;
+  // ★ 2026-12-06：同一时机快照编辑小圆点行号。LITE 只读贴用 CSS 隐藏圆点，故 includeHidden=true。
+  if (edit && !calStickyEditMode) {
+    calStickyDotLines = calCollectGutterDotLines(calStickyEl('calStickyBody'), true);
+  }
   calStickyEditMode = !!edit;
   if (calStickyEditMode) {
     const ev = calStickyCurrentEvent();
@@ -2201,6 +2206,7 @@ const calStickyEditGutter = createLineGutter({
   count: function () { return calStickyDoneFoldState ? calStickyDoneFoldState.orig.length : 0; },
   label: function (i) { return calStickyDoneFoldLabel(i); },
   decorate: function (info) { calStickyDoneFoldRenderRail(info); },
+  dotLines: function () { return calStickyDotLines; },
 });
 
 // ===== 🆕 編輯模式：折疊已完成的 checkbox（- [x] / - [X]）=====

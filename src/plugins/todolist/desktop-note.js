@@ -88,6 +88,7 @@ function hideAllEdgeHandles() {
 }
 let editMode = false; // 内容模式：false＝渲染（Markdown 预览）/ true＝编辑（直接改原始 notes）
 let editDirty = false;// 编辑后是否有未保存改动（⌘S 才落盘）
+let noteEditDotLines = new Set(); // 进入编辑前快照：渲染态编辑小圆点所在原文行号（1-based）
 // 🆕 定位開關：當前便利貼窗的定位詞（空字串＝不高亮）。由本窗 ☰ 菜單的 combo 搜尋框（menuOnSearchInput/menuToggleLocate）驅動；
 //    刷新/翻頁只重打高亮、不改這個值（故換張或同步後高亮仍在）。
 let NOTE_HL = '';
@@ -1081,6 +1082,31 @@ function setupControls() {
   if (editArea) {
     // 🆕 手动保存制：输入只标记「未保存」，不再自动落盘（避免打断思路、浪费 IO）
     editArea.addEventListener('input', () => { editDirty = true; markEditDirty(true); refreshDoneFoldChip(); });
+    // ★ v378：Enter 换行时锁住游标在画面中的位置——只允许下移一行；已在底部则只上推刚好可见。
+    editArea.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
+      const ta = e.currentTarget;
+      const cs = getComputedStyle(ta);
+      const fs = parseFloat(cs.fontSize) || 13;
+      const lhRaw = cs.lineHeight;
+      const lineH = (!lhRaw || lhRaw === 'normal') ? fs * 1.2
+        : (String(lhRaw).indexOf('px') >= 0 ? parseFloat(lhRaw) : parseFloat(lhRaw) * fs);
+      const caretLine = () => String(ta.value || '').slice(0, ta.selectionStart).split('\n').length - 1;
+      const topOf = (n) => {
+        const real = (typeof editAreaGutter !== 'undefined' && editAreaGutter.lineTop)
+          ? editAreaGutter.lineTop(n) : -1;
+        return real >= 0 ? real : (parseFloat(cs.paddingTop) || 0) + n * lineH;
+      };
+      const beforeScroll = ta.scrollTop;
+      const beforeY = topOf(caretLine()) - beforeScroll;
+      const nearBottom = beforeY > ta.clientHeight - lineH * 3;
+      requestAnimationFrame(() => {
+        const afterTop = topOf(caretLine());
+        let want = beforeScroll;
+        if (nearBottom) want = Math.max(beforeScroll, afterTop - ta.clientHeight + lineH * 2);
+        if (ta.scrollTop !== want) ta.scrollTop = want;
+      });
+    });
     // 编辑区不触发「点击唤起主程式」/ 双击跳转
     editArea.addEventListener('click', (e) => e.stopPropagation());
     editArea.addEventListener('dblclick', (e) => e.stopPropagation());
@@ -1369,7 +1395,11 @@ function setupControls() {
       if (pmenuNav.hidden) return;
       const nm = String(pmenuNav.getAttribute('data-nav-name') || '').trim();
       const box = pmenuNav.closest ? pmenuNav.closest('.gp-pmenu-box') : null;
-      const isTerm = !!(box && box.getAttribute('data-gp-pmenu-kind') === 'TERM');
+      // ★ enum 的定位按钮把种类写在自身 data-nav-kind（TERM/NAME），pmenu 则写在结果框 data-gp-pmenu-kind。
+      //   ⛔只读框属性会让 enum 的 TERM 项被当成 NAME → 误发 gp-name-jump → 「找不到围栏名称」。
+      const navKind = String(pmenuNav.getAttribute('data-gp-pmenu-kind') || pmenuNav.getAttribute('data-nav-kind') ||
+        (box && box.getAttribute('data-gp-pmenu-kind') || ''));
+      const isTerm = navKind.toUpperCase() === 'TERM';
       if (nm) {
         noteRecordGpJumpHistory(nm, isTerm);   // ★ v373：选框「定位」同样写入历史
         const titleText = (document.getElementById('title') || {}).textContent || '';
@@ -2078,7 +2108,8 @@ async function noteAutoMarkTermsInEditBox() {
     for (let i = c.start; i < c.end; i++) { if (used[i]) { overlap = true; break; } }
     if (overlap) continue;
     for (let i = c.start; i < c.end; i++) used[i] = true;
-    const marker = (c.def && c.def.indexOf(']]') === -1) ? ('[[' + c.term + ':' + c.def + ']]') : ('[[' + c.term + ']]');
+    // ★ v376：只给术语加 [[ ]] 外框，不把说明塞进正文（说明仍由术语表提供）。
+    const marker = '[[' + c.term + ']]';
     accepted.push({ start: c.start, end: c.end, term: c.term, marker: marker });
   }
   if (!accepted.length) { window.alert('没有发现可标示的未标注术语'); return; }
@@ -5884,6 +5915,19 @@ function noteInitGpReturnBtn() {
 
 // 🆕 刷新内容：接收主程式推来的最新渲染结果（arg.{html,titleHtml}），同步标题/正文/日期/标签
 // 标题与正文来自主程式渲染（与列表行/主窗一致）；日期·完成态·标签直接回读 calendar.md 保持权威
+// ★ v377：给 textarea 赋值时保留游标与滚动位置——编辑态收到内容刷新时，
+//   ⛔直接改 value 会把游标弹回开头（用户按 Enter 后「输入点跑掉」）。
+function noteSetTextareaValueKeepCaret(ta, value) {
+  if (!ta || ta.value === value) return false;
+  const a = ta.selectionStart;
+  const b = ta.selectionEnd;
+  const top = ta.scrollTop;
+  ta.value = value;
+  const max = ta.value.length;
+  try { ta.setSelectionRange(Math.min(a, max), Math.min(b, max)); } catch (e) {}
+  ta.scrollTop = top;
+  return true;
+}
 function applyNoteContent(arg) {
   // 翻页模式：仅当刷新的是「当前页」才重绘；其余只更新缓存（翻到该页时生效）
   if (IS_FLIP && (!arg || arg.key !== KEY || +arg.idx !== IDX)) return;
@@ -5894,17 +5938,12 @@ function applyNoteContent(arg) {
     const latestNotes = getEventNotes();
     if (editArea && typeof latestNotes === 'string' && editArea.value !== latestNotes) {
       if (!editDirty) {
-        const scrollTop = editArea.scrollTop;
-        editArea.value = latestNotes;
+        noteSetTextareaValueKeepCaret(editArea, latestNotes);
         resetDoneFold();
         applyDoneFold();
-        editArea.scrollTop = scrollTop;
       } else if (typeof previousNotes === 'string') {
         const merged = mergeAlertUpdatesIntoDraft(editArea.value, previousNotes, latestNotes);
-        if (merged !== editArea.value) {
-          editArea.value = merged;
-          markEditDirty(true);
-        }
+        if (noteSetTextareaValueKeepCaret(editArea, merged)) markEditDirty(true);
       }
     }
   }
@@ -7093,7 +7132,7 @@ function noteLineByOrder(root, lines, n, from) {
     let found = -1;
     // ★ 与主窗同口径：含花刮号指令的长行拆成多个可见片段时，取最后一个可见元素，
     //   ⛔不选隐藏的指令原文（否则看不到闪烁）；普通行完全不受影响。
-    if (want.length >= 20 && /\x7b(?:include|whereuse|list|pmenu|gp)/i.test(String(lines[i] || ''))) {
+    if (want.length >= 20 && /\x7b(?:include|whereuse|list|pmenu|enum|breakdown|gp)/i.test(String(lines[i] || ''))) {
       for (let k = j; k < cands.length; k += 1) {
         const got = noteLineCompact(cands[k].textContent);
         if (got && got.length >= 4 && want.indexOf(got) >= 0 && !(cands[k].matches && cands[k].matches('.gp-include-directive, .gp-exec-directive'))) {
@@ -7149,7 +7188,7 @@ function noteGpBoxAnchorForLine(body, line, lines) {
   }
   // ★ 花刮号指令行：按「行号所属围栏 + 指令出现序号」定位结果框，⛔不按参数值/文字找。
   //   同一份备注里常有两条同名指令（不同行），从头遍历属性会先命中前面那行。
-  const dirRe = new RegExp('\\x7b(?:include|whereuse|list|pmenu|locate)\\b[^\\x7d]*\\x7d', 'gi');
+  const dirRe = new RegExp('\\x7b(?:include|whereuse|list|pmenu|locate|enum|breakdown)\\b[^\\x7d]*\\x7d', 'gi');
   const own = raw.match(dirRe);
   if (!own || !own.length) return null;
   let scope = body, start = 0, span = Infinity;
@@ -7850,6 +7889,29 @@ function gotoEditLine(line0, focus) {
   return true;
 }
 function scrollEditAreaToLine(line0) { return gotoEditLine(line0, false); }
+// ★ v379：离开编辑模式的三选确认：save / discard / stay（Esc 与点背景＝stay）。
+function noteAskExitEdit() {
+  return new Promise((resolve) => {
+    const ov = document.getElementById('noteExitEditDialog');
+    if (!ov) { resolve(window.confirm('内容有未保存的改动。确定＝保存并退出；取消＝留在编辑') ? 'save' : 'stay'); return; }
+    const done = (v) => {
+      document.removeEventListener('keydown', esc, true);
+      ov.classList.remove('show');
+      ov.onclick = null;
+      ov.querySelectorAll('[data-act]').forEach((b) => { b.onclick = null; });
+      resolve(v);
+    };
+    ov.querySelectorAll('[data-act]').forEach((b) => { b.onclick = () => done(b.getAttribute('data-act')); });
+    ov.onclick = (e) => { if (e.target === ov) done('stay'); };
+    const esc = (e) => {
+      if (e.key !== 'Escape' || !ov.classList.contains('show')) return;
+      document.removeEventListener('keydown', esc, true);
+      done('stay');
+    };
+    document.addEventListener('keydown', esc, true);
+    ov.classList.add('show');
+  });
+}
 async function setEditMode(edit) {
   // 🆕 VIEW 贴是「🔔 提醒」汇总投影，没有可写回的原文 → 编辑模式一律不进
   //    （左下角把手已由 CSS 收起，这里挡的是键盘／程式化调用等其他入口）
@@ -7858,14 +7920,15 @@ async function setEditMode(edit) {
   const ea = document.getElementById('editArea');
   // 离开编辑模式前：有未保存改动 → 先确认（默认留在编辑模式，取消＝不丢改动）
   if (!edit && editMode && editDirty) {
-    const ok = window.confirm('内容有未保存的改动。\n\n确定＝先保存再返回渲染模式\n取消＝留在编辑模式（不丢改动）');
-    if (ok) {
-      if (!await saveNoteEdit()) return;
-    }
-    else { syncEditSeg(); return; }
+    const choice = await noteAskExitEdit();
+    if (choice === 'stay') { syncEditSeg(); return; }
+    if (choice === 'save' && !await saveNoteEdit()) return;
+    // discard：直接走下面的退出分支，editDirty 会在那里清掉，不写盘。
   }
   // ★ v344：先记下渲染视图当前可见的原文行（此时 body 仍可见），再进编辑。
   const enterTopLine = edit && !editMode ? noteRenderedScrollLine() : -1;
+  // ★ 2026-12-05：同一时机快照渲染态编辑小圆点行号，供编辑态行号条反白圈示。
+  if (edit && !editMode) noteEditDotLines = noteCollectEditDotLines();
   editMode = !!edit;
   if (editMode) {
     if (ea) { ea.value = getEventNotes(); applyContentFont(); ea.style.boxShadow = ''; }
@@ -7939,6 +8002,34 @@ function isEditAreaVisible() {
   const ea = document.getElementById('editArea');
   if (!note || !ea) return false;
   return note.classList.contains('editing') && ea.offsetParent !== null;
+}
+// ★ 2026-12-05：进入编辑前，从「渲染画面」快照编辑小圆点所在的原文行号。
+//   .ev-md-edit[data-line] / .md-unit-edit[data-start] 都是 0-based；这里统一存 1-based，
+//   与行号条 label / doneFoldLabel 同口径。⛔不收 .ev-cb（那是 checkbox 本体，不是编辑小圆点）。
+function noteCollectEditDotLines() {
+  const out = new Set();
+  const body = document.getElementById('body');
+  if (!body || !body.querySelectorAll) return out;
+  const dots = body.querySelectorAll('.ev-md-edit[data-line], .md-unit-edit[data-start]');
+  Array.prototype.forEach.call(dots, (d) => {
+    const cs = window.getComputedStyle ? window.getComputedStyle(d) : null;
+    if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) return;
+    const raw = d.hasAttribute('data-line') ? d.getAttribute('data-line') : d.getAttribute('data-start');
+    const n0 = parseInt(String(raw == null ? '' : raw), 10);
+    if (Number.isInteger(n0) && n0 >= 0) out.add(n0 + 1);
+  });
+  return out;
+}
+// 行号条 decorate：把快照命中的行号圈起来并反白显示。
+function noteDotLineRender(context) {
+  const inner = context && context.inner;
+  if (!inner || !inner.querySelectorAll || !noteEditDotLines || !noteEditDotLines.size) return;
+  const nums = inner.querySelectorAll('.gutter-num');
+  Array.prototype.forEach.call(nums, (n) => {
+    const raw = n._label != null ? n._label : n.textContent;
+    const line = parseInt(String(raw == null ? '' : raw).trim(), 10);
+    n.classList.toggle('is-dot', Number.isInteger(line) && noteEditDotLines.has(line));
+  });
 }
 // ── 行号边条工厂（本窗体与主窗体各持一份同名实现，算法一致）───────────────────────
 //  · 行号是编辑器的固有装饰，不是内容的附属：文档为空时 ''.split('\n') 得到 [''] → 恒有第 1 行。
@@ -8124,7 +8215,7 @@ const editAreaGutter = createLineGutter({
   // 折叠时行号沿用原文编号（可见行显示 1,2,5…），并在折叠缝隙上渲染可点开该块的标记
   count: function () { return doneFoldState ? doneFoldState.orig.length : 0; },
   label: function (i) { return doneFoldLabel(i); },
-  decorate: function (info) { doneFoldRenderRail(info); },
+  decorate: function (info) { doneFoldRenderRail(info); noteDotLineRender(info); },
 });
 function refreshLineGutter() { editAreaGutter.refresh(); }
 function startGutterLoop() { editAreaGutter.start(); }
@@ -8361,7 +8452,7 @@ function setDoneFoldState(lines, hiddenIdx, expandedSet) {
   doneFoldState = null;
   doneFoldBump();
   if (!hidden.length) {
-    if (ea && ea.value !== fullText) ea.value = fullText;
+    noteSetTextareaValueKeepCaret(ea, fullText);
     syncDoneFoldChip();
     editAreaGutter.invalidate();
     editAreaGutter.start();
@@ -8370,7 +8461,7 @@ function setDoneFoldState(lines, hiddenIdx, expandedSet) {
   const proj = projectDoneLines(lines, hidden);
   doneFoldState = { orig: lines, hidden: hidden, baseMap: proj.map, expanded: expandedSet || new Set() };
   const viewText = proj.view.join('\n');
-  if (ea && ea.value !== viewText) ea.value = viewText;
+  noteSetTextareaValueKeepCaret(ea, viewText);
   syncDoneFoldChip();
   editAreaGutter.invalidate();
   editAreaGutter.start();
@@ -8392,7 +8483,7 @@ function expandDoneFold() {
   const full = doneFoldCurrentText();
   doneFoldState = null;
   doneFoldBump();
-  if (ea.value !== full) ea.value = full;
+  noteSetTextareaValueKeepCaret(ea, full);
   ea.scrollTop = keepTop;
   syncDoneFoldChip();
   editAreaGutter.invalidate();
@@ -9659,12 +9750,35 @@ function noteMarkerParseDirectiveAttrs(token) {
   const kind = (body.trim().match(/^(NAME|TERM|picture)\b/i) || [])[1] || '';
   return { head: m[1], body: body, attrs: attrs, kind: kind ? (kind.toLowerCase() === 'picture' ? 'picture' : kind.toUpperCase()) : '' };
 }
+// 🆕 2026-12-04：选字后感知——选中 [[术语]]／纯文字词组时直接开 TERM 编辑框并预填。
+//   ⛔只认 {...} 会让 [[便利贴]] 退化成通用清单，用户三下 Shift 后还要自己找「📖 术语解释」。
+function noteMarkerDetectFromBracketSelection(raw) {
+  const text = String(raw == null ? '' : raw).trim();
+  if (!text) return null;
+  const RESERVED = /^(alert|cp|cr|dl|remind|bookmark)\b/i;   // 这些 [[...]] 另有专属含义，交给清单别抢
+  const m = text.match(/^\[\[([^\]\n]*)\]\]$/);
+  let inner = null;
+  if (m) inner = m[1];
+  else if (!/[\[\]{}|\n]/.test(text) && text.length <= 40 && !RESERVED.test(text)) inner = text;
+  if (inner == null) return null;
+  const parts = inner.split(':');
+  const term = String(parts[0] || '').trim();
+  if (!term || RESERVED.test(term)) return null;
+  const def = (typeof NOTE_MARKER_DEFS !== 'undefined' ? NOTE_MARKER_DEFS : []).find((d) => d.id === 'term');
+  if (!def) return null;
+  const preset = { term: term, def: '', domain: '', release: '', parent: '' };
+  // 与 term 表单字段顺序同口径：释义 / 领域 / 发行 / 父阶；空段保持空字串。
+  ['def', 'domain', 'release', 'parent'].forEach((key, i) => {
+    if (i + 1 < parts.length) preset[key] = String(parts[i + 1]).trim();
+  });
+  return { def: def, preset: preset };
+}
 function noteMarkerDetectFromSelection(raw) {
   const text = String(raw == null ? '' : raw).trim();
   if (!text) return null;
   const tokens = text.match(/\{[^{}]*\}/g) || [];
   const token = tokens.find((t) => /^\{(include|list|pmenu|gp)\b/i.test(t)) || tokens[0];
-  if (!token) return null;
+  if (!token) return noteMarkerDetectFromBracketSelection(text);
   const p = noteMarkerParseDirectiveAttrs(token);
   if (!p) return null;
   const bool = (k) => Object.prototype.hasOwnProperty.call(p.attrs, k) ? String(p.attrs[k]) : '';
@@ -10157,7 +10271,7 @@ function noteMarkerApplyPreset(def, preset) {
     }
   }
 }
-async function noteMarkerShowForm(def, preset) {
+async function noteMarkerShowForm(def, preset, reference) {
   noteMarkerDef = def;
   const list = document.getElementById('noteMarkerList');
   const form = document.getElementById('noteMarkerForm');
@@ -10220,6 +10334,25 @@ async function noteMarkerShowForm(def, preset) {
   }
   noteMarkerSyncAlertSchedule();
   noteMarkerApplyPreset(def, preset);
+  // ★ 已有属性值只显示在栏位下方当参照（⛔不写 value，否则插入时会一起落盘）。
+  if (reference && typeof reference === 'object') {
+    Object.keys(reference).forEach((key) => {
+      const row = form.querySelector('[data-nm-field="' + key + '"]');
+      if (!row) return;
+      const cur = document.getElementById('nmf_' + key);
+      const curVal = cur ? String(cur.value == null ? '' : cur.value).trim() : '';
+      const raw = reference[key];
+      const vals = (Array.isArray(raw) ? raw : [raw]).map((v) => String(v == null ? '' : v).trim()).filter(Boolean);
+      vals.forEach((val) => {
+        if (curVal === val) return;  // 选区已填同值就不重复提示
+        const hint = document.createElement('div');
+        hint.className = 'nm-ref';
+        hint.textContent = '原有：' + val;
+        hint.title = val;
+        row.appendChild(hint);
+      });
+    });
+  }
   back.hidden = false;
   ins.hidden = false;
   noteMarkerUpdatePreview();
@@ -10474,8 +10607,49 @@ async function noteMarkerOpenList() {
   // 🆕 选区辨认：选中现成花刮号指令时，直接开对应表单并预填，不再要求先从清单挑一项。
   const hit = noteMarkerDetectFromSelection(noteMarkerSelectedText());
   if (hit && hit.def) {
+    const preset = hit.preset || {};
+    let reference = null;
+    // ★ TERM 感知：已有属性只在栏位下方当「原有值」参照显示，⛔不写进输入框——
+    //   写进输入框会随插入一起落盘，等于把别处的定义复制一份到每个术语上。
+    //   字典与主进程 sticky-note-terms（自动标示术语同源）一致。
+    if (hit.def.id === 'term' && preset.term) {
+      try {
+        const wanted = String(preset.term).trim().toLowerCase();
+        let found = null;
+        try {
+          // 新口径：每个栏位收集全部不同值（同一 TERM 散在不同位置的设定都要看得到）。
+          const all = await ipcRenderer.invoke('sticky-note-term-fields');
+          found = (all || []).find((t) => String((t && t.term) || '').trim().toLowerCase() === wanted);
+          if (found) {
+            reference = {};
+            ['def', 'domain', 'release', 'parent'].forEach((k) => {
+              const raw = found[k];
+              const best = Array.isArray(raw)
+                ? raw.map((v) => String(v == null ? '' : v).trim()).filter(Boolean).sort((a, b) => b.length - a.length)[0]
+                : String(raw == null ? '' : raw).trim();
+              if (best) reference[k] = best;
+            });
+          }
+        } catch (_) {
+          // 兼容旧主进程：只有合并后的单值字典时仍显示那一条。
+          const terms = await ipcRenderer.invoke('sticky-note-terms');
+          found = (terms || []).find((t) => String((t && t.term) || '').trim().toLowerCase() === wanted);
+          if (found) {
+            reference = {};
+            ['def', 'domain', 'release', 'parent'].forEach((k) => {
+              const v = String(found[k] == null ? '' : found[k]).trim();
+              if (v) reference[k] = v;
+            });
+          }
+        }
+      } catch (_) { /* 字典读取失败不影响表单，仍可用选区自带值 */ }
+    }
     ov.classList.add('show');
-    await noteMarkerShowForm(hit.def, hit.preset);
+    await noteMarkerShowForm(hit.def, preset, reference);
+    if (reference) {
+      const title = document.getElementById('noteMarkerTitle');
+      if (title) title.textContent += '（原有值仅作参照，留空＝不改动）';
+    }
     return;
   }
   noteMarkerShowList();

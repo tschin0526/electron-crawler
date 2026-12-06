@@ -8,7 +8,7 @@ const VIEWS = ['edit', 'preview', 'split', 'events'];
 
 // 📌 應用版本號（單一可信來源）。
 // 每次改動都要 +1，方便在手機上確認跑的是不是最新版（狀態列左下角會顯示）。
-const APP_VERSION = '1.10.187';
+const APP_VERSION = '1.10.201';
 
 // 可處理的文字檔副檔名白名單（對齊 todo 編輯器 TEXT_EXTS，取常用子集）
 const TEXT_EXTS = [
@@ -1385,8 +1385,19 @@ function dispatchDataAwareEditor() {
 }
 
 // 切換視圖：edit / preview / split
+// ★ 2026-12-06：按當前視圖取「渲染态圆点」宿主；edit 视图取上一帧仍在 DOM 的预览/行程结果。
+function calGutterDotRootsForView(view) {
+  const preview = document.getElementById('preview');
+  const eventsPane = document.getElementById('events-pane');
+  if (view === 'events') return eventsPane ? [eventsPane] : [];
+  if (view === 'preview' || view === 'split') return preview ? [preview] : [];
+  if (view === 'edit') return [preview, eventsPane].filter(Boolean);
+  return [];
+}
 function setView(view) {
   if (VIEWS.indexOf(view) === -1) view = 'edit';
+  const editorView = view === 'edit' || view === 'split';
+  const preDots = editorView ? calCollectGutterDotLines(calGutterDotRootsForView(state.view), false) : null;
   state.view = view;
 
   // 誰顯示完全交給 CSS（容器上的 data-view），JS 不逐個加減 class
@@ -1404,6 +1415,11 @@ function setView(view) {
   });
 
   updatePreview();
+  // ★ 2026-12-06：split/preview 重绘后重新快照；edit 视图沿用上一帧渲染结果。
+  if (editorView) {
+    const postDots = calCollectGutterDotLines(calGutterDotRootsForView(view), false);
+    editorDotLines = postDots.size ? postDots : (preDots || new Set());
+  }
   saveSettings();
 }
 
@@ -1654,6 +1670,26 @@ function restoreDraft() {
 //    每帧只強制排版一次，打字延遲隨行數線性而非平方增長。
 //  · 改邊条寬 → textarea 重排後，clientWidth 是同一趟讀到的新值，mirror 立刻按新寬量測，
 //    故不需要 _settling 二次 rAF 復檢（那趟復檢會讓行號滯後一帧、舊行號殘留可見）。
+// ★ 2026-12-06：行号圈示渲染态编辑小圆点。圆点 data-line/data-start 是 0-based，这里统一存 1-based。
+let editorDotLines = new Set();      // 主编辑区（#editor）快照
+function calCollectGutterDotLines(roots, includeHidden) {
+  const out = new Set();
+  const list = Array.isArray(roots) ? roots : [roots];
+  list.forEach((root) => {
+    if (!root || !root.querySelectorAll) return;
+    const dots = root.querySelectorAll('.ev-md-edit[data-line], .md-unit-edit[data-start]');
+    Array.prototype.forEach.call(dots, (d) => {
+      if (!includeHidden && window.getComputedStyle) {
+        const cs = window.getComputedStyle(d);
+        if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) return;
+      }
+      const raw = d.hasAttribute('data-line') ? d.getAttribute('data-line') : d.getAttribute('data-start');
+      const n0 = parseInt(String(raw == null ? '' : raw), 10);
+      if (Number.isInteger(n0) && n0 >= 0) out.add(n0 + 1);
+    });
+  });
+  return out;
+}
 function createLineGutter(cfg) {
   function els() {
     return {
@@ -1770,6 +1806,7 @@ function createLineGutter(cfg) {
       inner.appendChild(n);
       nums.push(n);
     }
+    const dotSet = typeof cfg.dotLines === 'function' ? cfg.dotLines() : null;
     for (let i = 0; i < nums.length; i++) {
       const n = nums[i];
       const top = tops[i] + 'px';
@@ -1779,6 +1816,8 @@ function createLineGutter(cfg) {
       if (n._lh !== lhStr) { n._lh = lhStr; n.style.height = lhStr; n.style.lineHeight = lhStr; }
       const label = cfg.label ? String(cfg.label(i)) : String(i + 1);
       if (n._label !== label) { n._label = label; n.textContent = label; }
+      const lineNo = parseInt(label, 10);
+      n.classList.toggle('is-dot', !!(dotSet && dotSet.size && Number.isInteger(lineNo) && dotSet.has(lineNo)));
     }
 
     syncScroll(ta, inner);
@@ -1829,6 +1868,7 @@ const editorGutter = createLineGutter({
   // 手機版顯隱由容器 data-view 的 CSS 控制（無 inline style），用 offsetParent 判真實可見；
   // 切到 preview/events 時 tick 下一帧自停，setView 切回 edit/split 時再自啟。
   visible: function (e) { return e.ta.offsetParent !== null; },
+  dotLines: function () { return editorDotLines; },
 });
 
 // 啟動應用（兼容兩種時序：DOM 已就緒直接執行，否則等 DOMContentLoaded）
