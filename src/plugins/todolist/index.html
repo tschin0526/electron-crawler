@@ -3051,6 +3051,63 @@
     .gp-return-name-pick-sticky { flex: 0 0 auto; min-width: 16px; text-align: center; font-size: 11px; color: #aaa; }
     .gp-return-name-pick-sticky.has { color: #c8912a; }
     .gp-return-name-pick-lines { flex: 0 0 auto; min-width: 34px; text-align: right; font-size: 10px; color: #9a7b12; font-variant-numeric: tabular-nums; }
+    /* 🆕 主窗日程编辑「备注」三下 Shift 快捷插字浮层：与便利贴 #noteMarkerBox 同源同款，
+       前缀独立避免污染主窗；z-index 13000 高于 #tlEvFormOverlay(12000)，所以盖在编辑弹窗之上而不关它。 */
+    #tlMkOv { position: fixed; inset: 0; z-index: 13000; display: none; align-items: center; justify-content: center; padding: 20px; background: rgba(0,0,0,.45); }
+    #tlMkOv.show { display: flex; }
+    #tlMkBox { flex: none; margin: auto; box-sizing: border-box; width: min(92vw, 410px); max-height: min(86vh, 720px); overflow-y: auto;
+      padding: 12px; border: 1.5px solid #D4AF37; border-radius: 10px; background: var(--ev-card, #fff); color: var(--ev-text, #33384a);
+      font-size: 12px; box-shadow: 0 16px 40px rgba(0,0,0,.5); }
+    #tlMkBox [hidden] { display: none !important; }
+    #tlMkBox select option { background: var(--ev-card, #fff); color: var(--ev-text, #33384a); }
+    #tlMkBox .ac-title { margin-bottom: 6px; font-weight: 600; }
+    #tlMkBox .ac-hint { margin-top: 6px; font-size: 10px; opacity: .66; line-height: 1.4; }
+    #tlMkBox .ac-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+    #tlMkBox .ac-copy { padding: 4px 10px; border: 1px solid rgba(127,127,127,.45); border-radius: 6px; background: rgba(127,127,127,.12); color: inherit; font: inherit; font-size: 11px; cursor: pointer; }
+    #tlMkBox .ac-copy:hover { background: rgba(127,127,127,.24); }
+    #tlMkBox .ac-primary { background: rgba(212,175,55,.28); border-color: #D4AF37; font-weight: 600; }
+    #tlMkBox .ac-primary:hover { background: rgba(212,175,55,.45); }
+    #tlMkBox .ac-copy:disabled { opacity: .38; cursor: default; }
+    #tlMkBox .ac-copy:disabled:hover { background: rgba(127,127,127,.12); }
+    #tlMkBox .nm-list { display: flex; flex-direction: column; gap: 5px; max-height: 52vh; overflow-y: auto; }
+    #tlMkBox .nm-item { display: block; box-sizing: border-box; width: 100%; padding: 6px 9px; border: 1px solid rgba(212,175,55,.55); border-radius: 8px; background: rgba(212,175,55,.12); color: inherit; font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+    #tlMkBox .nm-item:hover { background: rgba(212,175,55,.28); }
+    #tlMkBox .nm-item:focus-visible { outline: 2px solid #D4AF37; outline-offset: 1px; background: rgba(212,175,55,.28); }
+    #tlMkBox .nm-item .nm-syntax { display: block; margin-top: 2px; font-size: 10px; opacity: .68; font-family: ui-monospace, Menlo, Consolas, monospace; word-break: break-all; }
+    #tlMkBox .nm-line-picks-head { font-size: 10px; color: #9a7b12; padding: 0 2px 2px; }
+    #tlMkBox .nm-line-pick { display: flex; align-items: baseline; gap: 8px; }
+    #tlMkBox .nm-line-pick-label { flex: 0 0 auto; font-weight: 600; }
+    #tlMkBox .nm-line-pick-token { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; opacity: .8; font-family: ui-monospace, Menlo, Consolas, monospace; }
+    #tlMkBox .nm-form { display: flex; flex-direction: column; gap: 6px; }
+    #tlMkBox .nm-row { display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 4px 6px; align-items: center; }
+    #tlMkBox .nm-row > .nm-label { font-size: 11px; opacity: .9; }
+    #tlMkBox .nm-row > .nm-ctl { display: flex; align-items: center; gap: 4px; min-width: 0; }
+    #tlMkBox .nm-row > .nm-ref { grid-column: 2; font-size: 10px; line-height: 1.3; opacity: .72; word-break: break-all; max-height: 2.6em; overflow: hidden; }
+    #tlMkBox .nm-row input, #tlMkBox .nm-row select, #tlMkBox .nm-row textarea { box-sizing: border-box; min-width: 0; margin: 0; padding: 4px 6px; border: 1px solid #D4AF37; border-radius: 6px; font: inherit; font-size: 12px; color: inherit; background: rgba(127,127,127,.08); }
+    #tlMkBox .nm-row input.nm-wide, #tlMkBox .nm-row textarea.nm-wide { flex: 1 1 auto; width: 100%; }
+    #tlMkBox .nm-row textarea.nm-wide { min-height: 42px; resize: vertical; font-family: ui-monospace, Menlo, Consolas, monospace; line-height: 1.4; }
+    #tlMkBox .nm-row input.nm-num { flex: none; width: 52px; }
+    #tlMkBox .nm-row select { flex: none; width: auto; }
+    #tlMkBox .nm-row select.nm-wide { flex: 1 1 auto; width: 100%; }
+    #tlMkBox .nm-gp-name { display: flex; flex: 1 1 auto; min-width: 0; }
+    #tlMkBox .nm-gp-name > select, #tlMkBox .nm-gp-name > input { flex: 1 1 auto; width: 100%; }
+    /* locate 标题／NAME 围栏名称：输入栏 + ▼ 开窗，候选窗贴栏位下方（主窗已有 .gp-return-name-* 基础样式） */
+    #tlMkBox .nm-sticky-pick, #tlMkBox .nm-name-pick { position: relative; display: flex; flex: 1 1 auto; min-width: 0; }
+    #tlMkBox .nm-sticky-pick > input.nm-wide, #tlMkBox .nm-name-pick > input.nm-wide { width: 100%; padding-right: 26px !important; }
+    #tlMkBox .nm-sticky-pick > .gp-return-name-picks, #tlMkBox .nm-name-pick > .gp-return-name-picks {
+      position: absolute; left: 0; right: 0; top: 100%; width: 100%; z-index: 2;
+      max-height: 190px; overflow-y: auto; margin-top: 2px;
+    }
+    #tlMkBox .nm-schedule { display: flex; flex: 1 1 auto; flex-direction: column; gap: 4px; min-width: 0; width: 100%; }
+    #tlMkBox .nm-schedule-values { display: flex; gap: 4px; min-width: 0; }
+    #tlMkBox .nm-schedule-values .nm-schedule-date { flex: 1 1 auto; min-width: 0; }
+    #tlMkBox .nm-schedule-values input[type="date"] { width: 100%; }
+    #tlMkBox .nm-schedule-values input[type="time"] { flex: none; width: 94px; }
+    #tlMkBox .nm-schedule-days { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+    #tlMkBox .nm-schedule-days label { display: flex; align-items: center; gap: 3px; white-space: nowrap; font-size: 11px; }
+    #tlMkBox .nm-schedule-days input[type="checkbox"] { width: 13px; height: 13px; margin: 0; padding: 0; accent-color: #D4AF37; }
+    #tlMkBox .nm-preview { margin-top: 8px; padding: 6px 8px; border: 1px dashed rgba(212,175,55,.75); border-radius: 8px; background: rgba(127,127,127,.1); font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+    #tlMkBox .nm-preview.is-error { border-color: rgba(220,38,38,.75); color: #b91c1c; font-family: inherit; }
     .gp-return-manual-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
     .gp-return-manual-actions button {
       padding: 4px 10px; border: 1px solid rgba(212,175,55,.65); border-radius: 6px;
@@ -6162,6 +6219,23 @@
         <button type="button" class="btn btn-primary" id="tlEvFormSave" onclick="tlSaveEventForm()">写入编辑内容</button>
       </div>
       <div class="tl-ev-form-hint" id="tlEvFormHint">写入后按编辑器「保存」，把改动写回 calendar.md</div>
+    </div>
+  </div>
+
+  <!-- 🆕 主窗日程编辑「备注」三下 Shift 快捷插字浮层：与便利贴 #noteMarkerOv 同源。
+       清单与表单由 marker-quick-insert-main.js 的 TL_MK_DEFS 动态生成，新增标示不必动 markup。 -->
+  <div id="tlMkOv">
+    <div id="tlMkBox">
+      <div class="ac-title" id="tlMkTitle">⌨ 插入标示／花刮号指令</div>
+      <div class="nm-list" id="tlMkList"></div>
+      <div class="nm-form" id="tlMkForm" hidden></div>
+      <div class="nm-preview" id="tlMkPreview" hidden></div>
+      <div class="ac-hint" id="tlMkHint">连按三下 Shift 叫出本菜单 · 清单态 ↑↓ 选项目、Enter 确认；表单态 Enter／Shift+Enter 换行、点「插入」确认 · 框选花刮号指令／闹铃标记会直接开对应编辑框；无框选时以游标所在行感知</div>
+      <div class="ac-actions">
+        <button type="button" class="ac-copy" id="tlMkBackButton" hidden>← 重选标示</button>
+        <button type="button" class="ac-copy" id="tlMkCancel">取消</button>
+        <button type="button" class="ac-copy ac-primary" id="tlMkInsert" hidden>插入</button>
+      </div>
     </div>
   </div>
 
@@ -13437,6 +13511,8 @@
        规则本体存 data/view-sticky-rules.json（main-modules/view-sticky-rules.js），入口目前挂在便利贴窗菜单。 -->
   <script src="view-sticky-rules.js"></script>
   <script src="calendar-editor.js"></script>
+  <!-- 🆕 主窗日程编辑「备注」三下 Shift 快捷插字：与 desktop-note.js 同源，适配层见 window.tlQuickInsertApi -->
+  <script src="marker-quick-insert-main.js"></script>
   <script>
 
     // 更新文件路径显示

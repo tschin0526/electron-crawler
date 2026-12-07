@@ -11362,6 +11362,8 @@
       const scrollAfterSave = tlEvFormScrollOnCloseUid === closingUid;
       const ov = document.getElementById('tlEvFormOverlay');
       if (ov) ov.style.display = 'none';
+      // 🆕 三下 Shift 快捷插字浮层跟着编辑弹窗一起收，绝不残留盖住下一次编辑。
+      if (typeof window.tlMkClose === 'function') window.tlMkClose(true);
       tlEvFormUid = null;
       tlEvFormScrollOnCloseUid = null;
       tlEvFormFromNote = false;
@@ -12635,3 +12637,59 @@
         }
       });
     })();
+
+    // 🆕 2026-12-06：主窗日程编辑「备注」三下 Shift 快捷插字适配层（marker-quick-insert-main.js 用）。
+    //   数据一律复用本文件单一口径，⛔不在快捷插字模块另起扫描，也不依赖便利贴窗的 IPC。
+    if (typeof window !== 'undefined') {
+      window.tlQuickInsertApi = {
+        toast: (msg, bad) => {
+          if (typeof showToast === 'function') showToast(String(msg || ''), bad ? 'danger' : 'success');
+        },
+        locateCandidates: (partial) => {
+          try { return tlGpLocateNameCandidates(partial); } catch (_) { return []; }
+        },
+        // 主窗候选窗原本只回填两栏；补挂 onPick 让「备注」里的 locate 预览跟着刷新。
+        showLocatePicks: (panel, titleInput, dateInput, cands, onPick) => {
+          if (!panel) return;
+          tlGpShowLocateNamePicks(panel, titleInput, dateInput, cands);
+          if (typeof onPick === 'function') {
+            const box = panel.querySelector('.gp-return-name-picks');
+            if (box) {
+              Array.prototype.forEach.call(box.querySelectorAll('.gp-return-name-pick'), (b) => {
+                b.addEventListener('click', () => onPick());
+              });
+            }
+          }
+        },
+        normTitle: (s) => tlNormManualTitle(s),
+        termReference: (term) => {
+          const key = String(term == null ? '' : term).trim().toLowerCase();
+          if (!key) return null;
+          const map = tlCollectTerms();
+          return (map && typeof map.get === 'function') ? (map.get(key) || null) : null;
+        },
+        gpNameChoices: () => {
+          const out = { NAME: [], TERM: [] };
+          const add = (arr, s) => {
+            const v = String(s == null ? '' : s).trim();
+            if (v && arr.indexOf(v) < 0) arr.push(v);
+          };
+          try {
+            const names = tlCollectGpNames();
+            if (names && typeof names.forEach === 'function') {
+              names.forEach((hits) => {
+                (Array.isArray(hits) ? hits : []).forEach((h) => add(out.NAME, h && h.name));
+              });
+            }
+          } catch (_) { /* 名称索引失败不影响表单，仍可手输 */ }
+          try {
+            const terms = tlCollectTerms();
+            if (terms && typeof terms.forEach === 'function') {
+              terms.forEach((t) => add(out.TERM, t && t.term));
+            }
+          } catch (_) { /* 术语索引失败不影响表单，仍可手输 */ }
+          return out;
+        }
+      };
+    }
+

@@ -1778,33 +1778,104 @@ function calGpDrawerInitFromSource(box) {
 function calGpDirectiveNorm(s) {
   return String(s == null ? '' : s).replace(/[“”]/g, '"').replace(/[‘’]/g, "'").replace(/\s+/g, ' ').trim();
 }
-function calGpDirectiveOrdinalOfBox(box) {
-  if (!box || !box.querySelector) return -1;
-  const dirEl = box.querySelector('.gp-include-directive');
-  if (!dirEl) return -1;
-  const want = calGpDirectiveNorm(dirEl.textContent);
-  const boxes = document.querySelectorAll('.gp-include-box') || [];
-  let before = 0;
-  for (let i = 0; i < boxes.length; i++) {
-    if (boxes[i] === box) return before;
-    const d = boxes[i].querySelector ? boxes[i].querySelector('.gp-include-directive') : null;
-    if (d && calGpDirectiveNorm(d.textContent) === want) before++;
-  }
-  return -1;
+function calGpDirectiveHead(s) {
+  const m = /^\{\s*([A-Za-z]+)/i.exec(String(s == null ? '' : s).trim());
+  return m ? m[1].toLowerCase() : '';
 }
-function calGpDirectiveReplaceInNotes(text, oldDir, newDir, ordinal) {
-  if (ordinal < 0 || !oldDir || !newDir) return null;
+// ★ 同一颗 ⚙ 可能对应「同文指令的第 n 笔」或「同类指令的第 n 笔」。
+//   画面 directive 与缓冲原文有细微差异时，exact 会失效，但 head 仍可靠；两者都带出来。
+function calGpDirectiveOrdinalsOfBox(box) {
+  if (!box || !box.querySelector) return null;
+  const dirEl = box.querySelector('.gp-include-directive');
+  if (!dirEl) return null;
+  const want = calGpDirectiveNorm(dirEl.textContent);
+  const wantHead = calGpDirectiveHead(dirEl.textContent);
+  const doc = box.ownerDocument || (typeof document !== 'undefined' ? document : null);
+  // ★ 序号必须按「所属那张便利贴/那一条行程的 notes」数，不能跨整份文件数：
+  //   include 草稿的指令与主档指令混在一起时，跨文件数会把第 1 笔算成第 N 笔。
+  const stickyRoot = box.closest ? box.closest('#calStickyBody') : null;
+  const notesRoot = box.closest ? box.closest('.ev-notes, .notes, .ev-tip-notes') : null;
+  const scope = stickyRoot || notesRoot || doc;
+  const boxes = scope && scope.querySelectorAll ? (scope.querySelectorAll('.gp-include-box') || []) : [];
+  let exact = 0, head = 0;
+  for (let i = 0; i < boxes.length; i++) {
+    if (boxes[i] === box) return { exact: exact, head: head };
+    const d = boxes[i].querySelector ? boxes[i].querySelector('.gp-include-directive') : null;
+    if (!d) continue;
+    const t = String(d.textContent || '');
+    if (calGpDirectiveNorm(t) === want) exact++;
+    if (wantHead && calGpDirectiveHead(t) === wantHead) head++;
+  }
+  return null;
+}
+function calGpDirectiveOrdinalOfBox(box) {
+  const o = calGpDirectiveOrdinalsOfBox(box);
+  return o ? o.exact : -1;
+}
+// 找出结果框所属的行程 uid：便利贴里用当前翻页 uid，主窗预览里用 .ev-item[data-ev-edit]。
+function calGpDirectiveOwnerUid(box) {
+  if (!box || !box.closest) return '';
+  const notesRoot = box.closest('.ev-notes, .notes, .ev-tip-notes');
+  if (notesRoot) {
+    const card = notesRoot.closest('.ev-item, [data-ev-edit], [data-uid]');
+    if (card) return String(card.getAttribute('data-ev-edit') || card.getAttribute('data-uid') || '');
+  }
+  if (box.closest('#calStickyBody')) {
+    // sticky-notes.js 顶层 let，跨脚本可见；不是 window 属性。
+    if (typeof calStickyCurrentUid !== 'undefined') return String(calStickyCurrentUid || '');
+  }
+  const anyUid = box.closest('[data-uid]');
+  return anyUid ? String(anyUid.getAttribute('data-uid') || '') : '';
+}
+function calGpDirectiveMatchList(text) {
   const re = /\{(?:include|whereuse|list|pmenu|enum|breakdown)\b[^\}]*\}/gi;
+  const source = String(text == null ? '' : text);
+  const out = [];
+  let m;
+  while ((m = re.exec(source))) out.push({ text: m[0], index: m.index });
+  return out;
+}
+function calGpDirectiveReplaceInNotes(text, oldDir, newDir, ordinals) {
+  const source = String(text == null ? '' : text);
+  if (!oldDir || !newDir) return null;
+  const ord = typeof ordinals === 'number' ? { exact: ordinals, head: ordinals }
+    : (ordinals && typeof ordinals === 'object' ? ordinals : { exact: -1, head: -1 });
+  // ⛔`(ord.exact || -1) < 0` 会把合法的 0 当负数直接返回 null，正是「原文指令已变动」的假阳性。
+  const exactOrd = Number.isFinite(ord.exact) ? ord.exact : -1;
+  const headOrd = Number.isFinite(ord.head) ? ord.head : -1;
+  if (exactOrd < 0 && headOrd < 0) return null;
+  const matches = calGpDirectiveMatchList(source);
+  if (!matches.length) return null;
   const want = calGpDirectiveNorm(oldDir);
-  let seen = -1, replaced = false;
-  const out = String(text == null ? '' : text).replace(re, (m) => {
-    if (calGpDirectiveNorm(m) !== want) return m;
-    seen++;
-    if (seen !== ordinal) return m;
-    replaced = true;
-    return newDir;
-  });
-  return replaced ? out : null;
+  const wantHead = calGpDirectiveHead(oldDir);
+  let pick = null;
+  // ① 精确 norm（桌面同口径）：按同文指令的序号定位。
+  const exact = matches.filter((x) => calGpDirectiveNorm(x.text) === want);
+  if (exactOrd >= 0) pick = exact[exactOrd] || null;
+  // ② 指令头序号：画面 directive 与缓冲原文有细微差异时，按同类指令顺序定位；
+  //    序号越界（缓冲与画面笔数不一致）就退回同类第一笔。
+  if (!pick && wantHead && headOrd >= 0) {
+    const sameHead = matches.filter((x) => calGpDirectiveHead(x.text) === wantHead);
+    pick = sameHead[headOrd] || sameHead[0] || null;
+  }
+  // ③ 原始文字出现序：norm 与 head 都失效时的最后兜底。
+  if (!pick) {
+    const raw = String(oldDir).trim();
+    if (raw) {
+      const raws = [];
+      let from = 0;
+      while (raw) {
+        const at = source.indexOf(raw, from);
+        if (at < 0) break;
+        raws.push({ text: raw, index: at });
+        from = at + raw.length;
+      }
+      const useOrd = exactOrd >= 0 ? exactOrd : headOrd;
+      pick = raws[useOrd] || raws[0] || null;
+    }
+  }
+  if (!pick) return null;
+  return source.slice(0, pick.index) + newDir + source.slice(pick.index + pick.text.length);
 }
 function calGpDrawerSaveDirective(box) {
   if (!box || !box.querySelector || typeof elements === 'undefined' || !elements.editor) return false;
@@ -1812,16 +1883,52 @@ function calGpDrawerSaveDirective(box) {
   const oldDir = String((dirEl && dirEl.textContent) || '').trim();
   const newDir = String(calGpDrawerBuildDirective(box) || '').trim();
   if (!oldDir || !newDir) return false;
-  if (!window.confirm('把当前设定写回编辑器中的指令？\n\n原文：' + oldDir + '\n写成：' + newDir +
-      '\n\n只替换对应的那一笔指令。LITE 版会先写入编辑缓冲，之后请按上方「保存」落盘。')) return false;
-  const ordinal = calGpDirectiveOrdinalOfBox(box);
-  if (ordinal < 0) { alert('找不到对应的原文指令，已取消写入'); return false; }
-  const next = calGpDirectiveReplaceInNotes(elements.editor.value, oldDir, newDir, ordinal);
+  const ordinals = calGpDirectiveOrdinalsOfBox(box);
+  if (!ordinals) { alert('找不到对应的原文指令，已取消写入'); return false; }
+  // ★ 来源分流：结果框若来自 include（ro）行程，必须写回那份来源档的 notes，
+  //   ⛔不能写进主档 editor.value——否则便利贴重绘又读回来源档旧值，画面「改了又变回去」，
+  //   而且顶栏保存角标会错误地标成主档 calendar.md。
+  const uid = calGpDirectiveOwnerUid(box);
+  const ev = uid && typeof state !== 'undefined'
+    ? (state.calEvents || []).find((x) => x && String(x.uid) === uid)
+    : null;
+  const isRo = !!(ev && ev.ro);
+  const where = isRo ? '来源档「' + (ev.src || '') + '」' : '编辑器中的指令';
+  const hint = isRo
+    ? 'LITE 版会先写入来源档本机快取，之后请按 📎 清单的 ↓ 导出写回档案。'
+    : 'LITE 版会先写入编辑缓冲，之后请按上方「保存」落盘。';
+  if (!window.confirm('把当前设定写回' + where + '？\n\n原文：' + oldDir + '\n写成：' + newDir +
+      '\n\n只替换对应的那一笔指令。' + hint)) return false;
+  const sourceText = isRo ? String(ev.notes || '') : elements.editor.value;
+  const next = calGpDirectiveReplaceInNotes(sourceText, oldDir, newDir, ordinals);
   if (next == null) { alert('原文指令已变动，请重新打开属性调整后再保存'); return false; }
-  elements.editor.value = next;
-  if (typeof state !== 'undefined') state.isDirty = true;
-  try { elements.editor.dispatchEvent(new Event('input', { bubbles: true })); } catch (e) {}
-  alert('已写回编辑缓冲，请按上方「保存」落盘');
+  if (isRo) {
+    ev.notes = next;
+    // calCommitEventNotes 会：只改来源档那一块 Remark → 标记 inc.dirty → 持久化快取 →
+    // 重绘行程/便利贴 → updateStatus()（角标显示来源档，不是主档）。
+    if (typeof calCommitEventNotes !== 'function' || !calCommitEventNotes(ev)) return false;
+    if (typeof updateWordCount === 'function') updateWordCount();
+    alert('已写回来源档「' + (ev.src || '') + '」本机快取，请按 📎 清单的 ↓ 导出写回档案');
+  } else {
+    elements.editor.value = next;
+    // ★ 主档与其他写回路径（applyEventsToEditor／toggleEventDone）同口径：
+    //   ① 用 calRefreshAll 重解析，保留 include 併集，⛔不能直接 parseCalendarEvents 把 ro 事件丢掉；
+    //   ② 显式刷新角标/预览/便利贴，⛔不能只派发 input。
+    if (typeof state !== 'undefined') {
+      if (typeof calRefreshAll === 'function') calRefreshAll();
+      else state.calEvents = parseCalendarEvents(next);
+      state.isDirty = true;
+    }
+    if (typeof updateStatus === 'function') updateStatus();
+    if (typeof updateWordCount === 'function') updateWordCount();
+    if (typeof updatePreview === 'function') updatePreview();
+    if (typeof calStickyRefreshIfOpen === 'function') calStickyRefreshIfOpen();
+    alert('已写回编辑缓冲，请按上方「保存」落盘');
+  }
+  // ★ 同步抽屉两栏：重绘后旧 box 可能已失效，但新渲染的抽屉会读到新指令；
+  //   没重绘时这里保证「文本中的指令」仍是旧值的问题不再出现。
+  if (dirEl) dirEl.textContent = newDir;
+  calGpDrawerSync(box);
   return true;
 }
 function calDrawerBodiesPayload(index) {
@@ -1905,17 +2012,34 @@ function calGpDrawerInstall() {
   if (typeof document === 'undefined' || !document.addEventListener) return;
   if (typeof window !== 'undefined' && window.__calDrawerBound) { calGpDrawerHydrate(document); return; }
   if (typeof window !== 'undefined') window.__calDrawerBound = true;
+  // ★ 触屏兜底：⚙ 把手走 pointerdown 捕获通道，抢在便利贴那堆 document 捕获监听之前处理；
+  //   click 捕获通道只作鼠标/键盘兜底，用「同一颗把手刚被 pointerdown 处理过」去重，
+  //   ⛔不用时间窗去抖，否则用户连点两次关面板会被当成同一次而吞掉。
+  //   折叠小点是纯 CSS :has(:checked)，所以「折叠能点、齿轮没反应」＝点击到不了冒泡委托的典型症状。
+  let handleFromPointer = null;
+  const toggleHandle = (handle, ev) => {
+    ev.preventDefault(); ev.stopPropagation();
+    const drawer = handle.closest('.gp-param-drawer');
+    if (!drawer) return;
+    const open = !drawer.classList.contains('is-open');
+    drawer.classList.toggle('is-open', open);
+    calDrawerStateSave(drawer.closest('.gp-include-box'), { open: open ? 1 : 0 });
+  };
+  document.addEventListener('pointerdown', (ev) => {
+    const t = ev.target;
+    if (!t || !t.closest) return;
+    const handle = t.closest('.gp-param-drawer-handle');
+    if (handle) { handleFromPointer = handle; toggleHandle(handle, ev); }
+  }, true);
   document.addEventListener('click', (ev) => {
     const t = ev.target;
     if (!t || !t.closest) return;
     const handle = t.closest('.gp-param-drawer-handle');
     if (handle) {
-      ev.preventDefault(); ev.stopPropagation();
-      const drawer = handle.closest('.gp-param-drawer');
-      if (!drawer) return;
-      const open = !drawer.classList.contains('is-open');
-      drawer.classList.toggle('is-open', open);
-      calDrawerStateSave(drawer.closest('.gp-include-box'), { open: open ? 1 : 0 });
+      const consumed = handleFromPointer === handle;
+      handleFromPointer = null;
+      if (consumed) { ev.stopPropagation(); return; }
+      toggleHandle(handle, ev);
       return;
     }
     const close = t.closest('.gp-param-drawer-close');

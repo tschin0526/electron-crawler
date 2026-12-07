@@ -918,7 +918,7 @@
 //       五处 ?v 刷为 note-dot-gutter-20261206，APP_VERSION/manifest 1.10.199→1.10.200。
 // v389：补可编辑 checkbox ✎ 圆点的全局 data-line（原先只有 ro 分支写），否则任务行收不进行号圈选快照；
 //       五处 ?v 刷为 note-dot-task-line-20261206，APP_VERSION/manifest 1.10.200→1.10.201。
-const CACHE_NAME = 'md-editor-lite-v389';
+const CACHE_NAME = 'md-editor-lite-v395';
 const ASSETS = [
   './',
   './index.html',
