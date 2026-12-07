@@ -72,6 +72,7 @@
 
     <!-- Markdown 編輯工具列（參考 todo 編輯器完整功能移植） -->
     <div class="md-toolbar region" id="md-toolbar" data-page-node-id="viVqkHg4Jaf9AMqfmrzgMV">
+      <button type="button" class="md-dropbtn tl-quick-insert-toolbar" data-tl-quick-insert-for="editor" title="在主編輯區插入標示或指令">⌨ 快捷插字</button>
       <!-- 格式 -->
       <div class="md-dropdown" data-md-dropdown data-page-node-id="CY8ke0n8IdAINSo1LcW7jo">
         <button class="md-dropbtn" onclick="toggleMdDropdown(this)" title="文字格式" data-page-node-id="25ioAW882yUCTn6SxCvBSa">格式<span class="caret" data-page-node-id="5gOQ4Lk1GyFGRvTr6LR9yV">▾</span></button>
@@ -189,7 +190,7 @@
         <!-- 左側只讀行號邊条：與桌面 #taskText / 便利貼 #editArea 同源同義（app.js createLineGutter） -->
         <div class="tl-text-gutter-wrap" id="editorGutterWrap">
           <div class="tl-line-gutter" id="editorGutter"><div class="tl-line-gutter-inner" id="editorGutterInner"></div></div>
-          <textarea id="editor" class="editor" placeholder="在此輸入內容...&#10;&#10;支持從 iCloud Drive 開啟 .md / .json / .html / 程式碼等文字檔進行編輯"></textarea>
+          <textarea id="editor" class="editor" data-tl-quick-insert-target placeholder="在此輸入內容...&#10;&#10;支持從 iCloud Drive 開啟 .md / .json / .html / 程式碼等文字檔進行編輯"></textarea>
         </div>
       </div>
       <div id="preview-pane" class="pane preview-pane region" data-page-node-id="EYhIlTOhzwJjMUzU6PWw9A">
@@ -369,10 +370,12 @@
             <button type="button" id="ev-f-todo-add">＋</button>
           </div>
         </div>
-        <label class="ev-f-label">備註<textarea id="ev-f-notes" rows="3" placeholder="可留空，支持多行"></textarea>
+        <div class="ev-f-label tl-quick-insert-field">
+          <div class="tl-quick-insert-head"><label for="ev-f-notes">備註</label><button type="button" class="tl-quick-insert-button" data-tl-quick-insert-for="ev-f-notes">⌨ 快捷插字</button></div>
+          <textarea id="ev-f-notes" data-tl-quick-insert-target rows="3" placeholder="可留空，支持多行"></textarea>
           <!-- ↕ 拖拽手柄：iOS Safari 不支持 textarea 原生 resize 手柄，自绘实现上下拉动高度 -->
           <div class="ev-f-resize" id="ev-f-resize" title="拖動調整備註框高度"><span></span></div>
-        </label>
+        </div>
         <div class="ev-form-actions">
           <button type="button" class="btn btn-secondary" id="ev-form-delete" style="display:none">刪除</button>
           <span class="ev-toolbar-flex"></span>
@@ -462,7 +465,7 @@
                  左側行號邊条與 #editor 共用 .tl-line-gutter 样式＋app.js createLineGutter 算法 -->
             <div class="tl-text-gutter-wrap" id="calStickyEditWrap">
               <div class="tl-line-gutter" id="calStickyEditGutter"><div class="tl-line-gutter-inner" id="calStickyEditGutterInner"></div></div>
-              <textarea class="cal-sticky-editarea" id="calStickyEditArea" spellcheck="false" placeholder="在此直接編輯事件內容（Markdown）…"></textarea>
+              <textarea class="cal-sticky-editarea" id="calStickyEditArea" data-tl-quick-insert-target spellcheck="false" placeholder="在此直接編輯事件內容（Markdown）…"></textarea>
               <button type="button" class="cal-sticky-fold-chip" id="calStickyFoldChip" aria-pressed="false"></button>
             </div>
             <!-- 🆕 启动通知：勾了「通知讯息」的 VIEW 贴先在便利贴窗闪烁显示 N 秒（可提前关闭），结束后才进正常显示 -->
@@ -495,6 +498,7 @@
           <button type="button" data-act="next" role="menuitem">下一张 ›</button>
         </div>
         <div class="cal-sticky-edit-menu" id="calStickyEditMenu" style="display:none" role="menu">
+          <button type="button" data-act="quick-insert" role="menuitem">⌨ 快捷插字</button>
           <button type="button" data-act="save" role="menuitem">保存</button>
           <button type="button" data-act="save-exit" role="menuitem">保存并返回</button>
           <button type="button" data-act="exit" role="menuitem">✕ 退出编辑</button>
@@ -632,13 +636,14 @@
       <div class="cal-md-edit-box" role="dialog" aria-modal="true" aria-labelledby="calMdEditTitle">
         <div class="cal-md-edit-head">
           <span id="calMdEditTitle">編輯內容</span>
+          <button type="button" class="cal-md-edit-quick-insert" id="calMdEditQuickInsert" data-tl-quick-insert-for="calMdEditInput">⌨ 快捷插字</button>
           <button type="button" class="cal-md-edit-close" id="calMdEditClose" aria-label="關閉">✕</button>
         </div>
         <div class="cal-md-edit-hint" id="calMdEditHint"></div>
         <!-- ★ v367：块内行号——只有围栏分组(type=gp)显示，与桌面同口径 -->
         <div class="tl-text-gutter-wrap cal-md-edit-gutter-wrap" id="calMdEditGutterWrap">
           <div class="tl-line-gutter" id="calMdEditGutter"><div class="tl-line-gutter-inner" id="calMdEditGutterInner"></div></div>
-          <textarea id="calMdEditInput" rows="8" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+          <textarea id="calMdEditInput" data-tl-quick-insert-target rows="8" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
         </div>
         <!-- 🆕 表格網格模式（區塊圓點 type=table 才顯示）：引擎＝md-table-grid.js（與桌面同一份的鏡像）。
              格子內容即時寫回上面的 textarea，所以「保存」沿用既有的區塊區間回寫路徑。 -->
@@ -674,6 +679,20 @@
       </div>
     </div>
   </div>
+  <div id="tlMkOv" aria-hidden="true">
+    <div id="tlMkBox" role="dialog" aria-modal="true" aria-labelledby="tlMkTitle">
+      <div class="ac-title" id="tlMkTitle">⌨ 插入標示／花括號指令</div>
+      <div class="nm-list" id="tlMkList"></div>
+      <div class="nm-form" id="tlMkForm" hidden></div>
+      <div class="nm-preview" id="tlMkPreview" hidden></div>
+      <div class="ac-hint" id="tlMkHint">點選項目以建立標示；一般插入於游標（選取文字會取代）；也可在編輯框中連按三下 Shift 開啟。</div>
+      <div class="ac-actions">
+        <button type="button" class="ac-copy" id="tlMkBackButton" hidden>← 重選標示</button>
+        <button type="button" class="ac-copy" id="tlMkCancel">取消</button>
+        <button type="button" class="ac-copy ac-primary" id="tlMkInsert" hidden>插入</button>
+      </div>
+    </div>
+  </div>
   <script src="lunar.js?v=lite-order-fix-20261028e"></script>
   <!-- 農民曆簡→繁術語對照表（暴露全域 almanacToTrad），供 calendar-editor.js 轉換簡體宜忌/彭祖等 -->
   <script src="almanac-s2t.js?v=lite-order-fix-20261028e"></script>
@@ -684,6 +703,8 @@
   <script src="md-table-grid.js?v=lite-order-fix-20261028e"></script>
   <!-- 📅 Calendar 特性編輯器（資料感知編輯器 #1）：依賴 app.js 的 state/elements，必須在其後載入 -->
   <script src="calendar-editor.js?v=gp-drawer-src-20261207"></script>
+  <script src="marker-quick-insert-lite.js?v=quick-insert-lite-20261207"></script>
+  <script src="/marker-quick-insert-main.js?v=quick-insert-lite-20261207"></script>
   <!-- 🆕 VIEW 便利贴规则引擎（从桌面版共享，路径由 serve.py /vsr.js 跨目录代理到 src/plugins/todolist/） -->
   <script src="/vsr.js?v=gp-drawer-src-20261207"></script>
   <!-- 🗒 便利貼設定 JSON 轉換（桌面／LITE 共用，驗證＋格式互轉） -->

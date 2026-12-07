@@ -7936,9 +7936,16 @@ function calEnterTableMode(src) {
   const g = calTableGridInstance();
   if (!g) return false;
   g.bind();
-  return g.enter(src);
+  const entered = g.enter(src);
+  const quickInsert = calMdEditEl('calMdEditQuickInsert');
+  if (quickInsert) quickInsert.hidden = entered;
+  return entered;
 }
-function calExitTableMode() { if (calTableGrid) calTableGrid.exit(); }
+function calExitTableMode() {
+  if (calTableGrid) calTableGrid.exit();
+  const quickInsert = calMdEditEl('calMdEditQuickInsert');
+  if (quickInsert) quickInsert.hidden = false;
+}
 function calShowMdEditDialog(title, hint, value, target) {
   const ov = calMdEditEl('calMdEditOverlay');
   const inp = calMdEditEl('calMdEditInput');

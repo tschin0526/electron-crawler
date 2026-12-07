@@ -2957,7 +2957,11 @@ if (typeof window !== 'undefined' && !window.__calStickyEditMenuBound) {
     menu.style.display = 'none';
     e.preventDefault(); e.stopPropagation();
     const act = item.getAttribute('data-act');
-    if (act === 'save') { if (calStickySaveEdit()) showToast('已保存', 'success'); }
+    if (act === 'quick-insert') {
+      if (typeof window.tlMkOpenFor === 'function') window.tlMkOpenFor('calStickyEditArea');
+      else showToast('快捷插字模組尚未載入', 'error');
+    }
+    else if (act === 'save') { if (calStickySaveEdit()) showToast('已保存', 'success'); }
     else if (act === 'save-exit') { if (calStickySaveEdit()) calStickySetEditMode(false); }
     else if (act === 'exit') calStickyExitEditClick();
     else if (act === 'prev') calStickyStepInEdit(-1);

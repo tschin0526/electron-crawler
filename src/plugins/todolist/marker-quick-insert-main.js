@@ -718,6 +718,12 @@ function tlMkTap(now) {
 }
 function tlMkOv() { return document.getElementById('tlMkOv'); }
 function tlMkIsOpen() { const ov = tlMkOv(); return !!(ov && ov.classList.contains('show')); }
+function tlMkSetOpen(open) {
+  const ov = tlMkOv();
+  if (!ov) return;
+  ov.classList.toggle('show', !!open);
+  ov.setAttribute('aria-hidden', open ? 'false' : 'true');
+}
 function tlMkSelectedText() {
   const inp = tlMkInput();
   if (!inp || typeof inp.selectionStart !== 'number' || typeof inp.selectionEnd !== 'number') return '';
@@ -731,8 +737,7 @@ function tlMkInputDateTime(ts) {
     'T' + tlMkPad2(d.getHours()) + ':' + tlMkPad2(d.getMinutes());
 }
 function tlMkClose(refocus) {
-  const ov = tlMkOv();
-  if (ov) ov.classList.remove('show');
+  tlMkSetOpen(false);
   tlMkDef = null;
   tlMkResetTaps();
   if (refocus) { const inp = tlMkInput(); if (inp) inp.focus(); }
@@ -1123,6 +1128,7 @@ function tlMkInsertAtCursor(text, block) {
   inp.value = before + insertion + after;
   const caret = s + insertion.length - trailing.length;
   try { inp.setSelectionRange(caret, caret); } catch (_) { /* 焦点在别处时 setSelectionRange 可能抛错，内容已写进，不影响 */ }
+  inp.dispatchEvent(new Event('input', { bubbles: true }));
   return true;
 }
 // 🆕 清单态的项目集合：tlMkDef 非 null＝已进表单，list.hidden＝清单被收进表单背后，
@@ -1220,7 +1226,7 @@ function tlMkShowLinePicks(hits) {
     b.appendChild(token);
     list.appendChild(b);
   });
-  ov.classList.add('show');
+  tlMkSetOpen(true);
   tlMkFocusFirstItem();
 }
 // 感知命中后的共同开表单流程：TERM 属性只当参照、不预填，避免保存时把别处定义复制过来。
@@ -1247,7 +1253,7 @@ async function tlMkOpenDetected(hit) {
       }
     } catch (_) { /* 字典读取失败不影响表单，仍可用选区自带值 */ }
   }
-  ov.classList.add('show');
+  tlMkSetOpen(true);
   await tlMkShowForm(hit.def, preset, reference);
   if (reference) {
     const title = document.getElementById('tlMkTitle');
@@ -1270,7 +1276,7 @@ async function tlMkOpenList() {
     return;
   }
   tlMkShowList();
-  ov.classList.add('show');
+  tlMkSetOpen(true);
   // 🆕 焦点必须等浮层显示后才给（display:none 时 focus() 是空操作）。
   //    编辑框的游标与选区不会因焦点转移而丢，插入位置照旧走 selectionStart／End。
   tlMkFocusFirstItem();
@@ -1299,25 +1305,42 @@ function tlMkOnKeydown(e) {
     e.preventDefault(); e.stopPropagation(); tlMkDoInsert();
   }
 }
+function tlMkOpenFor(input) {
+  const inp = typeof input === 'string' ? document.getElementById(input) : input;
+  if (!inp) return;
+  tlMkHostEl = inp;
+  tlMkOpenList();
+}
+window.tlMkOpenFor = tlMkOpenFor;
+
 // ============================================================
-// 🆕 三下 Shift 叫出菜单：焦点在日程编辑「备注」栏时由 #tlEvFNotes 的 keydown 触发。
+// 🆕 三下 Shift 叫出菜单：各 Markdown 编辑框共用同一浮层与插入逻辑。
 (function bindTlMkDialog() {
   const ov = tlMkOv();
   if (!ov) return;
-  const acInput = document.getElementById('tlEvFNotes');
-  if (acInput) {
-    acInput.addEventListener('keydown', (e) => {
+  const inputs = Array.from(document.querySelectorAll('[data-tl-quick-insert-target]'));
+  const defaultInput = document.getElementById('tlEvFNotes');
+  if (defaultInput && inputs.indexOf(defaultInput) < 0) inputs.push(defaultInput);
+  inputs.forEach((input) => {
+    input.addEventListener('keydown', (e) => {
       if (e.isComposing || e.keyCode === 229) return;   // IME 组字中的 Shift 不算
       if (e.key === 'Shift') {
         if (!e.repeat && tlMkTap(e.timeStamp)) {
-          tlMkHostEl = acInput;
+          tlMkHostEl = input;
           tlMkOpenList();
         }
         return;
       }
       tlMkResetTaps();   // 中间夹了别的键＝不是「连按三下 Shift」，重新数
     }, true);
-  }
+  });
+  document.querySelectorAll('[data-tl-quick-insert-for]').forEach((button) => {
+    button.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      tlMkOpenFor(button.getAttribute('data-tl-quick-insert-for'));
+    });
+  });
   const list = document.getElementById('tlMkList');
   if (list) list.addEventListener('click', async (e) => {
     const item = e.target.closest('.nm-item');

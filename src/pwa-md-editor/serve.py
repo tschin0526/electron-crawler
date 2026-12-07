@@ -54,6 +54,10 @@ def _resolve_vsr_js_path():
     """view-sticky-rules.js 引擎（纯 JS，从桌面版共享）。"""
     return os.path.abspath(os.path.join(HERE, '..', 'plugins', 'todolist', 'view-sticky-rules.js'))
 
+def _resolve_marker_quick_insert_path():
+    """快捷插字引擎（纯 JS，与桌面版共享）。"""
+    return os.path.abspath(os.path.join(HERE, '..', 'plugins', 'todolist', 'marker-quick-insert-main.js'))
+
 # 🆕 跨目录共享资源的路径映射：LITE 版（纯浏览器）没有 Electron IPC，
 #   但桌面版维护的 view-sticky-rules.json 和引擎 view-sticky-rules.js 都是纯档案，
 #   通过静态服务器的特殊路由暴露给浏览器读取。
@@ -61,6 +65,7 @@ def _resolve_vsr_js_path():
 CROSS_PATHS = {
     '/rules.json': lambda: _resolve_rules_json_path(),
     '/vsr.js': lambda: _resolve_vsr_js_path(),
+    '/marker-quick-insert-main.js': lambda: _resolve_marker_quick_insert_path(),
 }
 
 # 补齐 / 修正 MIME，避免 Service Worker、manifest、图标被浏览器拒收

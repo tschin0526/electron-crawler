@@ -918,7 +918,8 @@
 //       五处 ?v 刷为 note-dot-gutter-20261206，APP_VERSION/manifest 1.10.199→1.10.200。
 // v389：补可编辑 checkbox ✎ 圆点的全局 data-line（原先只有 ro 分支写），否则任务行收不进行号圈选快照；
 //       五处 ?v 刷为 note-dot-task-line-20261206，APP_VERSION/manifest 1.10.200→1.10.201。
-const CACHE_NAME = 'md-editor-lite-v395';
+// v396：Lite 快捷插字入口覆盖主编辑区、行程备注、内容区块与便利贴；共享桌面插字引擎由 serve.py 代理并预缓存。
+const CACHE_NAME = 'md-editor-lite-v396';
 const ASSETS = [
   './',
   './index.html',
@@ -929,8 +930,10 @@ const ASSETS = [
   './md-renderer.js',
   './md-table-grid.js',
   './calendar-editor.js',
+  './marker-quick-insert-lite.js',
   './sticky-settings.js',
   './sticky-notes.js',
+  '/marker-quick-insert-main.js?v=quick-insert-lite-20261207',
   './manifest.json',
   './icon.svg',
   './icon-180.png',
