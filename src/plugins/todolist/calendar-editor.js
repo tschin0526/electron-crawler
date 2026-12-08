@@ -25,8 +25,8 @@
     // ⚠️ 加载标记（一次性）：确认本文件已生效。若硬刷新后 DevTools Console 看不到这行 → 跑的是旧缓存脚本
     if (!window.__calEditorLoaded) {
       window.__calEditorLoaded = true;
-      window.__calEditorBuild = 'dotseq-v305-20261201';
-      console.log('[calendar-editor] 已加载 — BUILD dotseq-v305-20261201（编辑项次：只读分支与便利贴同批 block 计数，旧 29 → 新 42）');
+      window.__calEditorBuild = 'dotseq-v306-20261208';
+      console.log('[calendar-editor] 已加载 — BUILD dotseq-v306-20261208（新增 calendar.md 历史档拆分）');
       console.log('[calendar-editor] 滚动策略(2026-09-30-v3)：进入程式 / 切换 列表·日·月·周·年 模式 / 按「今天」/ 点选日期格 → 表身滚到今天；编辑存档 / 过滤 / 搜索 / 切范围 / < > 不自动滚动');
     }
     // 下方明细显示范围：'day'=选定日单日 / 'full'=整月（月模式）·整周（周模式）·整年（年模式）。仅内存态，不持久化。
@@ -158,7 +158,20 @@
     let tlEvFormTags = [];
     let tlEvTagEditIndex = -1;   // 正在内联编辑分类的选中标签下标（-1＝无）
     let tlEvTagEditLevel = 'cat';
+    let tlHistorySplitBusy = false;
+    let tlHistorySplitCandidates = [];
     const TL_CAL_COLORS = ['#FF3B30', '#FF9500', '#FFCC00', '#34C759', '#5AC8FA', '#007AFF', '#5856D6', '#AF52DE', '#FF2D55', '#A2845E', '#8E8E93'];
+
+    function tlIsMainCalendarFile() {
+      const target = currentFileTarget();
+      return !!target &&
+        String(target.name || '').toLowerCase() === 'calendar.md' &&
+        (target.kind === 'md' || target.kind === 'ext');
+    }
+    function tlUpdateHistorySplitActionVisibility() {
+      const button = document.querySelector('[data-toolbar-action="history-split"]');
+      if (button) button.hidden = !tlIsMainCalendarFile();
+    }
 
     // 当前编辑器打开的文件是不是 calendar*.md（行程应用数据文件；calendar.md 正式档或 calendar-<后缀>.md 档案）
     function isCalendarMdDoc() {
@@ -179,6 +192,7 @@
         btn.style.display = show ? '' : 'none';
         btn.classList.toggle('active', show && calEventsView);
       }
+      tlUpdateHistorySplitActionVisibility();
       if (!show && calEventsView) setCalEventsView(false);
     }
 
@@ -1106,6 +1120,217 @@
       // 刷新弹窗计数（列表本身状态已由 checkbox 反映）
       const fileEl = document.getElementById('tlIncludeListFile');
       if (fileEl) fileEl.textContent = '已加载 ' + list.filter((it) => it.on).length + ' / 共 ' + list.length + ' 个文件';
+    }
+
+    function tlOpenCalendarHistorySplit() {
+      if (!tlIsMainCalendarFile()) {
+        showToast('「calendar.md 拆分」只能在主档 calendar.md 中使用。', 'danger');
+        return;
+      }
+      const dateInput = document.getElementById('tlHistorySplitDate');
+      const overlay = document.getElementById('tlHistorySplitOverlay');
+      if (!dateInput || !overlay) return;
+      dateInput.value = tlFmtDate(new Date());
+      overlay.style.display = 'flex';
+      tlUpdateCalendarHistorySplitPreview();
+      dateInput.focus();
+    }
+
+    function tlCloseCalendarHistorySplit(force = false) {
+      const overlay = document.getElementById('tlHistorySplitOverlay');
+      if (overlay && (force || !tlHistorySplitBusy)) overlay.style.display = 'none';
+    }
+
+    function tlUpdateCalendarHistorySplitPreview() {
+      const dateInput = document.getElementById('tlHistorySplitDate');
+      const list = document.getElementById('tlHistorySplitPreview');
+      if (!dateInput || !list) return;
+
+      const cutoff = dateInput.value;
+      tlHistorySplitCandidates = tlHistoryIsIsoDate(cutoff)
+        ? tlHistoryEligibleSections(document.getElementById('taskText').value, cutoff)
+        : [];
+      list.replaceChildren();
+      tlHistorySplitCandidates.forEach(({ event }, index) => {
+        const item = document.createElement('li');
+        item.className = 'tl-history-split-item';
+        const label = document.createElement('label');
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.checked = true;
+        checkbox.dataset.historySplitIndex = String(index);
+        checkbox.setAttribute('aria-label', `${event.done ? '已完成' : '未完成'}：${event.date} ${event.title}`);
+        checkbox.addEventListener('change', tlUpdateCalendarHistorySplitSelection);
+        const status = document.createElement('span');
+        status.className = `tl-history-split-status ${event.done ? 'is-done' : 'is-undone'}`;
+        status.textContent = event.done ? '已完成' : '未完成';
+        const text = document.createElement('span');
+        text.className = 'tl-history-split-event';
+        text.textContent = `${event.date}  ${event.title}`;
+        label.append(checkbox, status, text);
+        item.appendChild(label);
+        list.appendChild(item);
+      });
+      dateInput.disabled = tlHistorySplitBusy;
+      tlUpdateCalendarHistorySplitSelection();
+    }
+
+    function tlSelectedCalendarHistorySections() {
+      const list = document.getElementById('tlHistorySplitPreview');
+      if (!list) return [];
+      return Array.from(list.querySelectorAll('input[data-history-split-index]:checked'))
+        .map((checkbox) => tlHistorySplitCandidates[Number(checkbox.dataset.historySplitIndex)])
+        .filter(Boolean);
+    }
+
+    function tlUpdateCalendarHistorySplitSelection() {
+      const dateInput = document.getElementById('tlHistorySplitDate');
+      const summary = document.getElementById('tlHistorySplitSummary');
+      const list = document.getElementById('tlHistorySplitPreview');
+      const splitButton = document.getElementById('tlHistorySplitSubmit');
+      if (!dateInput || !summary || !list || !splitButton) return;
+
+      list.querySelectorAll('input[data-history-split-index]').forEach((checkbox) => {
+        checkbox.disabled = tlHistorySplitBusy;
+      });
+      dateInput.disabled = tlHistorySplitBusy;
+      const valid = tlHistoryIsIsoDate(dateInput.value);
+      const selectedCount = tlSelectedCalendarHistorySections().length;
+      const doneCount = tlHistorySplitCandidates.filter(({ event }) => event.done).length;
+      const emptyUndoneCount = tlHistorySplitCandidates.filter(({ event }) =>
+        !event.done && !String(event.notes || '').trim()
+      ).length;
+      summary.textContent = !valid
+        ? '请选择有效的截止日期。'
+        : tlHistorySplitCandidates.length
+          ? `符合条件：${tlHistorySplitCandidates.length} 个（${doneCount} 个已完成、${emptyUndoneCount} 个未完成且备注为空）；目前勾选 ${selectedCount} 个。`
+          : '没有符合条件的事件。重复事件会留在主档。';
+      splitButton.textContent = selectedCount
+        ? `拆分 ${selectedCount} 个已勾选项目`
+        : tlHistorySplitCandidates.length ? '请勾选要拆分的项目' : '没有符合条件的事件';
+      splitButton.disabled = tlHistorySplitBusy || selectedCount === 0;
+    }
+
+    async function tlRunCalendarHistorySplit() {
+      if (tlHistorySplitBusy) return;
+      if (!tlIsMainCalendarFile()) {
+        showToast('「calendar.md 拆分」只能在主档 calendar.md 中使用。', 'danger');
+        return;
+      }
+      const textArea = document.getElementById('taskText');
+      const cutoff = document.getElementById('tlHistorySplitDate')?.value || '';
+      if (!tlHistoryIsIsoDate(cutoff)) {
+        showToast('请先选择有效的截止日期。', 'danger');
+        return;
+      }
+      const original = textArea.value;
+      const sections = tlSelectedCalendarHistorySections();
+      if (!sections.length) {
+        showToast(tlHistorySplitCandidates.length
+          ? '请至少勾选一个项目；主档未修改。'
+          : '没有符合条件的事件，主档未修改。', 'danger');
+        return;
+      }
+      if (typeof saveTask !== 'function') {
+        showToast('找不到主档保存功能，拆分已取消。', 'danger');
+        return;
+      }
+
+      tlHistorySplitBusy = true;
+      tlUpdateCalendarHistorySplitSelection();
+      const historyName = `calendar-history-${cutoff}.md`;
+      let historyCreated = false;
+      try {
+        const target = await tlIncludeFileTarget(historyName);
+        if (!target) throw new Error('无法定位 Calendar 文件所在目录。');
+        const api = window.electronAPI || {};
+        if (!api.listAllFilesInDir || !api.checkFileExists || !api.createFileByPathIfAbsent) {
+          throw new Error('缺少安全建立历史档所需的文件接口，请重新启动应用后再试。');
+        }
+
+        const dir = target.abs.replace(/[\\/][^\\/]*$/, '');
+        const listing = await api.listAllFilesInDir(dir);
+        if (!listing || listing.success !== true) {
+          throw new Error((listing && listing.error) || '无法读取 Calendar 文件目录。');
+        }
+        const existingNames = (listing.data || [])
+          .map((item) => item && item.name)
+          .filter((name) => name && /^calendar-.+\.md$/i.test(name) && name.toLowerCase() !== 'calendar.md');
+        if (existingNames.some((name) => name.toLowerCase() === historyName.toLowerCase())) {
+          showToast(`${historyName} 已存在，已取消拆分；不会覆盖现有文件。`, 'danger');
+          return;
+        }
+        const existence = await api.checkFileExists(target.abs);
+        if (!existence || existence.success !== true) {
+          throw new Error((existence && existence.error) || '无法确认历史档是否已存在。');
+        }
+        if (existence.exists) {
+          showToast(`${historyName} 已存在，已取消拆分；不会覆盖现有文件。`, 'danger');
+          return;
+        }
+
+        const createResult = await api.createFileByPathIfAbsent(
+          target.abs,
+          `# Calendar History ${cutoff}\n\n${sections.map((section) => section.raw).join('\n\n')}\n`
+        );
+        if (!createResult || createResult.success !== true) {
+          if (createResult && createResult.code === 'EEXIST') {
+            showToast(`${historyName} 已存在，已取消拆分；不会覆盖现有文件。`, 'danger');
+            return;
+          }
+          throw new Error((createResult && createResult.error) || '建立历史档失败。');
+        }
+        historyCreated = true;
+
+        const allNameSet = new Set(existingNames);
+        const includeBlocks = original.split(/^##[ \t]*INCLUDE[ \t]*$/m);
+        if (includeBlocks.length > 1) {
+          let includeChunk = includeBlocks[1];
+          const nextHeading = includeChunk.search(/^##[ \t]/m);
+          if (nextHeading >= 0) includeChunk = includeChunk.slice(0, nextHeading);
+          includeChunk.split(/\r?\n/).forEach((line) => {
+            const include = line.match(/^\s*[+\-]\s+(.+?)\s*$/);
+            if (include) allNameSet.add(include[1]);
+          });
+        }
+        allNameSet.add(historyName);
+        const allNames = Array.from(allNameSet).sort((a, b) => String(a).localeCompare(String(b)));
+        const selectedNames = tlParseIncludeSel(original, existingNames);
+        selectedNames.add(historyName);
+        const includeList = allNames.map((name) => ({ name, on: selectedNames.has(name) }));
+        textArea.value = tlHistoryRemoveSections(original, sections);
+        tlWriteIncludeBlock(includeList);
+        try {
+          const saved = await saveTask(false, true, true);
+          if (saved === false) throw new Error('主档保存操作返回失败。');
+        } catch (error) {
+          throw new Error(`历史档已建立，但主档保存失败。当前编辑内容保留在画面中，请保存主档以完成拆分；请勿重复执行拆分。${error && error.message ? `（${error.message}）` : ''}`);
+        }
+
+        tlCloseCalendarHistorySplit(true);
+        let includeRefreshError = null;
+        try {
+          await tlRefreshIncludedEvents();
+        } catch (error) {
+          includeRefreshError = error;
+        }
+        const loaded = (tlIncludedFiles || []).some((file) => file.name === historyName) &&
+          (tlIncludedEvents || []).filter((event) => event.src === historyName).length === sections.length;
+        if (includeRefreshError || !loaded) {
+          showToast(`拆分已保存，${historyName} 已加入 Include；但未能确认载入状态，请重新打开 Include 加载清单检查。`, 'danger');
+        } else {
+          showToast(`拆分完成：${sections.length} 个事件已移入 ${historyName} 并载入 Include。`, 'success');
+        }
+      } catch (error) {
+        console.error('[calendar-editor] calendar.md 拆分失败:', error);
+        const detail = error && error.message ? error.message : String(error);
+        showToast(historyCreated
+          ? `历史档已建立，但拆分未能完整保存。${detail}`
+          : `拆分失败，主档未修改。${detail}`, 'danger');
+      } finally {
+        tlHistorySplitBusy = false;
+        tlUpdateCalendarHistorySplitSelection();
+      }
     }
 
     // ========== 📖 Glossary 术语表：收集全部行程（标题＋备注）中的 [[term]]，排序去重展示 ==========
@@ -2036,6 +2261,53 @@
         if (ev) out.push(ev);
       }
       return out;
+    }
+    function tlHistoryIsIsoDate(value) {
+      const match = String(value || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      if (!match) return false;
+      const year = Number(match[1]), month = Number(match[2]), day = Number(match[3]);
+      const date = new Date(0);
+      date.setUTCHours(0, 0, 0, 0);
+      date.setUTCFullYear(year, month - 1, day);
+      return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+    }
+    function tlHistoryEventSections(md) {
+      const text = String(md || '');
+      const starts = [];
+      const heading = /^##[ \t]*EVENT(?:\([^)]*\))?[ \t]*\r?$/gm;
+      let match;
+      while ((match = heading.exec(text))) starts.push(match.index);
+      const eventsBySection = new Map(
+        tlParseEvents(text)
+          .filter((event) => Number.isInteger(event.idx) && event.idx > 0)
+          .map((event) => [event.idx - 1, event])
+      );
+      return starts.map((start, index) => {
+        const event = eventsBySection.get(index);
+        if (!event) return null;
+        const boundary = /^##[ \t]/gm;
+        boundary.lastIndex = start + 1;
+        const nextHeading = boundary.exec(text);
+        const end = nextHeading ? nextHeading.index : text.length;
+        return { event, start, end, raw: text.slice(start, end).trim() };
+      }).filter(Boolean);
+    }
+    function tlHistoryEligibleSections(md, cutoff) {
+      if (!tlHistoryIsIsoDate(cutoff)) return [];
+      return tlHistoryEventSections(md).filter(({ event, raw }) =>
+        (event.done === true || !String(event.notes || '').trim()) &&
+        !String(event.repeatMode || '').trim() &&
+        !/^##[ \t]*EVENT\(REPEAT\)/i.test(raw) &&
+        tlHistoryIsIsoDate(event.date) &&
+        event.date <= cutoff
+      );
+    }
+    function tlHistoryRemoveSections(md, sections) {
+      let text = String(md || '');
+      sections.slice().sort((a, b) => b.start - a.start).forEach(({ start, end }) => {
+        text = text.slice(0, start) + text.slice(end);
+      });
+      return text;
     }
     // ## HOLIDAY：与 ## EVENT 同一套字段（多 holidayType），仅分割符不同；复用 tlParseBlock 解析（无 title 的块会被跳过）
     // ⚠️ 必须从 i=1 开始：split 后 blocks[0] 是「第一个 ## HOLIDAY 之前的所有内容」（通常含 ## EVENT 块），
@@ -10561,8 +10833,9 @@
           closeMenu();
           const control = controls.get(key);
           if (control) { control.click(); return; }
-          // alarms 没进 controls（不是 checkbox toggle 按钮），直接调函数
+          // alarms / history-split 没进 controls（不是 checkbox toggle 按钮），直接调函数
           if (key === 'alarms' && typeof tlOpenAlarmPreview === 'function') tlOpenAlarmPreview();
+          if (key === 'history-split' && typeof tlOpenCalendarHistorySplit === 'function') tlOpenCalendarHistorySplit();
         });
       });
       checkboxes.forEach(input => input.addEventListener('change', () => {

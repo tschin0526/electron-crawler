@@ -2835,9 +2835,13 @@ function shortenNoteText(s) {
 //    刚加入的那一项会被抹掉 —— 正是「加入 AAAAA 后再加 BBBBB，AAAAA 消失」的回归。
 //    refMeta 由两个渠道维护且都比目录即时：① 本地写入确认（markAuthWrite）② 主程式 refresh 推送。
 //    因此：本地有值就用本地；本地还没有这笔记录时，才向目录拉取。
-async function fetchAuthoritativeNotes(key) {
+async function fetchAuthoritativeNotes(key, snapshotNotes) {
   const local = refMeta.get(key);
   if (local && typeof local.notes === 'string') return String(local.notes);
+  if (Array.isArray(snapshotNotes)) {
+    const hit = snapshotNotes.find((n) => n && n.key === key);
+    if (hit) return String(hit.notes || '');
+  }
   let result = null;
   try { result = await ipcRenderer.invoke('sticky-note-order'); } catch (e) { return null; }
   const arr = (result && Array.isArray(result.notes)) ? result.notes : [];
@@ -3579,10 +3583,9 @@ async function noteFindSameMove() {
   if (!allNotes.length) { showNoteMoveToast('无法读取便利贴最新内容，已取消搬移', true); return; }
   const dest = allNotes.find((n) => n && n.key === destKey);
   if (!dest) { showNoteMoveToast('找不到所选便利贴，无法搬移', true); return; }
-  // 🆕 双方的「notes」都改走本地优先的权威读取：目录快照可能比实际内容旧，
-  //    追加到目标时不能用它，否则会连带抹掉目标刚新增的内容。
-  const destNotesRaw = await fetchAuthoritativeNotes(destKey);
-  const curNotes = await fetchAuthoritativeNotes(selfUid);
+  // 本地确认过的内容优先；未缓存时复用刚取得的目录快照，避免再请求整份目录。
+  const destNotesRaw = await fetchAuthoritativeNotes(destKey, allNotes);
+  const curNotes = await fetchAuthoritativeNotes(selfUid, allNotes);
   if (destNotesRaw == null || curNotes == null) {
     showNoteMoveToast('无法读取便利贴的最新内容，已取消搬移', true);
     return;
@@ -10431,6 +10434,7 @@ let noteMarkerDef = null;
 let noteMarkerHostEl = null;
 // 无选区时从当前行列出的候选：点选后再开对应表单；⛔与 NOTE_MARKER_DEFS 清单混在一起会失去预填值。
 let noteMarkerLineHitsCache = [];
+let noteMarkerReplaceTarget = null;
 function noteMarkerInput() { return noteMarkerHostEl || document.getElementById('addCheckInput'); }
 
 function noteMarkerResetTaps() { noteMarkerTaps = []; }
@@ -10449,6 +10453,10 @@ function noteMarkerSelectedText() {
   if (!inp || typeof inp.selectionStart !== 'number' || typeof inp.selectionEnd !== 'number') return '';
   return inp.value.slice(inp.selectionStart, inp.selectionEnd);
 }
+function noteMarkerRememberReplaceTarget(input, start, end, original) {
+  noteMarkerReplaceTarget = input && Number.isInteger(start) && Number.isInteger(end)
+    ? { input, start, end, original } : null;
+}
 function noteMarkerPad2(n) { return String(n).padStart(2, '0'); }
 // datetime-local 的 value 口径＝本机时间 YYYY-MM-DDTHH:mm（不含秒）；生成 [[alert:]] 时转为空格并移除时间冒号。
 function noteMarkerInputDateTime(ts) {
@@ -10464,6 +10472,7 @@ function noteMarkerClose(refocus) {
   if (refocus) { const inp = noteMarkerInput(); if (inp) inp.focus(); }
   noteMarkerHostEl = null;
   noteMarkerLineHitsCache = [];
+  noteMarkerReplaceTarget = null;
 }
 function noteMarkerFieldInput(f) {
   const el = document.createElement(f.type === 'textarea' ? 'textarea' : 'input');
@@ -10720,6 +10729,7 @@ async function noteMarkerShowForm(def, preset, reference) {
 function noteMarkerShowList() {
   noteMarkerDef = null;
   noteMarkerLineHitsCache = [];
+  noteMarkerReplaceTarget = null;
   const list = document.getElementById('noteMarkerList');
   const form = document.getElementById('noteMarkerForm');
   const preview = document.getElementById('noteMarkerPreview');
@@ -10852,12 +10862,14 @@ function noteMarkerUpdatePreview() {
   }
   if (ins) ins.disabled = !r.ok;
 }
-function noteMarkerInsertAtCursor(text, block) {
-  const inp = noteMarkerInput();
+function noteMarkerInsertAtCursor(text, block, target) {
+  const inp = target ? target.input : noteMarkerInput();
   if (!inp) return false;
-  const s = typeof inp.selectionStart === 'number' ? inp.selectionStart : inp.value.length;
-  const e = typeof inp.selectionEnd === 'number' ? inp.selectionEnd : s;
-  const before = inp.value.slice(0, s), after = inp.value.slice(e);
+  const source = String(inp.value == null ? '' : inp.value);
+  const s = target ? target.start : (typeof inp.selectionStart === 'number' ? inp.selectionStart : source.length);
+  const e = target ? target.end : (typeof inp.selectionEnd === 'number' ? inp.selectionEnd : s);
+  if (target && (inp !== noteMarkerInput() || source.slice(s, e) !== target.original)) return 'stale';
+  const before = source.slice(0, s), after = source.slice(e);
   const leading = block && before && !before.endsWith('\n\n') ? (before.endsWith('\n') ? '\n' : '\n\n') : '';
   const trailing = block && after && !after.startsWith('\n\n') ? (after.startsWith('\n') ? '\n' : '\n\n') : '';
   const insertion = leading + text + trailing;
@@ -11082,13 +11094,23 @@ async function noteMarkerOpenList() {
     showStickyRefreshFeedback('表格网格编辑中无法定位游标：请先按「改 Markdown 原文」切回文字编辑，再连按三下 Shift', true);
     return;
   }
+  noteMarkerReplaceTarget = null;
   // 🆕 选区辨认：选中现成花刮号指令时，直接开对应表单并预填，不再要求先从清单挑一项。
+  const inp = noteMarkerInput();
+  const selectedStart = inp && typeof inp.selectionStart === 'number' ? inp.selectionStart : 0;
+  const selectedEnd = inp && typeof inp.selectionEnd === 'number' ? inp.selectionEnd : selectedStart;
   let hit = noteMarkerDetectFromSelection(noteMarkerSelectedText());
+  if (hit && hit.def) {
+    noteMarkerRememberReplaceTarget(inp, selectedStart, selectedEnd, inp.value.slice(selectedStart, selectedEnd));
+  }
   // ★ 2026-12-06：没有框选时改以游标所在行感知；多个可编辑标示先开选择清单。
   if (!hit || !hit.def) {
     const hits = noteMarkerLineHits();
     if (hits.length > 1) { noteMarkerShowLinePicks(hits); return; }
-    if (hits.length === 1) hit = hits[0];
+    if (hits.length === 1) {
+      hit = hits[0];
+      noteMarkerRememberReplaceTarget(inp, hit.start, hit.end, hit.token);
+    }
   }
   if (hit && hit.def) {
     await noteMarkerOpenDetected(hit);
@@ -11105,7 +11127,13 @@ function noteMarkerDoInsert() {
   const r = noteMarkerReadValues(noteMarkerDef);
   if (!r.ok) { noteMarkerUpdatePreview(); return; }
   const text = noteMarkerDef.build(r.values);
-  if (!noteMarkerInsertAtCursor(text, noteMarkerDef.block)) { showStickyRefreshFeedback('找不到编辑框，未插入', true); return; }
+  const inserted = noteMarkerInsertAtCursor(text, noteMarkerDef.block, noteMarkerReplaceTarget);
+  if (inserted !== true) {
+    showStickyRefreshFeedback(inserted === 'stale'
+      ? '待替换标示已变化，请重新开启快捷插字；原文未修改'
+      : '找不到编辑框，未插入', true);
+    return;
+  }
   const label = noteMarkerDef.label;
   noteMarkerClose(true);
   showStickyRefreshFeedback('已插入 ' + label, true);
@@ -11220,6 +11248,7 @@ function noteMarkerOnKeydown(e) {
       if (picked) {
         // ★ 行级感知是「编辑」而非「另插一段」：先把该 token 设为选区，确认后 noteMarkerInsertAtCursor 会取代它。
         const inp = noteMarkerInput();
+        noteMarkerRememberReplaceTarget(inp, picked.start, picked.end, picked.token);
         if (inp && typeof inp.setSelectionRange === 'function' &&
             Number.isInteger(picked.start) && Number.isInteger(picked.end)) {
           try { inp.setSelectionRange(picked.start, picked.end); } catch (_) { /* 焦点不在编辑框时仍保留原游标 */ }

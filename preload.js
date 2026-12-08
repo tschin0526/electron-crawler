@@ -366,6 +366,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getTextExtensions: () => ipcRenderer.invoke('get-text-extensions'),
   readFileByPath: (absolutePath) => ipcRenderer.invoke('read-file-by-path', absolutePath),
   checkFileExists: (absolutePath) => ipcRenderer.invoke('check-file-exists', absolutePath),
+  createFileByPathIfAbsent: (absolutePath, content) => ipcRenderer.invoke('create-file-by-path-if-absent', absolutePath, content),
   saveFileByPath: (absolutePath, content) => ipcRenderer.invoke('save-file-by-path', absolutePath, content),
   deleteFileByPath: (absolutePath, allowedRoot) => ipcRenderer.invoke('delete-file-by-path', absolutePath, allowedRoot),
   // ✏️ 通用文件改名（按绝对路径，MD/JSON/HTML/任意文本共用；守卫见主进程 rename-file-by-path）

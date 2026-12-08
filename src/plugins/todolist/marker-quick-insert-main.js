@@ -705,6 +705,7 @@ let tlMkDef = null;
 let tlMkHostEl = null;
 // 无选区时从当前行列出的候选：点选后再开对应表单；⛔与 TL_MK_DEFS 清单混在一起会失去预填值。
 let tlMkLineHitsCache = [];
+let tlMkReplaceTarget = null;
 function tlMkInput() { return tlMkHostEl || document.getElementById('tlEvFNotes'); }
 
 function tlMkResetTaps() { tlMkTaps = []; }
@@ -729,6 +730,10 @@ function tlMkSelectedText() {
   if (!inp || typeof inp.selectionStart !== 'number' || typeof inp.selectionEnd !== 'number') return '';
   return inp.value.slice(inp.selectionStart, inp.selectionEnd);
 }
+function tlMkRememberReplaceTarget(input, start, end, original) {
+  tlMkReplaceTarget = input && Number.isInteger(start) && Number.isInteger(end)
+    ? { input, start, end, original } : null;
+}
 function tlMkPad2(n) { return String(n).padStart(2, '0'); }
 // datetime-local 的 value 口径＝本机时间 YYYY-MM-DDTHH:mm（不含秒）；生成 [[alert:]] 时转为空格并移除时间冒号。
 function tlMkInputDateTime(ts) {
@@ -743,6 +748,7 @@ function tlMkClose(refocus) {
   if (refocus) { const inp = tlMkInput(); if (inp) inp.focus(); }
   tlMkHostEl = null;
   tlMkLineHitsCache = [];
+  tlMkReplaceTarget = null;
 }
 function tlMkFieldInput(f) {
   const el = document.createElement(f.type === 'textarea' ? 'textarea' : 'input');
@@ -999,6 +1005,7 @@ async function tlMkShowForm(def, preset, reference) {
 function tlMkShowList() {
   tlMkDef = null;
   tlMkLineHitsCache = [];
+  tlMkReplaceTarget = null;
   const list = document.getElementById('tlMkList');
   const form = document.getElementById('tlMkForm');
   const preview = document.getElementById('tlMkPreview');
@@ -1116,12 +1123,14 @@ function tlMkUpdatePreview() {
   }
   if (ins) ins.disabled = !r.ok;
 }
-function tlMkInsertAtCursor(text, block) {
-  const inp = tlMkInput();
+function tlMkInsertAtCursor(text, block, target) {
+  const inp = target ? target.input : tlMkInput();
   if (!inp) return false;
-  const s = typeof inp.selectionStart === 'number' ? inp.selectionStart : inp.value.length;
-  const e = typeof inp.selectionEnd === 'number' ? inp.selectionEnd : s;
-  const before = inp.value.slice(0, s), after = inp.value.slice(e);
+  const source = String(inp.value == null ? '' : inp.value);
+  const s = target ? target.start : (typeof inp.selectionStart === 'number' ? inp.selectionStart : source.length);
+  const e = target ? target.end : (typeof inp.selectionEnd === 'number' ? inp.selectionEnd : s);
+  if (target && (inp !== tlMkInput() || source.slice(s, e) !== target.original)) return 'stale';
+  const before = source.slice(0, s), after = source.slice(e);
   const leading = block && before && !before.endsWith('\n\n') ? (before.endsWith('\n') ? '\n' : '\n\n') : '';
   const trailing = block && after && !after.startsWith('\n\n') ? (after.startsWith('\n') ? '\n' : '\n\n') : '';
   const insertion = leading + text + trailing;
@@ -1263,13 +1272,23 @@ async function tlMkOpenDetected(hit) {
 async function tlMkOpenList() {
   const ov = tlMkOv();
   if (!ov) return;
+  tlMkReplaceTarget = null;
   // 🆕 选区辨认：选中现成花刮号指令时，直接开对应表单并预填，不再要求先从清单挑一项。
+  const inp = tlMkInput();
+  const selectedStart = inp && typeof inp.selectionStart === 'number' ? inp.selectionStart : 0;
+  const selectedEnd = inp && typeof inp.selectionEnd === 'number' ? inp.selectionEnd : selectedStart;
   let hit = tlMkDetectFromSelection(tlMkSelectedText());
+  if (hit && hit.def) {
+    tlMkRememberReplaceTarget(inp, selectedStart, selectedEnd, inp.value.slice(selectedStart, selectedEnd));
+  }
   // ★ 2026-12-06：没有框选时改以游标所在行感知；多个可编辑标示先开选择清单。
   if (!hit || !hit.def) {
     const hits = tlMkLineHits();
     if (hits.length > 1) { tlMkShowLinePicks(hits); return; }
-    if (hits.length === 1) hit = hits[0];
+    if (hits.length === 1) {
+      hit = hits[0];
+      tlMkRememberReplaceTarget(inp, hit.start, hit.end, hit.token);
+    }
   }
   if (hit && hit.def) {
     await tlMkOpenDetected(hit);
@@ -1286,7 +1305,13 @@ function tlMkDoInsert() {
   const r = tlMkReadValues(tlMkDef);
   if (!r.ok) { tlMkUpdatePreview(); return; }
   const text = tlMkDef.build(r.values);
-  if (!tlMkInsertAtCursor(text, tlMkDef.block)) { tlMkToast('找不到编辑框，未插入', true); return; }
+  const inserted = tlMkInsertAtCursor(text, tlMkDef.block, tlMkReplaceTarget);
+  if (inserted !== true) {
+    tlMkToast(inserted === 'stale'
+      ? '待替换标示已变化，请重新开启快捷插字；原文未修改'
+      : '找不到编辑框，未插入', true);
+    return;
+  }
   const label = tlMkDef.label;
   tlMkClose(true);
   tlMkToast('已插入 ' + label);
@@ -1353,6 +1378,7 @@ window.tlMkOpenFor = tlMkOpenFor;
       if (picked) {
         // ★ 行级感知是「编辑」而非「另插一段」：先把该 token 设为选区，确认后 tlMkInsertAtCursor 会取代它。
         const inp = tlMkInput();
+        tlMkRememberReplaceTarget(inp, picked.start, picked.end, picked.token);
         if (inp && typeof inp.setSelectionRange === 'function' &&
             Number.isInteger(picked.start) && Number.isInteger(picked.end)) {
           try { inp.setSelectionRange(picked.start, picked.end); } catch (_) { /* 焦点不在编辑框时仍保留原游标 */ }

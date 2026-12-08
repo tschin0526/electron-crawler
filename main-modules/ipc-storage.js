@@ -750,6 +750,45 @@ function init(shared) {
     }
   });
 
+  // 📄 独占建立文件：目标已存在时拒绝写入，避免历史档被意外覆盖。
+  ipcMain.handle('create-file-by-path-if-absent', async (_event, absolutePath, content) => {
+    let fd;
+    let created = false;
+    try {
+      if (!absolutePath || typeof absolutePath !== 'string') {
+        return { success: false, error: '路径参数无效' };
+      }
+      const normalized = path.resolve(absolutePath);
+      fd = fs.openSync(normalized, 'wx');
+      created = true;
+      fs.writeFileSync(fd, String(content == null ? '' : content), 'utf8');
+      fs.closeSync(fd);
+      fd = undefined;
+      return { success: true, path: normalized };
+    } catch (e) {
+      let cleanupError = '';
+      if (fd !== undefined) {
+        try {
+          fs.closeSync(fd);
+        } catch (closeError) {
+          cleanupError = `；关闭文件失败：${closeError.message}`;
+        }
+      }
+      if (created) {
+        try {
+          fs.unlinkSync(path.resolve(absolutePath));
+        } catch (removeError) {
+          cleanupError += `；清理未完成：${removeError.message}`;
+        }
+      }
+      return {
+        success: false,
+        error: `${e.message}${cleanupError}`,
+        code: e.code
+      };
+    }
+  });
+
   // 💾 按绝对路径保存文件内容（用于「临时浏览目录」模式下保存外部文件）
   ipcMain.handle('save-file-by-path', async (_event, absolutePath, content) => {
     try {

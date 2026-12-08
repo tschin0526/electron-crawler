@@ -2925,6 +2925,22 @@
     .tl-ev-stats-box { max-width: min(1080px, 94vw); }
     .tl-ev-stats-sub { font-size: 11px; font-weight: 400; color: var(--ev-muted); margin-left: 8px; }
     .tl-ev-stats-sub code { background: var(--ev-chip-bg, rgba(124,58,237,.12)); padding: 1px 5px; border-radius: 4px; }
+    #tlHistorySplitOverlay .tl-ev-stats-box { width: min(560px, 94vw); display: flex; flex-direction: column; gap: 12px; }
+    .tl-history-split-date { display: flex; align-items: center; gap: 12px; font-size: 13px; color: var(--ev-text); }
+    .tl-history-split-date input { min-width: 0; padding: 7px 9px; border: 1px solid var(--ev-border); border-radius: 7px; background: var(--ev-input-bg, var(--ev-card)); color: var(--ev-text); font: inherit; }
+    .tl-history-split-summary { font-size: 12px; line-height: 1.5; color: var(--ev-muted); }
+    .tl-history-split-preview { max-height: 42vh; overflow: auto; margin: 0; padding: 8px 10px; border: 1px solid var(--ev-border); border-radius: 8px; color: var(--ev-text); font-size: 12px; line-height: 1.6; list-style: none; }
+    .tl-history-split-item { padding: 2px 0; }
+    .tl-history-split-item label { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; }
+    .tl-history-split-item input { flex: 0 0 auto; margin: 4px 0 0; accent-color: var(--ev-primary); }
+    .tl-history-split-status { flex: 0 0 auto; min-width: 48px; padding: 0 5px; border-radius: 4px; font-size: 11px; text-align: center; }
+    .tl-history-split-status.is-done { color: #34C759; background: rgba(52,199,89,.12); }
+    .tl-history-split-status.is-undone { color: #F59E0B; background: rgba(245,158,11,.12); }
+    .tl-history-split-event { min-width: 0; overflow-wrap: anywhere; }
+    .tl-history-split-actions { display: flex; justify-content: flex-end; gap: 8px; }
+    .tl-history-split-actions button { padding: 7px 12px; border: 1px solid var(--ev-border); border-radius: 7px; background: var(--ev-hover); color: var(--ev-text); font: inherit; cursor: pointer; }
+    .tl-history-split-actions button.primary { border-color: var(--ev-primary); background: var(--ev-primary); color: #fff; }
+    .tl-history-split-actions button:disabled { opacity: .55; cursor: not-allowed; }
     /* 统计按钮：与 App 图标按钮（.btn 36×36 圆形）一致，用 ev 主题变量保持与行程面板协调 */
     .ev-stats-btn.btn { width: 34px; height: 34px; font-size: 15px; background: var(--ev-card); color: var(--ev-text); border: 1px solid var(--ev-border); }
     .ev-stats-btn.btn:hover { background: var(--ev-primary); color: #fff; }
@@ -5909,6 +5925,7 @@
                 <div class="ev-toolbar-combo-option"><input type="checkbox" data-toolbar-expose="includes" checked aria-label="曝露 Include 加载清单按钮"><button type="button" class="ev-toolbar-combo-action" data-toolbar-action="includes">Include 加载清单</button></div>
                 <div class="ev-toolbar-combo-option"><input type="checkbox" data-toolbar-expose="glossary" checked aria-label="曝露 Glossary 术语表按钮"><button type="button" class="ev-toolbar-combo-action" data-toolbar-action="glossary">Glossary 术语表</button></div>
                 <div class="ev-toolbar-combo-option" style="border-top:1px solid var(--ev-border, #334155); margin-top:6px; padding-top:6px;"><button type="button" class="ev-toolbar-combo-action" data-toolbar-action="alarms" style="width:100%">⏰ 闹铃提醒查询</button></div>
+                <div class="ev-toolbar-combo-option" style="border-top:1px solid var(--ev-border, #334155); margin-top:6px; padding-top:6px;"><button type="button" class="ev-toolbar-combo-action" data-toolbar-action="history-split" style="width:100%" hidden>🗂 calendar.md 拆分</button></div>
               </div>
             </div>
             <button type="button" id="tlCalLayoutBtn" class="btn ev-stats-btn" title="切换日历与行程明细的排布：上下 / 左右" onclick="tlToggleCalLayout()">▤</button>
@@ -6338,6 +6355,26 @@
       </div>
       <div class="tl-ev-stats-sub">勾选即加载、取消即释放（立即生效并保存到 calendar.md，下次启动按此加载）；行尾「＋」＝在该文件里新建行程（新建便利贴）</div>
       <div id="tlIncludeListBody" class="tl-ev-stats-body tl-include-list"></div>
+    </div>
+  </div>
+
+  <div id="tlHistorySplitOverlay" class="tl-ev-form-overlay" style="display:none" onclick="if(event.target===event.currentTarget) tlCloseCalendarHistorySplit()">
+    <div class="tl-ev-form-box tl-ev-stats-box">
+      <div class="tl-ev-stats-header">
+        <div class="tl-ev-stats-title">🗂 calendar.md 拆分</div>
+        <button type="button" class="tl-ev-stats-close" onclick="tlCloseCalendarHistorySplit()" aria-label="关闭">✕</button>
+      </div>
+      <div class="tl-ev-stats-sub">列出截止日期（含）之前的非重复事件：已完成，或未完成且备注为空。清单默认全选，可取消不想拆分的项目；重复事件留在主档，目标历史档已存在时不会覆盖。</div>
+      <label class="tl-history-split-date" for="tlHistorySplitDate">
+        <span>截止日期</span>
+        <input type="date" id="tlHistorySplitDate" oninput="tlUpdateCalendarHistorySplitPreview()">
+      </label>
+      <div id="tlHistorySplitSummary" class="tl-history-split-summary" aria-live="polite"></div>
+      <ul id="tlHistorySplitPreview" class="tl-history-split-preview"></ul>
+      <div class="tl-history-split-actions">
+        <button type="button" onclick="tlCloseCalendarHistorySplit()">取消</button>
+        <button type="button" id="tlHistorySplitSubmit" class="primary" onclick="tlRunCalendarHistorySplit()" disabled>拆分</button>
+      </div>
     </div>
   </div>
 
