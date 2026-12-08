@@ -5079,15 +5079,24 @@ function noteSetBodyHtml(html) {
   noteRestoreGpParamFilters();   // ★ 主进程注入的临时参数值要立刻作用到 option/li 显隐
   noteResolveIncludePictures();
 }
-// 🆕 {gpG8}：翻页回来后，输入框已有缓存值但 option/li 的 hidden 还是原始态；
-//   主动派发一次 input，让共享过滤委派按缓存值重新收窄（幂等，不写文件）。
+// 🆕 {gpG8}：翻页回来后，恢复结果框的过滤状态；抽屉参数每个结果框只应用一次。
 function noteRestoreGpParamFilters() {
   const body = document.getElementById('body');
   if (!body || typeof body.querySelectorAll !== 'function') return;
   const inputs = body.querySelectorAll('[data-gp-temp-param]') || [];
+  const drawerBoxes = [];
   Array.prototype.forEach.call(inputs, (inp) => {
     if (typeof inp.dispatchEvent !== 'function' || typeof Event !== 'function') return;
+    const drawer = inp.closest ? inp.closest('.gp-param-drawer') : null;
+    if (drawer) {
+      const box = drawer.closest ? drawer.closest('.gp-include-box') : null;
+      if (box && drawerBoxes.indexOf(box) < 0) drawerBoxes.push(box);
+      return;
+    }
     inp.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  Array.prototype.forEach.call(drawerBoxes, (box) => {
+    window.gpGpDrawerConfirmTemp(box);
   });
 }
 // 🆕 {pmenu NAME}：把 select 的已选 option 的 data-content 同步写回结果区。
@@ -5147,10 +5156,22 @@ function noteInitIncludeFoldDelegate() {
       ipcRenderer.invoke('include-fold-set', { key: KEY, idx: IDX, ord, folded: !!params.folded }).catch(() => {});
     }
   }
+  body.addEventListener('click', (e) => {
+    const target = e.target;
+    if (!target || !target.closest) return;
+    const confirm = target.closest('.gp-param-drawer-confirm, .gp-param-drawer-save');
+    if (confirm) {
+      noteGpParamWrite(confirm);
+      return;
+    }
+    const reset = target.closest('.gp-param-drawer-reset');
+    if (reset) setTimeout(() => noteGpParamWrite(reset), 0);
+  });
   body.addEventListener('input', (e) => {
     const t = e.target;
     if (!t || typeof t.getAttribute !== 'function') return;
     if (!t.getAttribute('data-gp-temp-param')) return;
+    if (t.closest && t.closest('.gp-param-drawer')) return;
     noteGpParamWrite(t);
   });
   body.addEventListener('change', (e) => {
@@ -5164,6 +5185,7 @@ function noteInitIncludeFoldDelegate() {
     }
     // 🆕 临时参数控件（all / showLabel / showDirective / showCount / folded）同样写入缓存。
     if (target && typeof target.getAttribute === 'function' && target.getAttribute('data-gp-temp-param')) {
+      if (target.closest && target.closest('.gp-param-drawer')) return;
       noteGpParamWrite(target);
       return;
     }

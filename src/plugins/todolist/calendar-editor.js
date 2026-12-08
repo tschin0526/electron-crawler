@@ -4420,6 +4420,7 @@
         '<div class="gp-param-drawer-panel">' +
           '<div class="gp-param-drawer-head"><span>属性调整</span>' +
             '<button type="button" class="gp-param-drawer-reset" title="从原文指令初始化（丢弃临时调整，立即按文本最新指令执行）">\u21BB 原文初始化</button>' +
+            '<button type="button" class="gp-param-drawer-confirm" title="应用当前临时设定，不写回原文">\u2713 确认</button>' +
             '<button type="button" class="gp-param-drawer-save" title="把当前设定写回文本中的指令并存档">\u2193 保存设定</button>' +
             '<button type="button" class="gp-param-drawer-close" title="收起">\u00D7</button></div>' +
           '<div class="gp-drawer-source-wrap"><span class="gp-drawer-source-label">文本中的指令</span><code class="gp-drawer-source-directive"></code></div>' +
@@ -4746,6 +4747,12 @@
       const exec = box.querySelector('.gp-exec-directive-code');
       if (exec) exec.textContent = text;
     }
+    function tlGpDrawerConfirmTemp(box) {
+      if (!box) return false;
+      tlApplyGpParams(box, tlCollectGpTempParams(box));
+      tlGpDrawerSync(box);
+      return true;
+    }
     function tlGpDrawerHydrate(root) {
       const scope = root && root.querySelectorAll ? root : document;
       if (!scope || !scope.querySelectorAll) return;
@@ -4794,6 +4801,14 @@
           tlDrawerStateSave(drawer.closest('.gp-include-box'), { open: 0 });
           return;
         }
+        const confirm = t.closest('.gp-param-drawer-confirm');
+        if (confirm) {
+          ev.preventDefault(); ev.stopPropagation();
+          const box = confirm.closest('.gp-include-box');
+          if (box) tlGpDrawerConfirmTemp(box);
+          if (ev.stopImmediatePropagation) ev.stopImmediatePropagation();
+          return;
+        }
         // 🆕 2026-11-30：从原文指令初始化——重置全部临时控件并立即生效。
         const reset = t.closest('.gp-param-drawer-reset');
         if (reset) {
@@ -4815,7 +4830,7 @@
         if (!t || !t.closest || !t.closest('[data-gp-temp-param], .gp-include-fold-cb')) return;
         const box = t.closest('.gp-include-box');
         if (!box) return;
-        if (t.getAttribute && t.getAttribute('data-gp-temp-param') === 'includeName') {
+        if (t.getAttribute && t.getAttribute('data-gp-temp-param') === 'includeName' && !t.closest('.gp-param-drawer')) {
           tlGpDrawerApplyName(box, t.value);
         }
         tlGpDrawerSync(box);
@@ -4824,7 +4839,7 @@
       document.addEventListener('input', syncDirective);
       document.addEventListener('mousedown', (ev) => {
         const t = ev.target;
-        if (!t || !t.closest || t.closest('.gp-param-drawer-close, .gp-param-drawer-reset, .gp-param-drawer-save')) return;
+        if (!t || !t.closest || t.closest('.gp-param-drawer-close, .gp-param-drawer-reset, .gp-param-drawer-confirm, .gp-param-drawer-save')) return;
         const head = t.closest('.gp-param-drawer-head');
         if (!head) return;
         const drawer = head.closest('.gp-param-drawer');
@@ -5633,6 +5648,7 @@
         const cb = e.target && typeof e.target.getAttribute === 'function' && e.target.getAttribute('data-gp-temp-param') ? e.target : null;
         if (cb) {
           const b = typeof cb.closest === 'function' ? cb.closest('.gp-include-box') : null;
+          if (b && cb.closest('.gp-param-drawer')) return;
           if (b) tlApplyGpParams(b, tlCollectGpTempParams(b));
           return;
         }
@@ -5656,6 +5672,7 @@
         const t = e.target;
         if (!t || typeof t.getAttribute !== 'function' || !t.getAttribute('data-gp-temp-param')) return;
         const box = typeof t.closest === 'function' ? t.closest('.gp-include-box') : null;
+        if (box && t.closest('.gp-param-drawer')) return;
         if (box) tlApplyGpParams(box, tlCollectGpTempParams(box));
       });
     }

@@ -919,7 +919,9 @@
 // v389：补可编辑 checkbox ✎ 圆点的全局 data-line（原先只有 ro 分支写），否则任务行收不进行号圈选快照；
 //       五处 ?v 刷为 note-dot-task-line-20261206，APP_VERSION/manifest 1.10.200→1.10.201。
 // v396：Lite 快捷插字入口覆盖主编辑区、行程备注、内容区块与便利贴；共享桌面插字引擎由 serve.py 代理并预缓存。
-const CACHE_NAME = 'md-editor-lite-v396';
+// v397：花括号指令属性调整改为点击「确认」后才应用，输入过程中不重复处理；更新 LITE 抽屉资源缓存。
+//       资源查询戳刷为 gp-drawer-confirm-20261207，APP_VERSION/manifest 1.10.208→1.10.209。
+const CACHE_NAME = 'md-editor-lite-v397';
 const ASSETS = [
   './',
   './index.html',
