@@ -601,12 +601,14 @@ function calStickyRebuild() {
   });
 }
 // ★ v361：定位找不到便利贴时，询问是否把该日程事件临时设为便利贴（仅本会话）。
-function calOfferTempSticky(title, date) {
+function calOfferTempSticky(title, date, uid) {
   const wanted = calNormManualTitle(title);
   const events = (typeof state !== 'undefined' && Array.isArray(state.calEvents)) ? state.calEvents : [];
-  const ev = events.find((x) => x && calNormManualTitle(x.title) === wanted &&
-    (!date || String(x.date || '') === String(date))) ||
-    events.find((x) => x && calNormManualTitle(x.title) === wanted);
+  const ev = uid
+    ? events.find((x) => x && String(x.uid || '') === String(uid))
+    : events.find((x) => x && calNormManualTitle(x.title) === wanted &&
+      (!date || String(x.date || '') === String(date))) ||
+      events.find((x) => x && calNormManualTitle(x.title) === wanted);
   if (!ev || !ev.uid) return false;
   if (calTempStickyUids.has(ev.uid)) return true;
   const ok = window.confirm('找不到便利貼「' + String(title || '').slice(0, 40) + '」。\n\n' +

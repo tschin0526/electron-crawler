@@ -175,6 +175,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('gp-locate-jump', (event, payload) => callback(payload));
   },
 
+  onGpScheduleRequest: (callback) => {
+    ipcRenderer.on('gp-schedule-jump', (event, payload) => callback(payload));
+  },
+
   // 🆕 2026-11-22：calendar 关闭时，便利贴 TERM 胶囊本地查找围栏
   onGpLocalTermJump: (callback) => {
     ipcRenderer.on('gp-local-term-jump', (event, payload) => callback(payload));

@@ -435,17 +435,20 @@ function tlMkGpNameControl(f, kind, choices) {
 function tlMkListDirectiveDef(kind, id, label) {
   // 🆕 2026-11-29：{list TERM onlyFenced=true} 只列有 TERM= 围栏详细说明者（NAME 无此概念，不加）。
   const isTerm = kind === 'TERM';
+  const isSchedule = kind === 'SCHEDULE';
   const keys = isTerm
     ? ['onlyFenced', 'showCount', 'showDirective', 'folded']
+    : isSchedule ? ['onlySticky', 'showCount', 'showDirective', 'folded']
     : ['showCount', 'showDirective', 'folded'];
   const fields = [tlMkDirectivePatternField(kind)];
   if (isTerm) fields.push(tlMkDirectiveBoolField('onlyFenced', '仅有详细说明', 'false'));
+  if (isSchedule) fields.push(tlMkDirectiveBoolField('onlySticky', '只显示便利贴', 'false'));
   fields.push(tlMkDirectiveBoolField('showCount', '显示数量', 'false'));
   fields.push(tlMkDirectiveBoolField('showDirective', '显示指令', 'true'));
   fields.push(tlMkDirectiveBoolField('folded', '折叠', 'false'));
   return {
     id: id, label: label, forbid: '"}',
-    syntax: '{list ' + kind + '="*关键字*"' + (isTerm ? ' onlyFenced=true' : '') + ' showCount=true showDirective=true folded=false}',
+    syntax: '{list ' + kind + '="*关键字*"' + (isTerm ? ' onlyFenced=true' : isSchedule ? ' onlySticky=true' : '') + ' showCount=true showDirective=true folded=false}',
     fields: fields,
     build: (v) => tlMkDirectiveBuild('list', kind, v.pattern, tlMkDirectiveBools(v, keys))
   };
@@ -613,6 +616,7 @@ const TL_MK_DEFS = [
   },
   tlMkListDirectiveDef('NAME', 'gp-list-name', '📜 {list NAME} 名称清单'),
   tlMkListDirectiveDef('TERM', 'gp-list-term', '📖 {list TERM} 术语清单'),
+  tlMkListDirectiveDef('SCHEDULE', 'gp-list-schedule', '📅 {list SCHEDULE} 日程清单'),
   tlMkPmenuDirectiveDef('NAME', 'gp-pmenu-name', '🔽 {pmenu NAME} 名称选单'),
   tlMkPmenuDirectiveDef('TERM', 'gp-pmenu-term', '📖🔽 {pmenu TERM} 术语选单'),
   {

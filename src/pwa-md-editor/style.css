@@ -948,6 +948,14 @@ body {
   font-size: .85em; line-height: 1.2;
 }
 .gp-name-ref:hover { filter: brightness(1.06); }
+.gp-schedule-list-box .gp-schedule-list { display: flex; flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: .3em; }
+.gp-schedule-list-box .gp-schedule-list > li { display: flex; align-items: baseline; gap: .15em; width: 100%; max-width: 100%; }
+.gp-schedule-list-box .gp-schedule-list > li[hidden] { display: none; }
+.gp-schedule-seq { flex: 0 0 1.8em; text-align: right; font-weight: 600; color: var(--ev-muted, #888); }
+.gp-schedule-ref { border: 0; padding: 0; background: transparent; color: var(--ev-primary, #2563eb); text-align: left; text-decoration: underline; cursor: pointer; font: inherit; }
+.gp-schedule-ref:hover { filter: brightness(1.12); }
+.gp-schedule-label { color: inherit; }
+.gp-schedule-sticky { margin-left: .35em; color: var(--ev-muted, #777); font-size: .85em; white-space: nowrap; }
 /* 可編輯備註：每行 checkbox 自成一行（舊版靠 marked 的 <br> 分行，改成分塊渲染後由這裡保證） */
 .ev-notes .ev-md-check, .cal-sticky-body .ev-md-check { display: block; }
 .ev-notes .ev-md-check + br, .ev-notes br:has(+ .ev-md-check) { display: none !important; }

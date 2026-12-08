@@ -855,6 +855,10 @@
     }
     .gp-list-filter-count { font-size: .8em; color: var(--ev-muted, #888); white-space: nowrap; }
     .gp-name-list > li[hidden] { display: none; }
+    #body .gp-schedule-list-box .gp-schedule-list { display: flex; flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: .3em; }
+    #body .gp-schedule-list-box .gp-schedule-list > li { display: flex; align-items: baseline; gap: .15em; width: 100%; max-width: 100%; }
+    #body .gp-schedule-list-box .gp-schedule-list > li[hidden] { display: none; }
+    #body .gp-schedule-seq { flex: 0 0 1.8em; text-align: right; font-weight: 600; color: var(--ev-muted, #888); }
     /* 🆕 2026-11-22 {gpG8}：通用临时参数栏（include/list/pmenu 全部可用参数） */
     .gp-temp-param-bar { display: flex; align-items: center; gap: .45em; flex-wrap: wrap; margin-bottom: .4em; }
     .gp-temp-toggle { display: inline-flex; align-items: center; gap: .2em; white-space: nowrap; color: var(--ev-muted, #888); cursor: pointer; font-size: .8em; }
@@ -1002,6 +1006,9 @@
       font-size: .85em; line-height: 1.2; cursor: pointer; -webkit-app-region: no-drag;
     }
     #body .gp-name-ref:hover { filter: brightness(1.06); }
+    #body .gp-schedule-ref { border: 0; padding: 0; background: transparent; color: #2563eb; text-align: left; text-decoration: underline; cursor: pointer; font: inherit; -webkit-app-region: no-drag; }
+    #body .gp-schedule-ref:hover { filter: brightness(1.12); }
+    #body .gp-schedule-sticky { margin-left: .35em; color: #777; font-size: .85em; white-space: nowrap; }
     /* TERM / ALERT 徽标样式统一 — 跟随 --gp-fg 字色 */
     /* 🆕 2026-11-15：右上角 TERM 徽标＝正文同款术语胶囊本体（主窗渲染器直接产出 .tl-term-cap，
        本窗体的 .tl-term-cap 规则在下方「術語（term）渲染」那段，样式与正文完全同源）。

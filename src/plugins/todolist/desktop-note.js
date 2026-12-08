@@ -1345,6 +1345,31 @@ function setupControls() {
   //     #锚点  → 不拦，留给窗内原生片段滚动。
   const bodyClickEl = document.getElementById('body');
   if (bodyClickEl) bodyClickEl.addEventListener('click', (e) => {
+    const scheduleRef = e.target.closest && e.target.closest('.gp-schedule-ref[data-gp-schedule-uid]');
+    if (scheduleRef) {
+      e.preventDefault();
+      e.stopPropagation();
+      const targetUid = String(scheduleRef.getAttribute('data-gp-schedule-uid') || '');
+      const targetTitle = String(scheduleRef.getAttribute('data-gp-schedule-title') || '').trim();
+      const targetDate = String(scheduleRef.getAttribute('data-gp-schedule-date') || '').trim();
+      if (targetTitle && /^\d{4}-\d{2}-\d{2}$/.test(targetDate)) {
+        noteRecordJumpHistory({
+          action: 'gp-schedule-jump',
+          fields: { title: targetTitle, date: targetDate, line: 1 }
+        });
+      }
+      const titleText = (document.getElementById('title') || {}).textContent || '';
+      const locate = noteLocateFromRef(scheduleRef);
+      ipcRenderer.invoke('wake-main-from-note', {
+        key: KEY, idx: IDX, action: 'gp-schedule-jump', targetUid,
+        scrollTop: currentScrollTop(),
+        locate: locate ? Object.assign({}, locate, { uid: KEY }) : null,
+        label: '便利贴「' + String(titleText).trim().slice(0, 24) + '」'
+      }).then((result) => {
+        if (result && result.missing) console.warn('[desktop-note] 对应的便利贴目前未开启:', targetUid);
+      }).catch((error) => console.error('[desktop-note] 日程便利贴跳转失败:', error));
+      return;
+    }
     // 🆕 2026-11-15：{NAME=X} 围栏名称胶囊左键 → 回主窗全局搜索同名围栏并跳转＋滚动＋闪烁。
     //    本窗体只负责显示＋点击（正文 HTML 由主窗渲染下发），全局索引/跳转都在主窗，故经 IPC 回去；
     //    与 wake-main-from-note 的 glossary action 同口径。stopPropagation 只包自己这一分支。
@@ -5323,12 +5348,22 @@ async function noteRecordGpJumpHistory(name, isTerm) {
 }
 function noteRecordJumpHistory(payload) {
   if (!payload) return;
+  let recorded = false;
   if (payload.action === 'gp-locate-jump' && payload.fields) {
     noteGpHistoryRecord(payload.fields);
+    recorded = true;
   } else if (payload.action === 'gp-whereuse-jump' && payload.hit) {
     const h = payload.hit;
     noteGpHistoryRecord({ title: h.title || h.name || '', date: h.date || '',
       line: (Number.isInteger(h.line) && h.line >= 0 ? h.line + 1 : 1) });
+    recorded = true;
+  } else if (payload.action === 'gp-schedule-jump' && payload.fields) {
+    noteGpHistoryRecord(payload.fields);
+    recorded = true;
+  }
+  if (recorded && noteGpLastPanelState) {
+    noteGpReturnRenderPanel(noteGpLastPanelState.panel,
+      noteGpLastPanelState.entries, noteGpLastPanelState.remaining);
   }
 }
 function noteGpReturnRenderPanel(panel, entries, remaining) {
@@ -6919,7 +6954,7 @@ function noteLocateFieldsOf(ev, line0) {
     ? { title: title, date: date, line: Math.max(1, +line0 + 1) }
     : null;
 }
-// ★★ {list NAME} 结果框里的名称胶囊：来源行＝渲染出该结果框的 `{list NAME=...}` 指令行。
+// ★★ list 结果框：来源行＝渲染该结果框的指令行。
 //   与主窗 whereuse 同口径（结果框内项目不是原文正文行），⛔不能退成整个围栏 start。
 function noteLocateFromListNameRef(ref) {
   const box = ref && ref.closest ? ref.closest('.gp-name-list-box') : null;
@@ -6928,7 +6963,9 @@ function noteLocateFromListNameRef(ref) {
   if (!box || !body || !ev || typeof noteGpBoxAnchorForLine !== 'function') return null;
   const lines = String(ev.notes || '').replace(/\r\n/g, '\n').split('\n');
   for (let i = 0; i < lines.length; i += 1) {
-    if (!/\{\s*list\s+NAME\b/i.test(lines[i])) continue;
+    const kind = box.getAttribute('data-gp-schedule-list') === '1' ? 'SCHEDULE'
+      : box.getAttribute('data-gp-term-list') === '1' ? 'TERM' : 'NAME';
+    if (!new RegExp('\\{\\s*list\\s+' + kind + '\\b', 'i').test(lines[i])) continue;
     if (noteGpBoxAnchorForLine(body, i, lines) === box) return noteLocateFieldsOf(ev, i);
   }
   return null;
@@ -10185,17 +10222,20 @@ function noteMarkerGpNameControl(f, kind, choices) {
 function noteMarkerListDirectiveDef(kind, id, label) {
   // 🆕 2026-11-29：{list TERM onlyFenced=true} 只列有 TERM= 围栏详细说明者（NAME 无此概念，不加）。
   const isTerm = kind === 'TERM';
+  const isSchedule = kind === 'SCHEDULE';
   const keys = isTerm
     ? ['onlyFenced', 'showCount', 'showDirective', 'folded']
+    : isSchedule ? ['onlySticky', 'showCount', 'showDirective', 'folded']
     : ['showCount', 'showDirective', 'folded'];
   const fields = [noteMarkerDirectivePatternField(kind)];
   if (isTerm) fields.push(noteMarkerDirectiveBoolField('onlyFenced', '仅有详细说明', 'false'));
+  if (isSchedule) fields.push(noteMarkerDirectiveBoolField('onlySticky', '只显示便利贴', 'false'));
   fields.push(noteMarkerDirectiveBoolField('showCount', '显示数量', 'false'));
   fields.push(noteMarkerDirectiveBoolField('showDirective', '显示指令', 'true'));
   fields.push(noteMarkerDirectiveBoolField('folded', '折叠', 'false'));
   return {
     id: id, label: label, forbid: '"}',
-    syntax: '{list ' + kind + '="*关键字*"' + (isTerm ? ' onlyFenced=true' : '') + ' showCount=true showDirective=true folded=false}',
+    syntax: '{list ' + kind + '="*关键字*"' + (isTerm ? ' onlyFenced=true' : isSchedule ? ' onlySticky=true' : '') + ' showCount=true showDirective=true folded=false}',
     fields: fields,
     build: (v) => noteMarkerDirectiveBuild('list', kind, v.pattern, noteMarkerDirectiveBools(v, keys))
   };
@@ -10363,6 +10403,7 @@ const NOTE_MARKER_DEFS = [
   },
   noteMarkerListDirectiveDef('NAME', 'gp-list-name', '📜 {list NAME} 名称清单'),
   noteMarkerListDirectiveDef('TERM', 'gp-list-term', '📖 {list TERM} 术语清单'),
+  noteMarkerListDirectiveDef('SCHEDULE', 'gp-list-schedule', '📅 {list SCHEDULE} 日程清单'),
   noteMarkerPmenuDirectiveDef('NAME', 'gp-pmenu-name', '🔽 {pmenu NAME} 名称选单'),
   noteMarkerPmenuDirectiveDef('TERM', 'gp-pmenu-term', '📖🔽 {pmenu TERM} 术语选单'),
   {

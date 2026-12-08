@@ -2805,18 +2805,18 @@
       const dateOk = (ev) => {
         const start = String(ev && ev.date || '');
         const end = String(ev && ev.endDate || '');
-        if (info.uid && String(ev && ev.uid || '') === String(info.uid)) return true;
         if (start === date || end === date) return true;
         return !!(start && end && date >= start && date <= end);
       };
-      const ev = events.find((x) => x && wanted && tlNormManualTitle(x.title) === wanted && dateOk(x));
+      const ev = info.uid
+        ? events.find((x) => x && String(x.uid || '') === String(info.uid))
+        : events.find((x) => x && wanted && tlNormManualTitle(x.title) === wanted && dateOk(x));
       if (!ev || !ev.uid) return false;
       if ((parseInt(ev.sticky, 10) || 0) > 0 || tlIsTempSticky(ev.uid)) return true;
       const ok = window.confirm('找不到便利貼「' + String(info.title || '').slice(0, 40) + '」。\n\n' +
         '是否將此日程事件臨時設為便利貼並繼續定位？\n（僅本次使用有效，不會寫入 calendar.md）');
       if (!ok) return false;
-      await tlOpenEventAsTempSticky(ev.uid);
-      return true;
+      return await tlOpenEventAsTempSticky(ev.uid);
     };
     // ★ v372：名称/术语胶囊跳转也要先问临时便利贴——由围栏索引反查目标事件。
     window.tlOfferTempStickyForGpName = async function (name, isTerm) {
@@ -2832,10 +2832,11 @@
     };
     // 临时开启为便利贴（仅本会话，不落盘）
     async function tlOpenEventAsTempSticky(uid) {
-      if (!uid) return;
-      const ev = (typeof tlCalEvents !== 'undefined' && Array.isArray(tlCalEvents)) ? tlCalEvents.find(function (e) { return e && e.uid === uid; }) : null;
-      if (!ev) { if (typeof showToast === 'function') showToast('找不到该行程（内容可能已被修改）', 'danger'); return; }
-      if ((parseInt(ev.sticky, 10) || 0) > 0) { await tlFocusStickyNote(uid); return; } // 已是正式便利贴 → 直接跳转
+      if (!uid) return false;
+      const events = (typeof tlLiveCalEvents === 'function') ? tlLiveCalEvents() : tlCalEvents;
+      const ev = Array.isArray(events) ? events.find(function (e) { return e && e.uid === uid; }) : null;
+      if (!ev) { if (typeof showToast === 'function') showToast('找不到该行程（内容可能已被修改）', 'danger'); return false; }
+      if ((parseInt(ev.sticky, 10) || 0) > 0) return await tlFocusStickyNote(uid); // 已是正式便利贴 → 直接跳转
       tlTempStickyUids.add(uid);
       if (typeof tlUpdateStickyBadge === 'function') tlUpdateStickyBadge();
       tlRefreshTempStickyMarks();
@@ -2846,10 +2847,13 @@
       } else {
         if (typeof tlPushStickyRefreshes === 'function') tlPushStickyRefreshes(true);
       }
-      if (opened && window.electronAPI && window.electronAPI.invoke) {
-        try { await window.electronAPI.invoke('focus-sticky-note', { key: ev.uid || uid, idx: 0 }); } catch (e) {}
-      }
+      if (!opened || !window.electronAPI || !window.electronAPI.invoke) return false;
+      try {
+        const result = await window.electronAPI.invoke('focus-sticky-note', { key: ev.uid || uid, idx: 0 });
+        if (result === false || (result && (result.missing || result.success === false))) return false;
+      } catch (e) { return false; }
       if (typeof showToast === 'function') showToast('已临时开启为便利贴（仅本会话，未写入文件）', 'success');
+      return true;
     }
     // 关闭临时便利贴：从内存移除；翻页模式同步移除，分体模式额外发 close 关窗
     async function tlCloseTempSticky(uid) {
@@ -4494,10 +4498,12 @@
         return parts.join(' ') + '}';
       }
       if (box.classList.contains('gp-name-list-box')) {
-        const kind = box.getAttribute('data-gp-term-list') === '1' ? 'TERM' : 'NAME';
+        const kind = box.getAttribute('data-gp-schedule-list') === '1' ? 'SCHEDULE'
+          : box.getAttribute('data-gp-term-list') === '1' ? 'TERM' : 'NAME';
         const parts = [pattern ? '{list ' + kind + '=' + q(pattern) : '{list ' + kind];
         // ★ 2026-11-30：onlyFenced 只在 TERM 版存在（NAME 无 TERM= 围栏概念，不拼）。
         if (kind === 'TERM') parts.push('onlyFenced=' + (b('onlyFenced') ? 'true' : 'false'));
+        if (kind === 'SCHEDULE') parts.push('onlySticky=' + (b('onlySticky') ? 'true' : 'false'));
         parts.push('showCount=' + (b('showCount') ? 'true' : 'false'));
         parts.push('showDirective=' + (b('showDirective') ? 'true' : 'false'));
         parts.push('folded=' + (b('folded') ? 'true' : 'false'));
@@ -4570,10 +4576,12 @@
         setCtrl('showDirective', p.showDirective !== false, true);
         setCtrl('folded', p.folded, true);
       } else if (isList) {
-        const kind = box.getAttribute('data-gp-term-list') === '1' ? 'TERM' : 'NAME';
+        const kind = box.getAttribute('data-gp-schedule-list') === '1' ? 'SCHEDULE'
+          : box.getAttribute('data-gp-term-list') === '1' ? 'TERM' : 'NAME';
         const p = tlParseListToken(directive, kind);
         setCtrl('pattern', p.pattern, false);
         if (kind === 'TERM') setCtrl('onlyFenced', p.onlyFenced, true);
+        if (kind === 'SCHEDULE') setCtrl('onlySticky', p.onlySticky, true);
         setCtrl('showCount', p.showCount, true);
         setCtrl('showDirective', p.showDirective !== false, true);
         setCtrl('folded', p.folded, true);
@@ -4965,7 +4973,7 @@
       }
       if (box.classList && box.classList.contains('gp-pmenu-box')) tlApplyPmenuFilter(box, p.pattern || '');
       // ★ 2026-11-29：onlyFenced 与 pattern 同走 list 过滤，勾选 toggle 时即时隐藏无围栏项。
-      else if (box.classList && box.classList.contains('gp-name-list-box')) tlApplyListFilter(box, p.pattern || '', p.onlyFenced === true);
+      else if (box.classList && box.classList.contains('gp-name-list-box')) tlApplyListFilter(box, p.pattern || '', p.onlyFenced === true, p.onlySticky === true);
     }
     // 把 {include} 命中的围栏内部 markdown 预渲染成「只读 HTML ＋ 淡化虚线外框」。
     //   · checkbox 行 → tlTaskLineHtml(uid=null) 只读 .ev-md-check（不挂编辑圆点、不挂 onclick）。
@@ -5066,9 +5074,9 @@
         });
       }
       if (hasList) {
-        prepared = tlExpandGpLists(prepared, (list, showCount, directive, folded, pattern, showDirective) => {
+        prepared = tlExpandGpLists(prepared, (list, showCount, directive, folded, pattern, showDirective, onlySticky, kind) => {
           const tok = '%%TLLST_' + (seq++) + '_ZZ%%';
-          ph.set(tok, { list, showCount, directive, folded, pattern, showDirective, isList: true });
+          ph.set(tok, { list, showCount, directive, folded, pattern, showDirective, onlySticky, kind, isList: true });
           return tok;
         });
       }
@@ -5139,6 +5147,7 @@
           : v.isPmenu ? tlGpPmenuBoxHtml(v.items, v.directive, v.folded, v.pattern, v.kind, v.showDirective)
           : v.isEnum ? tlGpEnumBoxHtml(v.parsed, v.items, v.directive, v.showDirective, v.folded, v.srcLine)
           : v.isTermList ? tlGpTermListBoxHtml(v.list, v.showCount, v.directive, v.folded, v.pattern, v.showDirective, v.onlyFenced)
+          : v.isList && v.kind === 'SCHEDULE' ? tlGpScheduleListBoxHtml(v.list, v.showCount, v.directive, v.folded, v.pattern, v.showDirective, v.onlySticky)
           : v.isList ? tlGpNameListBoxHtml(v.list, v.showCount, v.directive, v.folded, v.pattern, v.showDirective)
           : tlGpIncludeBoxHtml(v.raw, v.nm, v.showLabel, v.directive, v.showDirective, v.kind, v.folded, index, v.missing);
         if (v.isWhereuse || v.isWhereuseName || v.isWhereuseText) whereuseHits[v.boxNo] = v.hits;
@@ -5174,9 +5183,9 @@
         });
       }
       if (hasList) {
-        prepared = tlExpandGpLists(prepared, (list, showCount, directive, folded, pattern, showDirective) => {
+        prepared = tlExpandGpLists(prepared, (list, showCount, directive, folded, pattern, showDirective, onlySticky, kind) => {
           const tok = '%%TLLST_' + (seq++) + '_ZZ%%';
-          ph.set(tok, { list, showCount, directive, folded, pattern, showDirective, isList: true });
+          ph.set(tok, { list, showCount, directive, folded, pattern, showDirective, onlySticky, kind, isList: true });
           return tok;
         });
       }
@@ -5247,6 +5256,7 @@
           : v.isPmenu ? tlGpPmenuBoxHtml(v.items, v.directive, v.folded, v.pattern, v.kind, v.showDirective)
           : v.isEnum ? tlGpEnumBoxHtml(v.parsed, v.items, v.directive, v.showDirective, v.folded, v.srcLine)
           : v.isTermList ? tlGpTermListBoxHtml(v.list, v.showCount, v.directive, v.folded, v.pattern, v.showDirective, v.onlyFenced)
+          : v.isList && v.kind === 'SCHEDULE' ? tlGpScheduleListBoxHtml(v.list, v.showCount, v.directive, v.folded, v.pattern, v.showDirective, v.onlySticky)
           : v.isList ? tlGpNameListBoxHtml(v.list, v.showCount, v.directive, v.folded, v.pattern, v.showDirective)
           : tlGpIncludeBoxHtml(v.raw, v.nm, v.showLabel, v.directive, v.showDirective, v.kind, v.folded, index, v.missing);
         if (v.isWhereuse || v.isWhereuseName || v.isWhereuseText) whereuseHits[v.boxNo] = v.hits;
@@ -5312,11 +5322,11 @@
     //   · 每个名称是可点击的 .gp-name-ref 胶囊 → 复用现有 tlJumpToGpName 跳转委托（多个同名会弹清单）。
     //   · 结果塞进与 include 同款 .gp-include-box 虚线框，复用 folded 默认折叠机制。
     //   属性：showCount=true 附「(N)」同名数量；folded=true/false 默认态（复用 data-gp-fold-default 三态）。
-    const TL_LIST_RE_ANY = /\{list\s+NAME\b[^}]*\}/i;
-    const TL_LIST_RE_ONE = /\{list\s+NAME\b[^}]*\}/gi;
+    const TL_LIST_RE_ANY = /\{list\s+(?:NAME|SCHEDULE)\b[^}]*\}/i;
+    const TL_LIST_RE_ONE = /\{list\s+(?:NAME|SCHEDULE)\b[^}]*\}/gi;
     function tlParseListToken(token, listKey) {
       const s = String(token == null ? '' : token);
-      const key = listKey || 'NAME';
+      const key = listKey || ((s.match(/\{list\s+(NAME|SCHEDULE)\b/i) || [])[1] || 'NAME').toUpperCase();
       const readVal = (m) => {
         if (!m) return '';
         for (let i = 1; i < m.length; i++) if (m[i] != null) return String(m[i]).trim();
@@ -5334,7 +5344,7 @@
       // 🆕 2026-11-29：{list TERM onlyFenced=true} → 只列有 TERM= 围栏详细说明的术语。
       return { showCount: boolTri('showCount') === true, folded: boolTri('folded'), pattern,
         all: boolTri('all') === true, showDirective: boolTri('showDirective'),
-        onlyFenced: boolTri('onlyFenced') === true };
+        onlyFenced: boolTri('onlyFenced') === true, onlySticky: boolTri('onlySticky') === true };
     }
     // 万用字元匹配（list/pmenu 共用）：
     //   无 * → 完全符合；*便利贴* → 包含；*便利贴 → 结尾符合；便利贴* → 开头符合。
@@ -5359,30 +5369,49 @@
       if (parts[parts.length - 1] !== '') return pos === hay.length;
       return true;
     }
+    function tlGpSchedulePatternHit(title, date, src, pattern) {
+      const q = String(pattern == null ? '' : pattern).trim();
+      if (!q) return true;
+      if (q.indexOf('*') >= 0) return tlGpNamePatternHit([title, date, src].join(' '), q);
+      const needle = q.toLowerCase();
+      return String(title || '').toLowerCase() === needle || String(date || '').toLowerCase() === needle ||
+        String(src || '').toLowerCase() === needle;
+    }
     // list/pmenu 命中 0 笔时仍写清楚讯息（⛔不要只留空的 ul/select 让人以为结果框坏了）
     function tlGpListMissingHtml(kind, pattern) {
-      const label = kind === 'term' ? '术语' : (kind === 'pmenu-term' ? '术语详细说明' : '围栏名称');
+      const label = kind === 'schedule' ? '日程' : (kind === 'term' ? '术语' : (kind === 'pmenu-term' ? '术语详细说明' : '围栏名称'));
       const p = pattern ? '「' + tlEscapeHtml(pattern) + '」' : '';
       return '<div class="gp-include-missing" role="status">找不到符合' + p + '的' + label + '：没有可显示的内容。</div>';
     }
     // 🆕 {gpG8}：list NAME/TERM 临时过滤——只切 li.hidden / 计数，⛔不写 .md、不写 store。
-    function tlApplyListFilter(box, userKw, onlyFenced) {
+    function tlApplyListFilter(box, userKw, onlyFenced, onlySticky) {
       const list = box && box.querySelector ? box.querySelector('.gp-name-list') : null;
       if (!list || !list.children) return;
       // 🆕 当前指令驱动：临时输入框的 pattern 是唯一关键字条件；清空＝不按关键字收窄。
       //   ★ 2026-11-29：onlyFenced 是独立的第二道条件（只列有 TERM= 围栏详细说明者），
       //     靠 li 的 data-gp-has-fence 判断；与 pattern 取 AND。⛔不叠加 data-gp-list-pattern 硬底。
       const kw = String(userKw == null ? '' : userKw).trim();
+      const isScheduleList = box.classList && box.classList.contains('gp-schedule-list-box');
       let shown = 0, total = 0;
       for (let i = 0; i < list.children.length; i++) {
         const li = list.children[i];
-        const nm = String(li.getAttribute && li.getAttribute('data-list-item-name') || '');
+        const nm = String((li.getAttribute && (li.getAttribute('data-list-filter-text') || li.getAttribute('data-list-item-name'))) || '');
         if (!nm) continue;
         total++;
         const hasFence = !!(li.getAttribute && li.getAttribute('data-gp-has-fence') === '1');
-        const visible = (!kw || tlGpNamePatternHit(nm, kw)) && (!onlyFenced || hasFence);
+        const hasSticky = !!(li.getAttribute && li.getAttribute('data-gp-has-sticky') === '1');
+        const scheduleHit = isScheduleList
+          ? tlGpSchedulePatternHit(li.getAttribute('data-list-item-name'), li.getAttribute('data-list-item-date'), li.getAttribute('data-list-item-src'), kw)
+          : (!kw || tlGpNamePatternHit(nm, kw));
+        const visible = scheduleHit && (!onlyFenced || hasFence) && (!onlySticky || hasSticky);
         li.hidden = !visible;
-        if (visible) shown++;
+        if (visible) {
+          shown++;
+          if (isScheduleList) {
+            const seq = li.querySelector('.gp-schedule-seq');
+            if (seq) seq.textContent = shown + '.';
+          }
+        }
       }
       const cnt = box.querySelector ? box.querySelector('.gp-list-filter-count') : null;
       if (cnt) cnt.textContent = shown + '/' + total;
@@ -5432,6 +5461,60 @@
       return '<fieldset class="gp-include-box gp-name-list-box" data-gp-name-list="1"' +
         ' data-gp-list-pattern="' + tlEscapeHtml(pattern || '') + '">' + legend + dirHtml + tlGpDrawerHtml(filterBar) + '<div class="gp-include-body">' + body + '</div></fieldset>';
     }
+    function tlCollectGpScheduleList() {
+      const events = (typeof tlLiveCalEvents === 'function') ? tlLiveCalEvents() : (tlCalEvents || []);
+      const counts = new Map(), positions = new Map(), rows = [];
+      (events || []).forEach((ev) => {
+        if (!ev || !ev.uid || !String(ev.title || '').trim() || !String(ev.date || '')) return;
+        const title = String(ev.title || '').replace(/<\/?[A-Za-z][^>]*>/g, '').replace(/^\s*#{1,6}\s+/, '').trim();
+        const date = String(ev.date || '');
+        if (!title) return;
+        const key = title.toLowerCase() + '\u0000' + date;
+        const stickyCount = Math.max(0, parseInt(ev.sticky, 10) || 0);
+        const isTempSticky = typeof tlIsTempSticky === 'function' && tlIsTempSticky(ev.uid);
+        const row = { uid: String(ev.uid), title, date, src: String(ev.src || ''),
+          sticky: stickyCount || (isTempSticky ? 1 : 0), duplicateKey: key };
+        rows.push(row);
+        counts.set(key, (counts.get(key) || 0) + 1);
+      });
+      rows.forEach((row) => {
+        row.ordinal = (positions.get(row.duplicateKey) || 0) + 1;
+        positions.set(row.duplicateKey, row.ordinal);
+        row.duplicateCount = counts.get(row.duplicateKey) || 1;
+      });
+      return rows;
+    }
+    function tlGpScheduleListBoxHtml(rows, showCount, directive, folded, pattern, showDirective, onlySticky) {
+      const showDir = showDirective !== false;
+      const visibleCount = rows.filter((it) => tlGpSchedulePatternHit(it.title, it.date, it.src, pattern) && (!onlySticky || it.sticky > 0)).length;
+      const filterBar = '<div class="gp-list-filter-bar"><input type="text" class="gp-list-filter-input" data-gp-temp-param="pattern" aria-label="临时关键字过滤" placeholder="输入名称、日期或来源过滤（可用 * 通配）" value="' + tlEscapeHtml(pattern || '') + '">' +
+        tlGpTempToggle('onlySticky', '只显示便利贴', onlySticky, '只显示有便利贴内容的日程') +
+        tlGpTempToggle('showCount', '显示数量', showCount, '显示同名同日数量及便利贴张数') +
+        tlGpTempToggle('showDirective', '显示指令', showDir, '临时切换 showDirective') +
+        tlGpTempToggle('folded', '折叠', !!folded, '临时切换 folded（与折叠箭头同步）') +
+        '<span class="gp-list-filter-count">' + visibleCount + '/' + rows.length + '</span></div>';
+      let scheduleItemNo = 0;
+      const body = rows.length ? '<ul class="gp-name-list gp-schedule-list">' + rows.map((it) => {
+        const dup = it.duplicateCount > 1 ? ' · 同名同日第' + it.ordinal + '/' + it.duplicateCount + '项' : '';
+        const label = it.title + ' · ' + it.date + dup;
+        const hidden = !tlGpSchedulePatternHit(it.title, it.date, it.src, pattern) || (onlySticky && !it.sticky);
+        const seq = hidden ? '' : (++scheduleItemNo) + '.';
+        const ref = '<button type="button" class="gp-schedule-ref" data-gp-schedule-uid="' +
+          tlEscapeHtml(it.uid) + '" data-gp-schedule-title="' + tlEscapeHtml(it.title) +
+          '" data-gp-schedule-date="' + tlEscapeHtml(it.date) +
+          '" title="' + (it.sticky ? '开启对应便利贴并定位' : '询问是否临时设为便利贴并定位') + '">' +
+          tlEscapeHtml(label) + '</button>';
+        const count = it.duplicateCount > 1 ? ' <span class="gp-name-list-count"' + (showCount ? '' : ' hidden') + '>(同名同日 ' + it.duplicateCount + ' 项)</span>' : '';
+        const sticky = it.sticky ? ' <span class="gp-schedule-sticky">便利贴' + (showCount ? ' ×' + it.sticky : '') + '</span>' : '';
+        return '<li' + (hidden ? ' hidden' : '') + ' data-list-item-name="' + tlEscapeHtml(it.title) + '" data-list-item-date="' + tlEscapeHtml(it.date) + '" data-list-item-src="' + tlEscapeHtml(it.src) + '" data-list-filter-text="' + tlEscapeHtml(it.title + ' ' + it.date + ' ' + it.src) + '" data-gp-has-sticky="' + (it.sticky ? '1' : '0') + '"><span class="gp-schedule-seq">' + seq + '</span>' + ref + count + sticky + '</li>';
+      }).join('') + '</ul>' : tlGpListMissingHtml('schedule', pattern);
+      const foldAttr = folded === true ? ' checked data-gp-fold-default="1"' : folded === false ? ' data-gp-fold-default="0"' : '';
+      const fold = '<label class="gp-include-fold" title="折叠/展开内容"><input type="checkbox" class="gp-include-fold-cb"' + foldAttr + '><span class="gp-include-fold-ico">\u25BE</span></label>';
+      const legend = '<legend class="gp-include-label">' + fold + '<span class="gp-include-badge is-name"><span class="gp-brace-mark">{ }</span></span>日程清单 <span class="gp-name-list-total"' + (showCount ? '' : ' hidden') + '>' + visibleCount + '</span></legend>';
+      const dirHtml = '<div class="gp-include-directive"' + (showDir ? '' : ' hidden') + '>' + tlEscapeHtml(directive || '') + '</div>' + tlGpExecDirectiveHtml(showDir);
+      return '<fieldset class="gp-include-box gp-name-list-box gp-schedule-list-box" data-gp-name-list="1" data-gp-schedule-list="1">' +
+        legend + dirHtml + tlGpDrawerHtml(filterBar) + '<div class="gp-include-body">' + body + '</div></fieldset>';
+    }
     // 占位符法展开 {list NAME}：与 include 共用 %%TLINC_n_ZZ%% 序列但独立 ph 项（带 isList 标记）。
     function tlExpandGpLists(text, renderInsert) {
       const src = String(text == null ? '' : text);
@@ -5439,6 +5522,9 @@
       const all = tlCollectGpNameList();
       return src.replace(TL_LIST_RE_ONE, (m) => {
         const p = tlParseListToken(m);
+        if (/\{list\s+SCHEDULE\b/i.test(m)) {
+          return renderInsert(tlCollectGpScheduleList(), p.showCount, m, p.folded, p.pattern, p.showDirective, p.onlySticky, 'SCHEDULE');
+        }
         return renderInsert(all, p.showCount, m, p.folded, p.pattern, p.showDirective);
       });
     }
@@ -7586,8 +7672,10 @@
         const ev = tlLocateEventsOfCard(card);
         if (!ev) return null;
         const lines = String(ev.notes || '').replace(/\r\n/g, '\n').split('\n');
+        const kind = box.getAttribute('data-gp-schedule-list') === '1' ? 'SCHEDULE'
+          : box.getAttribute('data-gp-term-list') === '1' ? 'TERM' : 'NAME';
         for (let i = 0; i < lines.length; i += 1) {
-          if (!/\{\s*list\s+NAME\b/i.test(lines[i])) continue;
+          if (!new RegExp('\\{\\s*list\\s+' + kind + '\\b', 'i').test(lines[i])) continue;
           if (tlGpBoxAnchorForLine(card, i, lines) === box) return tlLocateFieldsOf(ev, i);
         }
       } catch (e) { /* 继续走普通名称引用路径 */ }
@@ -8415,7 +8503,8 @@
         .sort((a, b) => (a.rank - b.rank) || (a.i - b.i))   // 稳定：同级维持档案原顺序 → 取第一笔
         .map((x) => x.ev);
       if (!matches.length) { showToast('找不到日程事件：' + title + '（' + date + '）', 'danger'); return; }
-      const wantedEvent = matches[0];
+      const wantedUid = String((fields && fields.uid) || '');
+      const wantedEvent = (wantedUid && events.find((ev) => String(ev && ev.uid || '') === wantedUid)) || matches[0];
 
       const visibleList = typeof tlActiveDetailList === 'function' ? tlActiveDetailList() : null;
       let visibleCard = null;
@@ -8773,8 +8862,50 @@
       });
       // 🆕 2026-11-22：{list TERM} 花刮号术语胶囊左键 → 跳到 TERM 围栏（等同名称跳转）。
       //   只认带 data-gp-term-nav 的（＝有围栏详细说明者）；右键仍走 TERM 术语菜单。
-      document.addEventListener('click', function (e) {
+      document.addEventListener('click', async function (e) {
         if (e.target && e.target.closest && e.target.closest('#tlGpReturnDock')) return;
+        const scheduleRef = e.target && e.target.closest && e.target.closest('.gp-schedule-ref[data-gp-schedule-uid]');
+        if (scheduleRef) {
+          e.preventDefault();
+          e.stopPropagation();
+          const uid = String(scheduleRef.getAttribute('data-gp-schedule-uid') || '');
+          const events = (typeof tlLiveCalEvents === 'function') ? tlLiveCalEvents() : (tlCalEvents || []);
+          const targetEvent = events.find((item) => item && String(item.uid || '') === uid);
+          if (!targetEvent) {
+            if (typeof showToast === 'function') showToast('找不到对应的日程事件', 'danger');
+            return;
+          }
+          const card = scheduleRef.closest('.ev-item[data-uid]') || scheduleRef.closest('[data-uid]');
+          const titleEl = card && card.querySelector('.ev-title');
+          const label = '主窗' + (titleEl && titleEl.textContent.trim()
+            ? '「' + titleEl.textContent.trim().slice(0, 24) + '」' : '');
+          const sourceUid = card ? String(card.getAttribute('data-uid') || '') : '';
+          const locate = tlLocateFromRef(scheduleRef);
+          tlGpReturnPrepare('main', '', 0, {
+            label, uid: sourceUid,
+            localUnit: tlRefLocalUnit(scheduleRef),
+            locate: locate ? Object.assign({}, locate, { uid: sourceUid }) : null
+          });
+          let opened = false;
+          if ((parseInt(targetEvent.sticky, 10) || 0) > 0) {
+            opened = typeof window.tlFocusStickyNote === 'function'
+              ? await window.tlFocusStickyNote(uid, 0) : false;
+          } else if (typeof tlIsTempSticky === 'function' && tlIsTempSticky(uid)) {
+            opened = await tlOpenEventAsTempSticky(uid);
+          } else if (typeof window.tlOfferTempStickyForLocate === 'function') {
+            opened = await window.tlOfferTempStickyForLocate({
+              uid, title: targetEvent.title, date: targetEvent.date
+            });
+          }
+          if (opened === false) { tlGpReturnAbort(); return; }
+          if (typeof tlScrollToEventByUid !== 'function' || !tlScrollToEventByUid(uid)) {
+            tlGpReturnAbort();
+            if (typeof showToast === 'function') showToast('找不到对应的日程事件', 'danger');
+            return;
+          }
+          tlGpReturnArmAndShow({ noCalibrate: true });
+          return;
+        }
         const cap = e.target && e.target.closest && e.target.closest('.tl-term-cap[data-gp-term-nav]');
         if (!cap) return;
         e.preventDefault();

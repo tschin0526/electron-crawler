@@ -2509,6 +2509,10 @@
     }
     .gp-list-filter-count { font-size: .8em; color: var(--ev-muted, #888); white-space: nowrap; }
     .gp-name-list > li[hidden] { display: none; }
+    .gp-schedule-list-box .gp-schedule-list { display: flex; flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: .3em; }
+    .gp-schedule-list-box .gp-schedule-list > li { display: flex; align-items: baseline; gap: .15em; width: 100%; max-width: 100%; }
+    .gp-schedule-list-box .gp-schedule-list > li[hidden] { display: none; }
+    .gp-schedule-seq { flex: 0 0 1.8em; text-align: right; font-weight: 600; color: var(--ev-muted, #888); }
     /* 🆕 2026-11-22 {gpG8}：通用临时参数栏（include/list/pmenu 全部可用参数） */
     .gp-temp-param-bar { display: flex; align-items: center; gap: .45em; flex-wrap: wrap; margin-bottom: .4em; }
     .gp-temp-toggle { display: inline-flex; align-items: center; gap: .2em; white-space: nowrap; color: var(--ev-muted, #888); cursor: pointer; font-size: .8em; }
@@ -2618,6 +2622,10 @@
       font-size: .85em; line-height: 1.2; cursor: pointer;
     }
     .gp-name-ref:hover { filter: brightness(1.06); }
+    .gp-schedule-ref { border: 0; padding: 0; background: transparent; color: var(--ev-primary, #2563eb); text-align: left; text-decoration: underline; cursor: pointer; font: inherit; }
+    .gp-schedule-ref:hover { filter: brightness(1.12); }
+    .gp-schedule-label { color: inherit; }
+    .gp-schedule-sticky { margin-left: .35em; color: var(--ev-muted, #777); font-size: .85em; white-space: nowrap; }
     /* 🆕 2026-11-15：多个同名围栏的选择清单（tlGpNamePickerOverlay 内） */
     .tl-gpnp-row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-bottom: 1px solid var(--ev-border, rgba(128,128,128,.2)); }
     .tl-gpnp-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -7998,19 +8006,25 @@
     // 🆕 从日程事件行／编辑行程窗体的便利贴图标 → 跳转到便利贴视窗的对应页面（分体/翻页模式自动适配）
     //    idx＝同事件第几张 instance（0-based）；旧调用只传 uid 时恒为 0，行为不变。
     async function tlFocusStickyNote(uid, idx = 0, unit) {
-      if (!window.electronAPI || !window.electronAPI.invoke) return;
-      const ev = tlCalEvents.find((e) => e.uid === uid);
-      if (!ev || !ev.sticky) return;
+      if (!window.electronAPI || !window.electronAPI.invoke) return false;
+      const events = (typeof tlLiveCalEvents === 'function') ? tlLiveCalEvents()
+        : (typeof tlAllEvents === 'function') ? tlAllEvents() : tlCalEvents;
+      const ev = (events || []).find((e) => e && e.uid === uid);
+      if (!ev || !ev.sticky) return false;
       const key = ev.uid;
       const pageIdx = (Number.isInteger(idx) && idx >= 0) ? idx : 0;
       if (!tlStickyNotesOpen) {
         await tlOpenStickyNotes();
-        if (!tlStickyNotesOpen) return;
+        if (!tlStickyNotesOpen) return false;
       }
       try {
         const r = await window.electronAPI.invoke('focus-sticky-note', { key, idx: pageIdx, focusUnit: unit || undefined });
-        if (r && !r.success && typeof showToast === 'function') showToast('未找到对应的便利贴窗口', 'warning');
-      } catch (e) { console.warn('[TodoList] 跳转便利贴失败:', e); }
+        if (r && !r.success) {
+          if (typeof showToast === 'function') showToast('未找到对应的便利贴窗口', 'warning');
+          return false;
+        }
+        return true;
+      } catch (e) { console.warn('[TodoList] 跳转便利贴失败:', e); return false; }
     }
 
     //  切换显示模式（分体显示 / 翻页显示）：记忆到 localStorage；若正开启则按新模式重开
@@ -8364,6 +8378,46 @@
     }
     if (window.electronAPI && typeof window.electronAPI.onGpLocateRequest === 'function') {
       window.electronAPI.onGpLocateRequest(function (p) { tlOnGpLocateRequest(p); });
+    }
+    async function tlOnGpScheduleRequest(payload) {
+      const uid = String((payload && payload.targetUid) || '');
+      if (!uid) return;
+      const events = (typeof tlLiveCalEvents === 'function')
+        ? tlLiveCalEvents()
+        : ((typeof tlAllEvents === 'function') ? tlAllEvents(document.getElementById('taskText').value) : tlCalEvents);
+      const ev = (events || []).find(function (item) { return item && String(item.uid || '') === uid; });
+      if (!ev) {
+        if (typeof showToast === 'function') showToast('找不到对应的日程事件', 'danger');
+        return;
+      }
+      let opened = false;
+      if ((parseInt(ev.sticky, 10) || 0) > 0) {
+        opened = typeof window.tlFocusStickyNote === 'function'
+          ? await window.tlFocusStickyNote(uid, 0) : false;
+      } else if (typeof tlIsTempSticky === 'function' && tlIsTempSticky(uid)) {
+        opened = await tlOpenEventAsTempSticky(uid);
+      } else if (typeof window.tlOfferTempStickyForLocate === 'function') {
+        opened = await window.tlOfferTempStickyForLocate({
+          uid: uid, title: ev.title, date: ev.date
+        });
+      }
+      if (opened === false) return;
+      if (typeof tlGpReturnPrepare === 'function') {
+        tlGpReturnPrepare('sticky', payload.fromKey, payload.fromIdx, {
+          scrollTop: payload.fromScrollTop,
+          label: payload.fromLabel || '便利贴',
+          locate: payload.fromLocate || null
+        });
+      }
+      if (typeof tlScrollToEventByUid !== 'function' || !tlScrollToEventByUid(uid)) {
+        if (typeof tlGpReturnAbort === 'function') tlGpReturnAbort();
+        if (typeof showToast === 'function') showToast('找不到对应的日程事件', 'danger');
+        return;
+      }
+      if (typeof tlGpReturnArmAndShow === 'function') tlGpReturnArmAndShow({ noCalibrate: true });
+    }
+    if (window.electronAPI && typeof window.electronAPI.onGpScheduleRequest === 'function') {
+      window.electronAPI.onGpScheduleRequest(function (p) { tlOnGpScheduleRequest(p); });
     }
     // 🆕 便利贴工具「新建便利贴」：便利贴窗收标题＋目标 include 档 → 这里负责真正建出完整 ## EVENT 块并追加落盘。
     //    便利贴窗没有解析/序列化能力（也不该有第二份），所以写盘统一回到 Calendar 这一处：

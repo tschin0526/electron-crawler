@@ -921,7 +921,13 @@
 // v396：Lite 快捷插字入口覆盖主编辑区、行程备注、内容区块与便利贴；共享桌面插字引擎由 serve.py 代理并预缓存。
 // v397：花括号指令属性调整改为点击「确认」后才应用，输入过程中不重复处理；更新 LITE 抽屉资源缓存。
 //       资源查询戳刷为 gp-drawer-confirm-20261207，APP_VERSION/manifest 1.10.208→1.10.209。
-const CACHE_NAME = 'md-editor-lite-v397';
+// v398：新增 {list SCHEDULE} 日程清单、便利贴筛选及 UID 精确跳转；同步 LITE 渲染器与样式缓存。
+//       资源查询戳刷为 gp-schedule-list-20261208，APP_VERSION/manifest 1.10.209→1.10.210。
+// v399：SCHEDULE 清单所有日程均可点击；非便利贴可确认临时开启，并同时定位主窗与便利贴、写入历史定位讯息；修正按 UID 精确打开与返回定位。
+//       资源查询戳刷为 gp-schedule-jump-20261208，APP_VERSION/manifest 1.10.210→1.10.211。
+// v400：SCHEDULE 结果改为逐项换行并加可见序号；过滤结果重新连续编号。
+//       资源查询戳刷为 gp-schedule-numbered-20261208，APP_VERSION/manifest 1.10.211→1.10.212。
+const CACHE_NAME = 'md-editor-lite-v400';
 const ASSETS = [
   './',
   './index.html',
@@ -935,7 +941,7 @@ const ASSETS = [
   './marker-quick-insert-lite.js',
   './sticky-settings.js',
   './sticky-notes.js',
-  '/marker-quick-insert-main.js?v=quick-insert-lite-20261207',
+  '/marker-quick-insert-main.js?v=quick-insert-schedule-20261208',
   './manifest.json',
   './icon.svg',
   './icon-180.png',

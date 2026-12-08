@@ -2448,11 +2448,12 @@ ipcMain.handle('wake-main-from-note', (e, arg) => {
     : isTermJump ? 'gp-term-ref-jump'
     : act === 'gp-whereuse-jump' ? 'gp-whereuse-jump'
     : act === 'gp-locate-jump' ? 'gp-locate-jump'
+    : act === 'gp-schedule-jump' ? 'gp-schedule-jump'
     : 'open-sticky-event';
   // ★ 图层顺序铁律：whereuse / locate 与 TERM/名称链接一样，便利贴必须始终在最上层。
   //   showMainWindow() 刚把主窗聚焦；这里立刻把「发起这次点击的那张便利贴」置顶＋聚焦，
   //   renderer 后续只做主窗滚动与 noFocus 的便利贴同步闪烁，⛔不再事后 moveTop（会看到主窗先冒出来）。
-  if (channel === 'gp-whereuse-jump' || channel === 'gp-locate-jump') {
+  if (channel === 'gp-whereuse-jump' || channel === 'gp-locate-jump' || channel === 'gp-schedule-jump') {
     const sourceWin = (e && e.sender && !e.sender.isDestroyed())
       ? BrowserWindow.fromWebContents(e.sender) : null;
     if (sourceWin && !sourceWin.isDestroyed() && sourceWin !== mainWindow) {
@@ -2487,6 +2488,17 @@ ipcMain.handle('wake-main-from-note', (e, arg) => {
         fromScrollTop: (arg && typeof arg.scrollTop === 'number' && isFinite(arg.scrollTop)) ? Math.max(0, arg.scrollTop) : 0,
         fromLabel: (arg && typeof arg.label === 'string') ? arg.label.slice(0, 80) : '',
         fromLocalUnit: (arg && arg.localUnit) ? arg.localUnit : null,
+        fromLocate: gpLocateFields(arg)
+      });
+      return;
+    }
+    if (channel === 'gp-schedule-jump') {
+      win.webContents.send(channel, {
+        targetUid: String((arg && (arg.targetUid || arg.uid)) || ''),
+        fromKey: (arg && typeof arg.key === 'string') ? arg.key : '',
+        fromIdx: +((arg && arg.idx) || 0) || 0,
+        fromScrollTop: (arg && typeof arg.scrollTop === 'number' && isFinite(arg.scrollTop)) ? Math.max(0, arg.scrollTop) : 0,
+        fromLabel: (arg && typeof arg.label === 'string') ? arg.label.slice(0, 80) : '',
         fromLocate: gpLocateFields(arg)
       });
       return;
@@ -2542,7 +2554,7 @@ ipcMain.handle('wake-main-from-note', (e, arg) => {
   // ★ 手动定位点的 action='scroll' 也要过就绪门：主窗刚被便利贴唤起时，
   //    did-finish-load 不等于 init() 已读入 calendar.md，此时送 scroll-sticky-event
   //    会在空 taskText 上查不到 uid → 主窗毫不动弹（用户回报）。
-  if ((channel === 'gp-name-ref-jump' || channel === 'gp-whereuse-jump' || channel === 'gp-locate-jump' || channel === 'scroll-sticky-event') && stickyCalendarReadyWindowId !== win.webContents.id) {
+  if ((channel === 'gp-name-ref-jump' || channel === 'gp-whereuse-jump' || channel === 'gp-locate-jump' || channel === 'gp-schedule-jump' || channel === 'scroll-sticky-event') && stickyCalendarReadyWindowId !== win.webContents.id) {
     const pending = {
       webContentsId: win.webContents.id,
       sent: false,
@@ -2595,7 +2607,7 @@ function gpLocateFields(arg) {
   const date = String(src.date == null ? '' : src.date);
   const line = Math.max(1, Math.floor(+src.line || 0));
   return (title && /^\d{4}-\d{2}-\d{2}$/.test(date) && isFinite(+src.line))
-    ? { title: title, date: date, line: line }
+    ? { title: title, date: date, line: line, uid: String(src.uid == null ? '' : src.uid) }
     : null;
 }
 // 把三栏资料挂在 focusUnit 上随翻页 payload 一次下发（⛔不再另发独立 IPC，避免双消息竞态）

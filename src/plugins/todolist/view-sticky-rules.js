@@ -1007,10 +1007,12 @@
       return parts.join(' ') + '}';
     }
     if (box.classList.contains('gp-name-list-box')) {
-      const kind = box.getAttribute('data-gp-term-list') === '1' ? 'TERM' : 'NAME';
+      const kind = box.getAttribute('data-gp-schedule-list') === '1' ? 'SCHEDULE'
+        : box.getAttribute('data-gp-term-list') === '1' ? 'TERM' : 'NAME';
       const parts = [pattern ? '{list ' + kind + '=' + q(pattern) : '{list ' + kind];
       // ★ 2026-11-30：onlyFenced 只在 TERM 版存在（NAME 无 TERM= 围栏概念，不拼）。
       if (kind === 'TERM') parts.push('onlyFenced=' + (b('onlyFenced') ? 'true' : 'false'));
+      if (kind === 'SCHEDULE') parts.push('onlySticky=' + (b('onlySticky') ? 'true' : 'false'));
       parts.push('showCount=' + (b('showCount') ? 'true' : 'false'));
       parts.push('showDirective=' + (b('showDirective') ? 'true' : 'false'));
       parts.push('folded=' + (b('folded') ? 'true' : 'false'));
@@ -1083,10 +1085,12 @@
       setCtrl('showDirective', p.showDirective !== false, true);
       setCtrl('folded', p.folded, true);
     } else if (isList) {
-      const kind = box.getAttribute('data-gp-term-list') === '1' ? 'TERM' : 'NAME';
+      const kind = box.getAttribute('data-gp-schedule-list') === '1' ? 'SCHEDULE'
+        : box.getAttribute('data-gp-term-list') === '1' ? 'TERM' : 'NAME';
       const p = gpParseListToken(directive, kind);
       setCtrl('pattern', p.pattern, false);
       if (kind === 'TERM') setCtrl('onlyFenced', p.onlyFenced, true);
+      if (kind === 'SCHEDULE') setCtrl('onlySticky', p.onlySticky, true);
       setCtrl('showCount', p.showCount, true);
       setCtrl('showDirective', p.showDirective !== false, true);
       setCtrl('folded', p.folded, true);
@@ -1476,7 +1480,7 @@
     }
     if (box.classList && box.classList.contains('gp-pmenu-box')) gpApplyPmenuFilter(box, p.pattern || '');
     // ★ 2026-11-29：onlyFenced 与 pattern 同走 list 过滤。
-    else if (box.classList && box.classList.contains('gp-name-list-box')) gpApplyListFilter(box, p.pattern || '', p.onlyFenced === true);
+    else if (box.classList && box.classList.contains('gp-name-list-box')) gpApplyListFilter(box, p.pattern || '', p.onlyFenced === true, p.onlySticky === true);
   }
   // 单个 include 内容 → inline-safe 的 .gp-include-box HTML（就地替换 token 用）。
   //   与桌面 tlGpIncludeBoxHtml 同口径：checkbox 行先转只读 .ev-md-check（不挂 uid/onclick/data-line），
@@ -1574,12 +1578,13 @@
       });
     }
     if (hasList) {
-      const all = gpCollectGpNameList(D);
       prepared = String(prepared).replace(GP_LIST_RE_ONE, (m) => {
         const p = gpParseListToken(m);
-        const list = all;
+        const isSchedule = /\{list\s+SCHEDULE\b/i.test(m);
+        const list = isSchedule ? gpCollectScheduleList(D) : gpCollectGpNameList(D);
         const tok = '%%TLLST_' + (seq++) + '_ZZ%%';
-        ph.set(tok, { isList: true, list, showCount: p.showCount, directive: m, folded: p.folded, pattern: p.pattern, showDirective: p.showDirective });
+        ph.set(tok, { isList: true, list, kind: isSchedule ? 'SCHEDULE' : 'NAME', onlySticky: p.onlySticky,
+          showCount: p.showCount, directive: m, folded: p.folded, pattern: p.pattern, showDirective: p.showDirective });
         return tok;
       });
     }
@@ -1664,6 +1669,7 @@
         : v.isPmenu ? gpPmenuBoxHtml(v.directive, v.folded, v.pattern, D, v.kind, v.all, v.showDirective)
         : v.isEnum ? gpGpEnumBoxHtml(v.parsed, v.items, v.directive, v.showDirective, v.folded, D, v.srcLine)
         : v.isTermList ? gpTermListBoxHtml(v.list, v.showCount, v.directive, v.folded, D, v.pattern, v.showDirective, v.onlyFenced)
+        : v.isList && v.kind === 'SCHEDULE' ? gpScheduleListBoxHtml(v.list, v.showCount, v.directive, v.folded, D, v.pattern, v.showDirective, v.onlySticky)
         : v.isList ? gpNameListBoxHtml(v.list, v.showCount, v.directive, v.folded, D, v.pattern, v.showDirective)
         : gpIncludeBoxHtml(v.raw, v.nm, D, v.showLabel, v.directive, v.showDirective, v.kind, v.folded, idx, v.missing);
       if (v.isWhereuse || v.isWhereuseName || v.isWhereuseText) whereuseHits[v.boxNo] = v.hits;
@@ -2269,11 +2275,11 @@
   // ========== 🆕 2026-11-20：{list NAME} 具名围栏名称清单（共享 VIEW 引擎，与桌面/LITE 同口径） ==========
   //   · 数据源：从 D.gpIncludeIndex 的 key 重建（key 即围栏 NAME 小写；排除 'term:' 前缀）。
   //     若 index 因无 {include} 语法未建，则回退按本次 events 扫围栏 NAME。
-  const GP_LIST_RE_ANY = /\{list\s+NAME\b[^}]*\}/i;
-  const GP_LIST_RE_ONE = /\{list\s+NAME\b[^}]*\}/gi;
+  const GP_LIST_RE_ANY = /\{list\s+(?:NAME|SCHEDULE)\b[^}]*\}/i;
+  const GP_LIST_RE_ONE = /\{list\s+(?:NAME|SCHEDULE)\b[^}]*\}/gi;
   function gpParseListToken(token, listKey) {
     const s = String(token == null ? '' : token);
-    const key = listKey || 'NAME';
+    const key = listKey || ((s.match(/\{list\s+(NAME|SCHEDULE)\b/i) || [])[1] || 'NAME').toUpperCase();
     const readVal = (m) => {
       if (!m) return '';
       for (let i = 1; i < m.length; i++) if (m[i] != null) return String(m[i]).trim();
@@ -2291,7 +2297,7 @@
     // 🆕 2026-11-29：{list TERM onlyFenced=true} → 只列有 TERM= 围栏详细说明的术语。
     return { showCount: boolTri('showCount') === true, folded: boolTri('folded'), pattern,
       all: boolTri('all') === true, showDirective: boolTri('showDirective'),
-      onlyFenced: boolTri('onlyFenced') === true };
+      onlyFenced: boolTri('onlyFenced') === true, onlySticky: boolTri('onlySticky') === true };
   }
   // 万用字元匹配（list/pmenu 共用）：无 * 完全符合；*X* 包含；*X 结尾；X* 开头；大小写不敏感。
   function gpGpNamePatternHit(name, pattern) {
@@ -2313,30 +2319,49 @@
     if (parts[parts.length - 1] !== '') return pos === hay.length;
     return true;
   }
+  function gpSchedulePatternHit(title, date, src, pattern) {
+    const q = String(pattern == null ? '' : pattern).trim();
+    if (!q) return true;
+    if (q.indexOf('*') >= 0) return gpGpNamePatternHit([title, date, src].join(' '), q);
+    const needle = q.toLowerCase();
+    return String(title || '').toLowerCase() === needle || String(date || '').toLowerCase() === needle ||
+      String(src || '').toLowerCase() === needle;
+  }
   // list/pmenu 命中 0 笔时写清楚讯息（与 include 找不到同口径）
   function gpGpListMissingHtml(kind, pattern, D) {
-    const label = kind === 'term' ? '术语' : (kind === 'pmenu-term' ? '术语详细说明' : '围栏名称');
+    const label = kind === 'schedule' ? '日程' : (kind === 'term' ? '术语' : (kind === 'pmenu-term' ? '术语详细说明' : '围栏名称'));
     const p = pattern ? '「' + D.esc(pattern) + '」' : '';
     return '<div class="gp-include-missing" role="status">找不到符合' + p + '的' + label + '：没有可显示的内容。</div>';
   }
   // 🆕 {gpG8}：list NAME/TERM 临时过滤——只切 li.hidden / 计数，⛔不写 .md、不写 store。
-  function gpApplyListFilter(box, userKw, onlyFenced) {
+  function gpApplyListFilter(box, userKw, onlyFenced, onlySticky) {
     const list = box && box.querySelector ? box.querySelector('.gp-name-list') : null;
     if (!list || !list.children) return;
     // 🆕 当前指令驱动：临时 pattern 是关键字条件；清空＝不按关键字收窄。
     //   ★ 2026-11-29：onlyFenced 是独立的第二道条件（只列有 TERM= 围栏详细说明者），
     //     靠 li 的 data-gp-has-fence 判断；与 pattern 取 AND。
     const kw = String(userKw == null ? '' : userKw).trim();
+    const isScheduleList = box.classList && box.classList.contains('gp-schedule-list-box');
     let shown = 0, total = 0;
     for (let i = 0; i < list.children.length; i++) {
       const li = list.children[i];
-      const nm = String(li.getAttribute && li.getAttribute('data-list-item-name') || '');
+      const nm = String((li.getAttribute && (li.getAttribute('data-list-filter-text') || li.getAttribute('data-list-item-name'))) || '');
       if (!nm) continue;
       total++;
       const hasFence = !!(li.getAttribute && li.getAttribute('data-gp-has-fence') === '1');
-      const visible = (!kw || gpGpNamePatternHit(nm, kw)) && (!onlyFenced || hasFence);
+      const hasSticky = !!(li.getAttribute && li.getAttribute('data-gp-has-sticky') === '1');
+      const scheduleHit = isScheduleList
+        ? gpSchedulePatternHit(li.getAttribute('data-list-item-name'), li.getAttribute('data-list-item-date'), li.getAttribute('data-list-item-src'), kw)
+        : (!kw || gpGpNamePatternHit(nm, kw));
+      const visible = scheduleHit && (!onlyFenced || hasFence) && (!onlySticky || hasSticky);
       li.hidden = !visible;
-      if (visible) shown++;
+      if (visible) {
+        shown++;
+        if (isScheduleList) {
+          const seq = li.querySelector('.gp-schedule-seq');
+          if (seq) seq.textContent = shown + '.';
+        }
+      }
     }
     const cnt = box.querySelector ? box.querySelector('.gp-list-filter-count') : null;
     if (cnt) cnt.textContent = shown + '/' + total;
@@ -2391,6 +2416,56 @@
     const dirHtml = '<div class="gp-include-directive"' + (showDir ? '' : ' hidden') + '>' + D.esc(directive || '') + '</div>' + gpGpExecDirectiveHtml(showDir);
     return '<fieldset class="gp-include-box gp-name-list-box" data-gp-name-list="1"' +
       ' data-gp-list-pattern="' + D.esc(pattern || '') + '">' + legend + dirHtml + gpGpDrawerHtml(filterBar) + '<div class="gp-include-body">' + body + '</div></fieldset>';
+  }
+  function gpCollectScheduleList(D) {
+    const counts = new Map(), positions = new Map(), rows = [];
+    (D && Array.isArray(D.gpEvents) ? D.gpEvents : []).forEach((ev) => {
+      if (!ev || !ev.uid || !String(ev.title || '').trim() || !String(ev.date || '')) return;
+      const title = String(ev.title || '').replace(/<\/?[A-Za-z][^>]*>/g, '').replace(/^\s*#{1,6}\s+/, '').trim();
+      const date = String(ev.date || '');
+      if (!title) return;
+      const key = title.toLowerCase() + '\u0000' + date;
+      const stickyCount = Math.max(0, parseInt(ev.sticky, 10) || 0);
+      const isTempSticky = typeof tlIsTempSticky === 'function' && tlIsTempSticky(ev.uid);
+      rows.push({ uid: String(ev.uid), title, date, src: String(ev.src || ''),
+        sticky: stickyCount || (isTempSticky ? 1 : 0), duplicateKey: key });
+      counts.set(key, (counts.get(key) || 0) + 1);
+    });
+    rows.forEach((row) => {
+      row.ordinal = (positions.get(row.duplicateKey) || 0) + 1;
+      positions.set(row.duplicateKey, row.ordinal);
+      row.duplicateCount = counts.get(row.duplicateKey) || 1;
+    });
+    return rows;
+  }
+  function gpScheduleListBoxHtml(rows, showCount, directive, folded, D, pattern, showDirective, onlySticky) {
+    const showDir = showDirective !== false;
+    const visibleCount = rows.filter((it) => gpSchedulePatternHit(it.title, it.date, it.src, pattern) && (!onlySticky || it.sticky > 0)).length;
+    const filterBar = '<div class="gp-list-filter-bar"><input type="text" class="gp-list-filter-input" data-gp-temp-param="pattern" aria-label="临时关键字过滤" placeholder="输入名称、日期或来源过滤（可用 * 通配）" value="' + D.esc(pattern || '') + '">' +
+      gpTempToggle(D, 'onlySticky', '只显示便利贴', onlySticky, '只显示有便利贴内容的日程') +
+      gpTempToggle(D, 'showCount', '显示数量', showCount, '显示同名同日数量及便利贴张数') +
+      gpTempToggle(D, 'showDirective', '显示指令', showDir, '临时切换 showDirective') +
+      gpTempToggle(D, 'folded', '折叠', !!folded, '临时切换 folded（与折叠箭头同步）') +
+      '<span class="gp-list-filter-count">' + visibleCount + '/' + rows.length + '</span></div>';
+    let scheduleItemNo = 0;
+    const body = rows.length ? '<ul class="gp-name-list gp-schedule-list">' + rows.map((it) => {
+      const dup = it.duplicateCount > 1 ? ' · 同名同日第' + it.ordinal + '/' + it.duplicateCount + '项' : '';
+      const label = it.title + ' · ' + it.date + dup;
+      const hidden = !gpSchedulePatternHit(it.title, it.date, it.src, pattern) || (onlySticky && !it.sticky);
+      const seq = hidden ? '' : (++scheduleItemNo) + '.';
+      const ref = '<button type="button" class="gp-schedule-ref" data-gp-schedule-uid="' + D.esc(it.uid) +
+        '" data-gp-schedule-title="' + D.esc(it.title) + '" data-gp-schedule-date="' + D.esc(it.date) +
+        '" title="' + (it.sticky ? '开启对应便利贴并定位' : '询问是否临时设为便利贴并定位') + '">' + D.esc(label) + '</button>';
+      const count = it.duplicateCount > 1 ? ' <span class="gp-name-list-count"' + (showCount ? '' : ' hidden') + '>(同名同日 ' + it.duplicateCount + ' 项)</span>' : '';
+      const sticky = it.sticky ? ' <span class="gp-schedule-sticky">便利贴' + (showCount ? ' ×' + it.sticky : '') + '</span>' : '';
+      return '<li' + (hidden ? ' hidden' : '') + ' data-list-item-name="' + D.esc(it.title) + '" data-list-item-date="' + D.esc(it.date) + '" data-list-item-src="' + D.esc(it.src) + '" data-list-filter-text="' + D.esc(it.title + ' ' + it.date + ' ' + it.src) + '" data-gp-has-sticky="' + (it.sticky ? '1' : '0') + '"><span class="gp-schedule-seq">' + seq + '</span>' + ref + count + sticky + '</li>';
+    }).join('') + '</ul>' : gpGpListMissingHtml('schedule', pattern, D);
+    const foldAttr = folded === true ? ' checked data-gp-fold-default="1"' : folded === false ? ' data-gp-fold-default="0"' : '';
+    const fold = '<label class="gp-include-fold" title="折叠/展开内容"><input type="checkbox" class="gp-include-fold-cb"' + foldAttr + '><span class="gp-include-fold-ico">\u25BE</span></label>';
+    const legend = '<legend class="gp-include-label">' + fold + '<span class="gp-include-badge is-name"><span class="gp-brace-mark">{ }</span></span>日程清单 <span class="gp-name-list-total"' + (showCount ? '' : ' hidden') + '>' + visibleCount + '</span></legend>';
+    const dirHtml = '<div class="gp-include-directive"' + (showDir ? '' : ' hidden') + '>' + D.esc(directive || '') + '</div>' + gpGpExecDirectiveHtml(showDir);
+    return '<fieldset class="gp-include-box gp-name-list-box gp-schedule-list-box" data-gp-name-list="1" data-gp-schedule-list="1">' +
+      legend + dirHtml + gpGpDrawerHtml(filterBar) + '<div class="gp-include-body">' + body + '</div></fieldset>';
   }
   // ========== 🆕 2026-11-21：{pmenu NAME} 围栏内容弹出式选单（共享 VIEW 引擎） ==========
   //   · 与 {list NAME} 共用 gpParseListToken / gpGpNamePatternHit（通配与混搭引号口径一致）。
