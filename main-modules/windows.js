@@ -421,22 +421,50 @@ function applyGpParamTempToHtml(id, html) {
   });
 }
 function applyPmenuSelectToHtml(id, html) {
-  if (typeof html !== 'string' || html.indexOf('gp-pmenu-select') < 0) return html;
+  if (typeof html !== 'string') return html;
+  // 🆕 2026-12-09：横式 {enum} 没有 select（只有 chips），⛔不可再用「没有 gp-pmenu-select 就整页早退」，
+  //   否则横式选单的选择在翻页/重绘后一定被初始化掉（用户回报）。
+  if (html.indexOf('gp-pmenu-select') < 0 && html.indexOf('gp-enum-chip') < 0) return html;
   const state = pmenuSelectState.get(id);
   if (!state || !state.size) return html;
   let ord = -1;
-  // 每个 .gp-pmenu-box 内只有一个 select；按出现顺序即 ordinal。
-  return html.replace(/(<fieldset class="gp-include-box gp-pmenu-box"[^>]*>[\s\S]*?<\/fieldset>)/g, (box) => {
+  // 每个 .gp-pmenu-box 内只有一个 select／一组 chips；按出现顺序即 ordinal。
+  // ★ fieldset 的 class 不能写死成 "gp-include-box gp-pmenu-box"（{enum} 框是
+  //   "gp-include-box gp-pmenu-box gp-enum-box"）→ 旧写法整条注入链对 {enum} 框从不生效。
+  //   改为「匹配所有 fieldset，回调里用 token 判断」，口径与 applyIncludeFoldToHtml 的宽松 class 匹配一致，
+  //   且 ordinal 只在真的是 .gp-pmenu-box 时才递增（必须与渲染端 body.querySelectorAll('.gp-pmenu-box') 同序）。
+  return html.replace(/<fieldset\b[^>]*>[\s\S]*?<\/fieldset>/g, (box) => {
+    const open = box.match(/^<fieldset\b[^>]*>/);
+    const cls = open ? String((open[0].match(/\bclass="([^"]*)"/) || [])[1] || '') : '';
+    if (!/(^|\s)gp-include-box(\s|$)/.test(cls) || !/(^|\s)gp-pmenu-box(\s|$)/.test(cls)) return box;
     const n = ++ord;
     const want = state.has(n) ? String(state.get(n)) : '';
     if (!want) return box;
     // 先清掉缓存里可能残留的 selected，再按记忆值设回（先清后设，避免翻页态污染）。
-    return box.replace(/<option\b[^>]*>/g, (opt) => {
-      const clean = opt.replace(/\s+selected(?:\s*=\s*"[^"]*")?/g, '');
-      const vm = clean.match(/\bvalue="([^"]*)"/);
-      if (!vm || vm[1] !== want) return clean;
-      return clean.replace(/\/?>$/, (tail) => (tail.indexOf('/') === 0 ? ' selected/' : ' selected>'));
+    // ★ 只能动「pmenu/enum 自己的选单」内部的 option（class 含 gp-pmenu-select / gp-enum-select），
+    //   ⛔绝不可扫整个 box 的 <option>：抽屉里 data-gp-temp-param="layout"/"action" 的 select 也在这颗 box 内，
+    //   一旦把它们的 option[selected] 清掉，渲染端 gpGpDrawerHydrate 会读到「控件=vertical（回落第一项）≠
+    //   data-gp-enum-layout=horizontal」→ 判定不一致而整块重建菜单 → 横式变直式、选择也一起消失（2026-12-09 回归）。
+    let out = box.replace(/(<select\b[^>]*\bclass="[^"]*\bgp-(?:pmenu|enum)-select\b[^"]*"[^>]*>)([\s\S]*?)(<\/select>)/g,
+      (all, open, opts, close) => {
+        const cleanOpts = opts.replace(/<option\b[^>]*>/g, (opt) => {
+          const clean = opt.replace(/\s+selected(?:\s*=\s*"[^"]*")?/g, '');
+          const vm = clean.match(/\bvalue="([^"]*)"/);
+          if (!vm || vm[1] !== want) return clean;
+          return clean.replace(/\/?>$/, (tail) => (tail.indexOf('/') === 0 ? ' selected/' : ' selected>'));
+        });
+        return open + cleanOpts + close;
+      });
+    // 🆕 2026-12-09：横式 enum 的 chips 没有 option 可标 selected → 给第 N 颗 chip 打标记，
+    //   渲染端 noteRestorePmenuSelection 据此回填内容与定位钮（⛔不靠 async 查询 store）。
+    let chipIdx = -1;
+    out = out.replace(/<button\b[^>]*\bclass="[^"]*\bgp-enum-chip\b[^"]*"[^>]*>/g, (btn) => {
+      chipIdx++;
+      const clean = btn.replace(/\s+data-gp-enum-selected="[^"]*"/g, '');
+      if (String(chipIdx) !== want) return clean;
+      return clean.replace(/\/?>$/, (tail) => (tail.indexOf('/') === 0 ? ' data-gp-enum-selected="1"/' : ' data-gp-enum-selected="1">'));
     });
+    return out;
   });
 }
 function applyNoteStateToHtml(id, html) {

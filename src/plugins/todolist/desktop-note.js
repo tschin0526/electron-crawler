@@ -5128,17 +5128,32 @@ function noteRestoreGpParamFilters() {
 }
 // 🆕 {pmenu NAME}：把 select 的已选 option 的 data-content 同步写回结果区。
 //   ★ 必须是同步 DOM 回填（innerHTML 之后立刻做），⛔不要 async 查询 store —— 翻页/保存竞态会漏回填。
+// 🆕 2026-12-09：{enum} 横式没有 select，改由主进程标记的 chip（data-gp-enum-selected="1"）提供记忆项，
+//   并统一走 VIEW 引擎的 window.gpEnumApplySelection(box, ref, {restore:true}) 回填（口径与点选一致，
+//   含日程项的 gp-locate-go 三栏；⛔静默回填不触发 action=jump 的跳转）。
 function noteRestorePmenuSelection() {
   const body = document.getElementById('body');
   if (!body || typeof body.querySelectorAll !== 'function') return;
   const boxes = body.querySelectorAll('.gp-pmenu-box');
   Array.prototype.forEach.call(boxes, (box) => {
     const sel = box.querySelector ? box.querySelector('.gp-pmenu-select') : null;
+    const chip = box.querySelector ? box.querySelector('.gp-enum-chip[data-gp-enum-selected="1"]') : null;
     const out = box.querySelector ? box.querySelector('.gp-pmenu-content') : null;
+    const navBtn = box.querySelector ? box.querySelector('.gp-pmenu-nav-btn') : null;
+    // 🆕 enum 框：选中的 option 或 chip 都交给 VIEW 引擎回填（内容＋定位钮＋gp-locate-go 一次到位）。
+    if (box.classList && box.classList.contains('gp-enum-box')) {
+      let ref = chip;
+      if (!ref && sel && sel.selectedOptions && sel.selectedOptions[0] && sel.selectedOptions[0].value) {
+        ref = sel.selectedOptions[0];
+      }
+      if (ref && typeof window !== 'undefined' && typeof window.gpEnumApplySelection === 'function') {
+        try { window.gpEnumApplySelection(box, ref, { restore: true }); } catch (_) { /* 回填失败就维持未选态 */ }
+      }
+      return;
+    }
     if (!sel || !out) return;
     const opt = sel.selectedOptions && sel.selectedOptions[0];
     // ★ 定位按钮与选中项同源：翻页回填时 change 不触发，必须在这里同步（先清后设）。
-    const navBtn = box.querySelector ? box.querySelector('.gp-pmenu-nav-btn') : null;
     if (navBtn) {
       const navName = (opt && typeof opt.getAttribute === 'function') ? String(opt.getAttribute('data-nav-name') || '') : '';
       navBtn.hidden = !navName || !opt.value;
@@ -5192,7 +5207,18 @@ function noteInitIncludeFoldDelegate() {
       return;
     }
     const reset = target.closest('.gp-param-drawer-reset');
-    if (reset) setTimeout(() => noteGpParamWrite(reset), 0);
+    if (reset) { setTimeout(() => noteGpParamWrite(reset), 0); return; }
+    // 🆕 2026-12-09：{enum} 横式 chips 是 click（不是 change），选择必须照样写进主进程内存，
+    //   否则翻页/重绘后一定被初始化掉。ordinal 与下面的 change 委托同口径（.gp-pmenu-box 序）。
+    const chip = target.closest('.gp-enum-chip');
+    if (chip) {
+      const cbox = chip.closest('.gp-pmenu-box');
+      const cord = cbox ? Array.prototype.indexOf.call(body.querySelectorAll('.gp-pmenu-box'), cbox) : -1;
+      const cidx = chip.getAttribute('data-enum-idx');
+      if (cord >= 0 && cidx != null) {
+        ipcRenderer.invoke('pmenu-select-set', { key: KEY, idx: IDX, ord: cord, index: String(cidx) }).catch(() => {});
+      }
+    }
   });
   body.addEventListener('input', (e) => {
     const t = e.target;

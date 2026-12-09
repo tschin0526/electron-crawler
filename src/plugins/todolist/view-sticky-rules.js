@@ -2821,8 +2821,8 @@
     const navBtn = '<button type="button" class="gp-pmenu-nav-btn gp-enum-nav-btn" hidden title="跳转到该内容位置">定位</button>';
     let menu;
     if (layout === 'horizontal') {
-      menu = '<div class="gp-enum-chips">' + arr.map((it) =>
-        '<button type="button" class="gp-enum-chip' + (it.hasNav ? '' : ' is-missing') + '"' + attr(it) + '>' + chipLabel(it) + '</button>'
+      menu = '<div class="gp-enum-chips">' + arr.map((it, i) =>
+        '<button type="button" class="gp-enum-chip' + (it.hasNav ? '' : ' is-missing') + '" data-enum-idx="' + i + '"' + attr(it) + '>' + chipLabel(it) + '</button>'
       ).join('') + '</div>' + navBtn;
     } else {
       menu = '<div class="gp-pmenu-nav-row"><select class="gp-pmenu-select gp-enum-select" aria-label="选择枚举项目">' +
@@ -2957,8 +2957,8 @@
     const navBtn = '<button type="button" class="gp-pmenu-nav-btn gp-enum-nav-btn" hidden title="跳转到该内容位置">定位</button>';
     let menu;
     if (layout === 'horizontal') {
-      menu = '<div class="gp-enum-chips">' + arr.map((it) =>
-        '<button type="button" class="gp-enum-chip' + (it.hasNav ? '' : ' is-missing') + '"' + attr(it) + '>' + chipLabel(it) + '</button>'
+      menu = '<div class="gp-enum-chips">' + arr.map((it, i) =>
+        '<button type="button" class="gp-enum-chip' + (it.hasNav ? '' : ' is-missing') + '" data-enum-idx="' + i + '"' + attr(it) + '>' + chipLabel(it) + '</button>'
       ).join('') + '</div>' + navBtn;
     } else {
       menu = '<div class="gp-pmenu-nav-row"><select class="gp-pmenu-select gp-enum-select" aria-label="选择枚举项目">' +
@@ -3004,6 +3004,17 @@
     const layout = (parsed && parsed.layout) || 'vertical';
     const action = (parsed && parsed.action) || 'show';
     const hasD = !!(D && typeof D.markdown === 'function' && typeof D.inline === 'function');
+    // 🆕 2026-12-09：重建前先记下当前选中项序号，重建后静默回填 —— 就算真的因 layout/action 变化而重建
+    //   （抽屉调排列/点选方式、hydrate 判定不一致），用户已选好的项目也不该被初始化掉。
+    let prevSel = '';
+    try {
+      const c0 = box.querySelector ? box.querySelector('.gp-enum-chip[data-gp-enum-selected="1"]') : null;
+      if (c0) prevSel = String(c0.getAttribute('data-enum-idx') == null ? '' : c0.getAttribute('data-enum-idx'));
+      else {
+        const s0 = box.querySelector ? box.querySelector('.gp-enum-select') : null;
+        if (s0 && s0.value) prevSel = String(s0.value);
+      }
+    } catch (_) { prevSel = ''; }
     // 🆕 2026-12-09：项目真值也要跟着写回（加入/删除/原文初始化都靠它组字与保存设定）。
     let specs = null;
     if (parsed && Array.isArray(parsed.items)) {
@@ -3025,6 +3036,21 @@
     const total = box.querySelector ? box.querySelector('.gp-name-list-total') : null;
     if (total) total.textContent = String(items.length);
     gpGpDrawerSync(box);
+    // 🆕 2026-12-09：把重建前的选中项静默回填（⛔不触发 action=jump 的跳转）。
+    if (prevSel) {
+      try {
+        const ref = box.querySelector('.gp-enum-chip[data-enum-idx="' + prevSel + '"]') ||
+          box.querySelector('.gp-enum-select option[value="' + prevSel + '"]');
+        if (ref) {
+          if (ref.tagName === 'OPTION' && ref.parentElement) { try { ref.parentElement.value = prevSel; } catch (_) {} }
+          else ref.setAttribute('data-gp-enum-selected', '1');
+          const W = typeof window !== 'undefined' ? window : null;
+          if (W && typeof W.gpEnumApplySelection === 'function') {
+            try { W.gpEnumApplySelection(box, ref, { restore: true }); } catch (_) { /* 回填失败维持未选态 */ }
+          }
+        }
+      } catch (_) { /* 重建后结构异常就维持未选态 */ }
+    }
   }
   function gpEnumJump(box, kind, name) {
     if (!name) return;
@@ -3165,8 +3191,11 @@
     if (typeof window !== 'undefined' && window.__gpEnumBound) return;
     if (typeof window !== 'undefined') window.__gpEnumBound = true;
     if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
-    const apply = (box, ref) => {
+    const apply = (box, ref, opts) => {
       if (!box || !ref) return;
+      // 🆕 2026-12-09：opts.restore=true ＝ 翻页/重绘后的「静默回填」——只补内容与定位钮，
+      //   ⛔不可再触发 action=jump 的跳转（否则翻页回来会自己跳走）。
+      const restore = !!(opts && opts.restore);
       const action = String(box.getAttribute('data-gp-enum-action') || 'show');
       const name = String(ref.getAttribute('data-nav-name') || '').trim();
       const kind = String(ref.getAttribute('data-nav-kind') || 'NAME');
@@ -3187,6 +3216,8 @@
         }
       }
       if (action === 'jump') {
+        // 🆕 2026-12-09：静默回填不跳转（翻页回来不该自己跳走）。
+        if (restore) return;
         // 主窗已由 calendar-editor.js 的 enum 委托处理，避免双跳。
         if (typeof window !== 'undefined' && window.__tlEnumBound) return;
         if (!name) return;
@@ -3206,6 +3237,9 @@
         else navBtn.removeAttribute('data-nav-name');
       }
     };
+    // 🆕 2026-12-09：给渲染端一个「静默回填」入口（便利贴窗 noteRestorePmenuSelection 用），
+    //   回填口径与点选完全一致（含日程项的 gp-locate-go 三栏），⛔不要另写一份回填逻辑。
+    if (typeof window !== 'undefined') window.gpEnumApplySelection = (box, ref, opts) => apply(box, ref, opts);
     document.addEventListener('change', (e) => {
       const sel = e.target && e.target.classList && e.target.classList.contains('gp-enum-select') ? e.target : null;
       if (!sel) return;

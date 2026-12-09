@@ -3151,8 +3151,8 @@ function calEnumBodyHtml(items, layout, action) {
   const navBtn = '<button type="button" class="gp-pmenu-nav-btn gp-enum-nav-btn" hidden title="跳转到该内容位置">定位</button>';
   let menu;
   if (layout === 'horizontal') {
-    menu = '<div class="gp-enum-chips">' + arr.map((it) =>
-      '<button type="button" class="gp-enum-chip' + (it.hasNav ? '' : ' is-missing') + '"' + attr(it) + '>' + chipLabel(it) + '</button>'
+    menu = '<div class="gp-enum-chips">' + arr.map((it, i) =>
+      '<button type="button" class="gp-enum-chip' + (it.hasNav ? '' : ' is-missing') + '" data-enum-idx="' + i + '"' + attr(it) + '>' + chipLabel(it) + '</button>'
     ).join('') + '</div>' + navBtn;
   } else {
     menu = '<div class="gp-pmenu-nav-row"><select class="gp-pmenu-select gp-enum-select" aria-label="选择枚举项目">' +
@@ -3326,6 +3326,9 @@ function calGpEnumRerender(box, parsed) {
   const total = box.querySelector ? box.querySelector('.gp-name-list-total') : null;
   if (total) total.textContent = String(items.length);
   calGpDrawerSync(box);
+  // 🆕 2026-12-09：重绘后把本次运行的选中项静默回填（⛔不触发 action=jump 的跳转）。
+  box.removeAttribute('data-gp-enum-restored');
+  calEnumRestore(box);
 }
 function calEnumJump(box, kind, name, ref) {
   if (!name) return;
@@ -3333,6 +3336,49 @@ function calEnumJump(box, kind, name, ref) {
   if (typeof calReturnJumpWith !== 'function' || typeof calGpNavToFence !== 'function') return;
   if (typeof calRecordGpJumpHistory === 'function') calRecordGpJumpHistory(name, k === 'TERM');
   calReturnJumpWith(ref || box, 'pmenu', () => calGpNavToFence(name, k));
+}
+// 🆕 2026-12-09：{enum} 选中项「本次运行内保持、重启才清」。
+//   LITE 没有便利贴那种主进程 store（pmenuSelectState），改用模块级 Map：
+//   key＝事件 uid ＋ 指令原文（重绘后两者都不变），值＝选中项序号（''＝未选择）。
+//   ★ 与便利贴窗／主窗同语义：只存内存，重开页面即清。
+const calEnumSelectMemory = new Map();
+let calEnumApplyRef = null;
+function calEnumMemKey(box) {
+  if (!box || !box.querySelector) return '';
+  const dirEl = box.querySelector('.gp-include-directive');
+  const dir = dirEl ? String(dirEl.textContent || '').trim() : '';
+  const card = box.closest ? (box.closest('[data-uid]') || box.closest('.ev-item')) : null;
+  const uid = (card && card.getAttribute && card.getAttribute('data-uid')) || '';
+  // ★ uid 与指令文字都拿不到时必须给空 key（⛔不可返回 '\u0000' —— 那种框会共用同一个 key 互相串记忆）。
+  if (!uid && !dir) return '';
+  return uid + '\u0000' + dir;
+}
+function calEnumRemember(box, index) {
+  const key = calEnumMemKey(box);
+  if (!key) return;
+  const v = String(index == null ? '' : index);
+  if (v) calEnumSelectMemory.set(key, v); else calEnumSelectMemory.delete(key);
+}
+function calEnumRestore(box) {
+  if (!box || !box.querySelector || box.getAttribute('data-gp-enum-restored') === '1') return;
+  const want = calEnumSelectMemory.get(calEnumMemKey(box));
+  if (!want) return;
+  const ref = box.querySelector('.gp-enum-chip[data-enum-idx="' + want + '"]') ||
+    box.querySelector('.gp-enum-select option[value="' + want + '"]');
+  if (!ref) return;
+  box.setAttribute('data-gp-enum-restored', '1');
+  if (ref.tagName === 'OPTION' && ref.parentElement) {
+    try { ref.parentElement.value = want; } catch (_) { /* 选不中就维持未选态 */ }
+  }
+  if (typeof calEnumApplyRef === 'function') {
+    try { calEnumApplyRef(box, ref, { restore: true }); } catch (_) { /* 回填失败维持未选态 */ }
+  }
+}
+function calEnumRestoreAll(root) {
+  const scope = root && root.querySelectorAll ? root : (typeof document !== 'undefined' ? document : null);
+  if (!scope || !scope.querySelectorAll) return;
+  const boxes = scope.querySelectorAll('.gp-enum-box') || [];
+  Array.prototype.forEach.call(boxes, (b) => calEnumRestore(b));
 }
 function calGpEnumInstall() {
   // 🆕 2026-12-09：抽屉「枚举项目编辑器」的加入／删除／名称下拉委托。
@@ -3441,8 +3487,11 @@ function calGpEnumInstall() {
   if (typeof window !== 'undefined' && window.__calEnumBound) return;
   if (typeof window !== 'undefined') window.__calEnumBound = true;
   if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
-  const apply = (box, ref) => {
+  const apply = (box, ref, opts) => {
     if (!box || !ref) return;
+    // 🆕 2026-12-09：opts.restore=true ＝ 重绘后的「静默回填」——只补内容与定位钮，
+    //   ⛔不可再触发 action=jump 的跳转（否则重绘回来会自己跳走）。
+    const restore = !!(opts && opts.restore);
     const action = String(box.getAttribute('data-gp-enum-action') || 'show');
     const name = String(ref.getAttribute('data-nav-name') || '').trim();
     const kind = String(ref.getAttribute('data-nav-kind') || 'NAME');
@@ -3463,6 +3512,8 @@ function calGpEnumInstall() {
       }
     }
     if (action === 'jump') {
+      // 🆕 2026-12-09：静默回填不跳转。
+      if (restore) return;
       if (!name) return;
       if (sched) {
         if (navBtn && typeof navBtn.click === 'function') navBtn.click();
@@ -3481,19 +3532,30 @@ function calGpEnumInstall() {
       else navBtn.removeAttribute('data-nav-name');
     }
   };
+  calEnumApplyRef = apply;
   document.addEventListener('change', (e) => {
     const sel = e.target && e.target.classList && e.target.classList.contains('gp-enum-select') ? e.target : null;
     if (!sel) return;
     const box = sel.closest ? sel.closest('.gp-enum-box') : null;
     const opt = sel.selectedOptions && sel.selectedOptions[0];
-    if (box && opt && opt.value) apply(box, opt);
+    if (box && opt && opt.value) { apply(box, opt); calEnumRemember(box, opt.value); }
   });
   document.addEventListener('click', (e) => {
     const chip = e.target && e.target.closest && e.target.closest('.gp-enum-chip');
     if (!chip) return;
     const box = chip.closest ? chip.closest('.gp-enum-box') : null;
-    if (box) { e.preventDefault(); e.stopPropagation(); apply(box, chip); }
+    if (box) {
+      e.preventDefault(); e.stopPropagation();
+      apply(box, chip);
+      // 🆕 2026-12-09：横式 chips 是 click，选择要记住，否则重绘后被初始化掉。
+      calEnumRemember(box, chip.getAttribute('data-enum-idx'));
+    }
   });
+  // 🆕 2026-12-09：整页重绘后静默回填选中项（本次运行内保持，重开页面才清）。
+  if (typeof MutationObserver !== 'undefined' && document.body) {
+    new MutationObserver(() => calEnumRestoreAll(document))
+      .observe(document.body, { childList: true, subtree: true });
+  }
 }
 calGpEnumInstall();
 function calExpandGpEnums(text, renderInsert, baseLine) {

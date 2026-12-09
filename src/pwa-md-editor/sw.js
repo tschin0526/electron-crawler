@@ -937,7 +937,18 @@
 //       三下 Shift 插字表单同步可读写日程项。资源查询戳刷为 enum-items-editor-20261209。
 // v404：修 {enum} 日程项「定位」被 pmenu 的名称/术语跳转委托抢先（那颗钮同时带 .gp-pmenu-nav-btn 与 .gp-locate-go），
 //       三端 pmenu 委托一律让位给 {locate} 定位链。资源查询戳刷为 enum-items-editor-20261209。
-const CACHE_NAME = 'md-editor-lite-v405';
+// v405：{enum} 选单式枚举项目编辑器（表单＋抽屉两处；类型＋名称下拉按类型分池＋日期＋行号；可加入／删除），
+//       并把排版重排（label 移到项目上方、名称独占一行、候选窗加宽）。
+//       资源查询戳刷为 enum-items-editor-20261209，APP_VERSION/manifest 1.10.216→1.10.217。
+// v406：{enum} 选中项「本次运行内保持、重启才清」——LITE 主窗加 calEnumSelectMemory＋MutationObserver 静默回填；
+//       chip 加 data-enum-idx、apply 加 opts.restore 守卫（回填不触发 action=jump 跳转）；
+//       共享 /vsr.js 同步改（便利贴渲染走它）。资源查询戳刷为 enum-select-persist-20261209，
+//       APP_VERSION/manifest 1.10.217→1.10.218。
+// v407：修 v406 的回归——主进程注入把抽屉 data-gp-temp-param（layout/action）的 option[selected] 一起清掉，
+//       渲染端 gpGpDrawerHydrate 判「控件≠data-gp-enum-layout」→ 整块重建菜单 → 翻页回来横式变直式且选择消失。
+//       改为只动 pmenu/enum 自己的 select；gpGpEnumRerender 另加「重建前记选中项、重建后静默回填」。
+//       共享 /vsr.js 改 → 资源查询戳刷为 enum-layout-keep-20261209，APP_VERSION/manifest 1.10.218→1.10.219。
+const CACHE_NAME = 'md-editor-lite-v407';
 const ASSETS = [
   './',
   './index.html',
