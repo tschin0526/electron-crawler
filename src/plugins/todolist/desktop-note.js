@@ -1414,7 +1414,9 @@ function setupControls() {
     }
     // 🆕 2026-11-22：{pmenu NAME/TERM} 选框旁的「定位」按钮 → 等同点击花刮号名称/术语胶囊。
     const pmenuNav = e.target.closest && e.target.closest('.gp-pmenu-nav-btn');
-    if (pmenuNav) {
+    // 🆕 2026-12-09：{enum} 的日程项目（STICKY/SCHEDULE）那颗「定位」钮同时带 gp-locate-go，
+    //   必须让给下面 {locate} 的定位链（走 IPC gp-locate-jump），⛔不可在这里当名称/术语跳转并 return。
+    if (pmenuNav && !pmenuNav.classList.contains('gp-locate-go')) {
       e.preventDefault();
       e.stopPropagation();
       if (pmenuNav.hidden) return;
@@ -6963,9 +6965,10 @@ function noteLocateFromListNameRef(ref) {
   if (!box || !body || !ev || typeof noteGpBoxAnchorForLine !== 'function') return null;
   const lines = String(ev.notes || '').replace(/\r\n/g, '\n').split('\n');
   for (let i = 0; i < lines.length; i += 1) {
-    const kind = box.getAttribute('data-gp-schedule-list') === '1' ? 'SCHEDULE'
+    // 🆕 2026-12-09：日程清单头字 SCHEDULE / STICKY 通用（两种写法都要能反查来源行）。
+    const kindRe = box.getAttribute('data-gp-schedule-list') === '1' ? '(?:SCHEDULE|STICKY)'
       : box.getAttribute('data-gp-term-list') === '1' ? 'TERM' : 'NAME';
-    if (!new RegExp('\\{\\s*list\\s+' + kind + '\\b', 'i').test(lines[i])) continue;
+    if (!new RegExp('\\{\\s*list\\s+' + kindRe + '\\b', 'i').test(lines[i])) continue;
     if (noteGpBoxAnchorForLine(body, i, lines) === box) return noteLocateFieldsOf(ev, i);
   }
   return null;
@@ -9811,14 +9814,45 @@ function noteMarkerUnquoteEnumName(raw) {
 //   引号内的逗号属于名称，不当分隔符；裸行（无 TERM=/NAME=）由 noteMarkerParseEnumItemsText 兜底成 TERM。
 function noteMarkerParseEnumItemPairs(text) {
   const out = [];
-  const re = /\b(TERM|NAME)\s*=\s*(?:"([^"]*)"|'([^']*)'|“([^”]*)”|‘([^’]*)’|([^,\s}]+))/gi;
+  // 🆕 2026-12-09：项目头字扩到 STICKY/SCHEDULE（与 {locate STICKY} 同口径，后面可接 DATE= / LINE=）。
+  const re = /\b(TERM|NAME|STICKY|SCHEDULE)\s*=\s*(?:"([^"]*)"|'([^']*)'|“([^”]*)”|‘([^’]*)’|([^,\s}]+))/gi;
+  const src = String(text == null ? '' : text);
+  const hits = [];
   let m;
-  while ((m = re.exec(String(text == null ? '' : text))) !== null) {
+  while ((m = re.exec(src)) !== null) {
     const raw = [m[2], m[3], m[4], m[5], m[6]].find((x) => x != null);
     const name = noteMarkerUnquoteEnumName(raw);
-    if (name) out.push({ kind: m[1].toUpperCase(), name: name });
+    if (name) hits.push({ kind: m[1].toUpperCase(), name: name, index: m.index, end: re.lastIndex });
   }
+  const tailRead = (tail, key) => {
+    const mm = String(tail || '').match(new RegExp('(?:^|[\\s,])' + key + '\\s*=\\s*(?:"([^"]*)"|\'([^\']*)\'|([^\\s,}]+))', 'i'));
+    if (!mm) return '';
+    return String([mm[1], mm[2], mm[3]].find((x) => x != null) || '').trim();
+  };
+  hits.forEach((h, i) => {
+    const item = { kind: h.kind, name: h.name };
+    if (h.kind === 'STICKY' || h.kind === 'SCHEDULE') {
+      // ★ 只在这一项到「下一项头字」之间找 DATE/LINE；⛔不可用整份文字（会把下一项的 DATE 抢走）。
+      const tail = src.slice(h.end, i + 1 < hits.length ? hits[i + 1].index : src.length);
+      const date = tailRead(tail, 'DATE');
+      const line = tailRead(tail, 'LINE') || tailRead(tail, 'ROW');
+      if (date) item.date = date;
+      if (/^\d+$/.test(line)) item.line = parseInt(line, 10);
+    }
+    out.push(item);
+  });
   return out;
+}
+// 🆕 2026-12-09：表单「每行一项」与组字共用的单行写法——日程项要带 DATE/LINE，⛔不可只写头字＋名称。
+function noteMarkerEnumItemLine(it) {
+  const k = String((it && it.kind) || 'TERM').toUpperCase();
+  const q = (v) => noteMarkerDirectiveQuote(String(v == null ? '' : v));
+  let s = k + '=' + q(it && it.name);
+  if (k === 'STICKY' || k === 'SCHEDULE') {
+    if (it && it.date) s += ' DATE=' + q(it.date);
+    if (it && it.line) s += ' LINE=' + String(it.line);
+  }
+  return s;
 }
 function noteMarkerParseEnumItemsText(raw) {
   const out = [];
@@ -9850,7 +9884,7 @@ function noteMarkerParseEnumTokenText(token) {
   const lv = read('layout').toLowerCase();
   const av = read('action').toLowerCase();
   return {
-    itemsText: items.map((it) => it.kind + '=' + it.name).join('\n'),
+    itemsText: items.map((it) => noteMarkerEnumItemLine(it)).join('\n'),
     layout: (lv === 'horizontal' || lv === 'h') ? 'horizontal' : 'vertical',
     action: (av === 'jump' || av === 'locate') ? 'jump' : 'show',
     showDirective: bool('showDirective', true), folded: bool('folded', false)
@@ -10017,19 +10051,30 @@ function noteMarkerDetectFromSelection(raw) {
         showDirective: bool('showdirective'), folded: bool('folded') } };
   }
   if (head === 'list' || head === 'pmenu') {
-    const kind = p.kind || (Object.prototype.hasOwnProperty.call(p.attrs, 'term') ? 'TERM' : 'NAME');
-    const id = 'gp-' + head + '-' + (kind === 'TERM' ? 'term' : 'name');
-    const preset = { pattern: p.attrs[kind.toLowerCase()] || '', showDirective: bool('showdirective'), folded: bool('folded') };
+    // 🆕 2026-12-09：{list SCHEDULE} 与 {list STICKY} 通用——两种写法都开「日程清单」表单，并保留原文头字。
+    const schedWord = head === 'list'
+      ? String((p.body.trim().match(/^(SCHEDULE|STICKY)\b/i) || [])[1] || '').toUpperCase() : '';
+    const kind = p.kind || (schedWord ? 'SCHEDULE'
+      : (Object.prototype.hasOwnProperty.call(p.attrs, 'term') ? 'TERM' : 'NAME'));
+    const id = 'gp-' + head + '-' + (kind === 'TERM' ? 'term' : (kind === 'SCHEDULE' ? 'schedule' : 'name'));
+    // pattern 要按「原文实际写的头字」读：{list STICKY="*晨*"} 的值挂在 attrs.sticky 上。
+    const patternKey = (kind === 'SCHEDULE' && schedWord) ? schedWord.toLowerCase() : kind.toLowerCase();
+    const preset = { pattern: p.attrs[patternKey] || '', showDirective: bool('showdirective'), folded: bool('folded') };
     if (head === 'list') {
       preset.showCount = bool('showcount');
       // 🆕 2026-11-29：选区反查 {list TERM onlyFenced=true}。
       if (kind === 'TERM') preset.onlyFenced = bool('onlyfenced');
+      if (kind === 'SCHEDULE') { preset.onlySticky = bool('onlysticky'); preset.headWord = schedWord || 'SCHEDULE'; }
     } else if (kind === 'TERM') preset.all = bool('all');
     return { def: NOTE_MARKER_DEFS.find((d) => d.id === id), preset };
   }
   if (head === 'locate') {
+    // 🆕 2026-12-09：STICKY 与 SCHEDULE 通用——两种写法都读得到标题，组字时保留原文头字。
+    const hasSticky = Object.prototype.hasOwnProperty.call(p.attrs, 'sticky');
+    const headWord = (!hasSticky && Object.prototype.hasOwnProperty.call(p.attrs, 'schedule')) ? 'SCHEDULE' : 'STICKY';
     return { def: NOTE_MARKER_DEFS.find((d) => d.id === 'locate'),
-      preset: { sticky: p.attrs.sticky || '', date: p.attrs.date || noteMarkerInputDateTime(Date.now()).slice(0, 10),
+      preset: { sticky: p.attrs.sticky || p.attrs.schedule || '', headWord: headWord,
+        date: p.attrs.date || noteMarkerInputDateTime(Date.now()).slice(0, 10),
         line: p.attrs.line || '1' } };
   }
   if (head === 'breakdown') {
@@ -10114,6 +10159,44 @@ function noteMarkerStickyTitleControl(f) {
 }
 // ★ 2026-12-06：{NAME} 围栏名称栏也向 locate 标题栏看齐——输入框＋▼／双击／输入模糊筛选开窗。
 //   候选沿用 noteMarkerLoadGpNameChoices() 的围栏名称（同一份 NAME/TERM 快照），点选只回填名称栏。
+// 🆕 2026-12-09：开窗逻辑抽成共用函数——{enum} 的「名称」栏（TERM/NAME 池）走同一口径，⛔不另写一份。
+function noteMarkerOpenNamePicks(wrap, input, choices) {
+  const old = wrap.querySelector('.gp-return-name-picks');
+  if (old && old.parentNode) old.parentNode.removeChild(old);
+  const needle = noteNormManualTitle(input.value);
+  const seen = Object.create(null);
+  const names = (Array.isArray(choices) ? choices : []).map((n) => String(n == null ? '' : n).trim()).filter((s) => {
+    if (!s || seen[s]) return false;
+    if (needle && noteNormManualTitle(s).indexOf(needle) < 0) return false;
+    seen[s] = true;
+    return true;
+  });
+  if (!names.length) { showNoteMoveToast('找不到符合的围栏名称', true); return; }
+  const box = document.createElement('div');
+  box.className = 'gp-return-name-picks';
+  const head = document.createElement('div');
+  head.className = 'gp-return-name-picks-head';
+  head.textContent = '找到 ' + names.length + ' 笔围栏名称，请选择：';
+  box.appendChild(head);
+  names.forEach((nm) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'gp-return-name-pick';
+    b.setAttribute('data-name', nm);
+    const label = document.createElement('span');
+    label.className = 'gp-return-name-pick-title';
+    label.textContent = nm;
+    b.appendChild(label);
+    b.addEventListener('click', (ev) => {
+      ev.preventDefault(); ev.stopPropagation();
+      input.value = nm;
+      if (box.parentNode) box.parentNode.removeChild(box);
+      noteMarkerUpdatePreview();
+    });
+    box.appendChild(b);
+  });
+  wrap.appendChild(box);
+}
 function noteMarkerNamePickControl(f, choices) {
   const wrap = document.createElement('span');
   wrap.className = 'nm-name-pick gp-return-name-field';
@@ -10128,41 +10211,7 @@ function noteMarkerNamePickControl(f, choices) {
   wrap.appendChild(caret);
   const open = (e) => {
     if (e) { e.preventDefault(); e.stopPropagation(); }
-    const old = wrap.querySelector('.gp-return-name-picks');
-    if (old && old.parentNode) old.parentNode.removeChild(old);
-    const needle = noteNormManualTitle(input.value);
-    const seen = Object.create(null);
-    const names = (Array.isArray(choices) ? choices : []).map((n) => String(n == null ? '' : n).trim()).filter((s) => {
-      if (!s || seen[s]) return false;
-      if (needle && noteNormManualTitle(s).indexOf(needle) < 0) return false;
-      seen[s] = true;
-      return true;
-    });
-    if (!names.length) { showNoteMoveToast('找不到符合的围栏名称', true); return; }
-    const box = document.createElement('div');
-    box.className = 'gp-return-name-picks';
-    const head = document.createElement('div');
-    head.className = 'gp-return-name-picks-head';
-    head.textContent = '找到 ' + names.length + ' 笔围栏名称，请选择：';
-    box.appendChild(head);
-    names.forEach((nm) => {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'gp-return-name-pick';
-      b.setAttribute('data-name', nm);
-      const label = document.createElement('span');
-      label.className = 'gp-return-name-pick-title';
-      label.textContent = nm;
-      b.appendChild(label);
-      b.addEventListener('click', (ev) => {
-        ev.preventDefault(); ev.stopPropagation();
-        input.value = nm;
-        if (box.parentNode) box.parentNode.removeChild(box);
-        noteMarkerUpdatePreview();
-      });
-      box.appendChild(b);
-    });
-    wrap.appendChild(box);
+    noteMarkerOpenNamePicks(wrap, input, choices);
   };
   let timer = null;
   input.addEventListener('input', () => {
@@ -10173,6 +10222,30 @@ function noteMarkerNamePickControl(f, choices) {
   input.addEventListener('dblclick', open);
   caret.addEventListener('click', open);
   return wrap;
+}
+// 🆕 2026-12-09：view-sticky-rules.js 的「枚举项目编辑器」名称下拉钩子（便利贴窗没有 D，只能走 IPC）。
+//   TERM/NAME → sticky-note-order 扫出的围栏/术语清单；STICKY/SCHEDULE → noteGpLocateNameCandidates（名称/日期/📌/行数）。
+if (typeof window !== 'undefined') {
+  window.gpEnumNameCandidatesHook = async (kind, partial) => {
+    const k = String(kind || 'TERM').toUpperCase();
+    const needle = String(partial || '').trim().toLowerCase();
+    if (k === 'STICKY' || k === 'SCHEDULE') {
+      try { return await noteGpLocateNameCandidates(partial); } catch (_) { return []; }
+    }
+    let choices = null;
+    try { choices = await noteMarkerLoadGpNameChoices(); } catch (_) { choices = null; }
+    return ((choices && choices[k]) || []).filter((nm) => !needle || String(nm).toLowerCase().indexOf(needle) >= 0);
+  };
+  window.gpShowEnumNamePicksHook = (panel, nameInput, dateInput, kind, cands) => {
+    const k = String(kind || 'TERM').toUpperCase();
+    if (k === 'STICKY' || k === 'SCHEDULE') {
+      // ★ 与 {locate} 同一套候选窗：点选会把「名称＋日期」一起回填（用户要求）。
+      noteGpShowLocateNamePicks(panel, nameInput, dateInput, cands, null);
+      return;
+    }
+    noteMarkerOpenNamePicks(panel, nameInput, cands);
+  };
+  window.gpEnumToastHook = (msg, bad) => { showNoteMoveToast(String(msg || ''), !!bad); };
 }
 function noteMarkerGpNameControl(f, kind, choices) {
   const wrap = document.createElement('span');
@@ -10219,6 +10292,205 @@ function noteMarkerGpNameControl(f, kind, choices) {
   });
   return wrap;
 }
+// ============================================================
+// 🆕 2026-12-09：{enum} 的「选单式枚举项目编辑器」——类型＋名称（带下拉）＋日期＋行号，可加入／可删除。
+//   ★ 与主窗 marker-quick-insert-main.js 的 tlMkEnumItemsControl 同源同口径。
+//   ★ 真值仍然只写进隐藏的 #nmf_items（每行一项，noteMarkerEnumItemLine 口径），
+//     所以 def 的 check／build／noteMarkerReadValues 一行都不用改，⛔不要另开一条取值链。
+//   ★ 名称下拉按类型分池：TERM/NAME → noteMarkerLoadGpNameChoices()；
+//     STICKY/SCHEDULE → noteGpLocateNameCandidates（点选连日期一起带入）。
+const NOTE_MARKER_ENUM_KINDS = [
+  ['TERM', '\u{1F4D6} 术语'], ['NAME', '{ } 名称'],
+  ['STICKY', '\u{1F4C5} STICKY'], ['SCHEDULE', '\u{1F4C5} SCHEDULE']
+];
+// 🆕 2026-12-09：清单列用短标签——STICKY/SCHEDULE 等价，⛔不必在窄列里写「日程（SCHEDULE）」把名称挤掉。
+function noteMarkerEnumKindShort(kind) {
+  const k = String(kind || 'TERM').toUpperCase();
+  return k === 'TERM' ? '\u{1F4D6} 术语' : (k === 'NAME' ? '{ } 名称' : '\u{1F4C5} 日程');
+}
+// 预设写回 #nmf_items 之后要重画清单：noteMarkerShowForm 在 noteMarkerApplyPreset 之后统一调用。
+const noteMarkerEnumSyncers = [];
+function noteMarkerEnumItemsControl(f, nameChoices) {
+  const wrap = document.createElement('span');
+  wrap.className = 'nm-enum-items';
+  const hidden = noteMarkerFieldInput({ ...f, type: 'textarea' });   // #nmf_items：check/build 的唯一真值
+  hidden.hidden = true;
+  hidden.classList.add('nm-enum-hidden');
+  wrap.appendChild(hidden);
+
+  const list = document.createElement('ul');
+  list.className = 'nm-enum-list';
+  wrap.appendChild(list);
+
+  const add = document.createElement('div');
+  add.className = 'nm-enum-add';
+  const kindSel = noteMarkerFieldSelect(f, 'enumKind', NOTE_MARKER_ENUM_KINDS, 'TERM');
+  kindSel.setAttribute('aria-label', '项目类型');
+  const nameField = document.createElement('span');
+  nameField.className = 'gp-return-name-field nm-enum-name-field';
+  const nameInput = document.createElement('input');
+  nameInput.type = 'text';
+  nameInput.id = 'nmf_enumName';
+  nameInput.className = 'nm-wide';
+  nameInput.spellcheck = false;
+  nameInput.autocomplete = 'off';
+  nameInput.placeholder = '名称（点 ▼ 或双击从清单挑）';
+  const caret = document.createElement('button');
+  caret.type = 'button';
+  caret.className = 'gp-return-name-caret';
+  caret.title = '点此或双击输入框，列出可选名称';
+  caret.textContent = '\u25BC';
+  nameField.appendChild(nameInput);
+  nameField.appendChild(caret);
+  const dateInput = document.createElement('input');
+  dateInput.type = 'text';
+  dateInput.id = 'nmf_enumDate';
+  dateInput.className = 'nm-enum-date';
+  dateInput.placeholder = 'YYYY-MM-DD';
+  dateInput.spellcheck = false;
+  dateInput.autocomplete = 'off';
+  const lineInput = document.createElement('input');
+  lineInput.type = 'number';
+  lineInput.id = 'nmf_enumLine';
+  lineInput.className = 'nm-num nm-enum-line';
+  lineInput.min = '1'; lineInput.step = '1'; lineInput.value = '1';
+  lineInput.setAttribute('aria-label', '行号');
+  const addBtn = document.createElement('button');
+  addBtn.type = 'button';
+  addBtn.className = 'nm-enum-add-btn';
+  addBtn.textContent = '\uFF0B 加入';
+  add.appendChild(kindSel);
+  add.appendChild(nameField);
+  add.appendChild(dateInput);
+  add.appendChild(lineInput);
+  add.appendChild(addBtn);
+  wrap.appendChild(add);
+
+  const readSpecs = () => noteMarkerParseEnumItemsText(hidden.value);
+  const writeSpecs = (items) => {
+    hidden.value = (items || []).map((it) => noteMarkerEnumItemLine(it)).join('\n');
+    renderList();
+    noteMarkerUpdatePreview();
+  };
+  const renderList = () => {
+    list.textContent = '';
+    const items = readSpecs();
+    if (!items.length) {
+      const li = document.createElement('li');
+      li.className = 'nm-enum-empty';
+      li.textContent = '（还没有项目：在下方选「类型＋名称」后按「加入」）';
+      list.appendChild(li);
+      return;
+    }
+    items.forEach((it, idx) => {
+      const sched = it.kind === 'STICKY' || it.kind === 'SCHEDULE';
+      const li = document.createElement('li');
+      li.className = 'nm-enum-row';
+      li.setAttribute('data-enum-idx', String(idx));
+      const k = document.createElement('span');
+      k.className = 'nm-enum-kind';
+      k.textContent = noteMarkerEnumKindShort(it.kind);
+      const n = document.createElement('span');
+      n.className = 'nm-enum-name';
+      n.textContent = it.name;
+      li.appendChild(k);
+      li.appendChild(n);
+      if (sched) {
+        const m = document.createElement('span');
+        m.className = 'nm-enum-meta';
+        m.textContent = (it.date || '（未填日期）') + ' · 行 ' + (it.line || 1);
+        li.appendChild(m);
+      }
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'nm-enum-del';
+      del.textContent = '\u2715';
+      del.title = '删除此项目';
+      del.setAttribute('data-enum-del', String(idx));
+      del.addEventListener('click', (ev) => {
+        ev.preventDefault(); ev.stopPropagation();
+        const next = readSpecs();
+        next.splice(idx, 1);
+        writeSpecs(next);
+      });
+      li.appendChild(del);
+      list.appendChild(li);
+    });
+  };
+
+  const openPicks = async (e) => {
+    if (e) { e.preventDefault(); e.stopPropagation(); }
+    const kind = String(kindSel.value || 'TERM').toUpperCase();
+    const old = nameField.querySelector('.gp-return-name-picks');
+    if (old && old.parentNode) old.parentNode.removeChild(old);
+    if (kind === 'STICKY' || kind === 'SCHEDULE') {
+      let cands = [];
+      try { cands = await noteGpLocateNameCandidates(nameInput.value); } catch (_) { cands = []; }
+      if (!cands.length) { showNoteMoveToast('找不到符合的日程名称', true); return; }
+      // ★ 与 {locate} 表单同一套候选窗：点选会把「名称＋日期」一起回填（用户要求）。
+      noteGpShowLocateNamePicks(nameField, nameInput, dateInput, cands, () => noteMarkerUpdatePreview());
+      return;
+    }
+    noteMarkerOpenNamePicks(nameField, nameInput, (nameChoices && nameChoices[kind]) || []);
+  };
+  const syncKind = () => {
+    const kind = String(kindSel.value || 'TERM').toUpperCase();
+    const sched = kind === 'STICKY' || kind === 'SCHEDULE';
+    dateInput.disabled = !sched;
+    lineInput.disabled = !sched;
+    dateInput.placeholder = sched ? 'YYYY-MM-DD' : '（日程项目才用）';
+    const old = nameField.querySelector('.gp-return-name-picks');
+    if (old && old.parentNode) old.parentNode.removeChild(old);
+  };
+  const doAdd = () => {
+    const kind = String(kindSel.value || 'TERM').toUpperCase();
+    const name = String(nameInput.value || '').trim();
+    if (!name) { showNoteMoveToast('请先填名称（或从 ▼ 清单挑一个）', true); nameInput.focus(); return; }
+    const sched = kind === 'STICKY' || kind === 'SCHEDULE';
+    const date = String(dateInput.value || '').trim();
+    if (sched && !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      showNoteMoveToast('日程项目的日期请填 YYYY-MM-DD（从 ▼ 清单挑会自动带入）', true);
+      dateInput.focus();
+      return;
+    }
+    const it = { kind: kind, name: name };
+    if (sched) { it.date = date; it.line = Math.max(1, parseInt(lineInput.value, 10) || 1); }
+    const next = readSpecs();
+    next.push(it);
+    writeSpecs(next);
+    nameInput.value = '';
+    dateInput.value = '';
+    lineInput.value = '1';
+    nameInput.focus();
+  };
+
+  kindSel.addEventListener('change', syncKind);
+  addBtn.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); doAdd(); });
+  // 新增列按 Enter ＝「加入项目」（⛔不是插入整段指令；noteMarkerOnKeydown 已对 .nm-enum-add 让位）。
+  add.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Enter' || ev.isComposing || ev.keyCode === 229) return;
+    if (ev.target && ev.target.tagName === 'BUTTON') return;
+    ev.preventDefault(); ev.stopPropagation();
+    doAdd();
+  });
+  let timer = null;
+  nameInput.addEventListener('input', () => {
+    clearTimeout(timer);
+    if (!String(nameInput.value || '').trim()) return;
+    timer = setTimeout(() => { openPicks(); }, 180);
+  });
+  nameInput.addEventListener('dblclick', openPicks);
+  caret.addEventListener('click', openPicks);
+
+  syncKind();
+  renderList();
+  noteMarkerEnumSyncers.push(renderList);
+  return wrap;
+}
+// 🆕 2026-12-09：{list SCHEDULE}／{list STICKY}、{locate STICKY}／{locate SCHEDULE} 两种写法通用——
+//   选区反查时记下原文头字（noteMarkerShowForm 依 preset.headWord 设定），组字（预览/插入）时照原写法写回，
+//   ⛔不要把用户写的 STICKY／SCHEDULE 改掉。菜单直接开表单（无 preset）时清空＝用默认写法。
+let noteMarkerHeadWord = '';
 function noteMarkerListDirectiveDef(kind, id, label) {
   // 🆕 2026-11-29：{list TERM onlyFenced=true} 只列有 TERM= 围栏详细说明者（NAME 无此概念，不加）。
   const isTerm = kind === 'TERM';
@@ -10237,7 +10509,7 @@ function noteMarkerListDirectiveDef(kind, id, label) {
     id: id, label: label, forbid: '"}',
     syntax: '{list ' + kind + '="*关键字*"' + (isTerm ? ' onlyFenced=true' : isSchedule ? ' onlySticky=true' : '') + ' showCount=true showDirective=true folded=false}',
     fields: fields,
-    build: (v) => noteMarkerDirectiveBuild('list', kind, v.pattern, noteMarkerDirectiveBools(v, keys))
+    build: (v) => noteMarkerDirectiveBuild('list', (isSchedule && noteMarkerHeadWord) || kind, v.pattern, noteMarkerDirectiveBools(v, keys))
   };
 }
 function noteMarkerPmenuDirectiveDef(kind, id, label) {
@@ -10417,7 +10689,7 @@ const NOTE_MARKER_DEFS = [
       { key: 'line', label: '行号', type: 'number', required: true, min: 1, def: '1' },
     ],
     check: (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v.date || '').trim()) ? '' : '日期格式必须是 YYYY-MM-DD',
-    build: (v) => '{locate STICKY=' + noteMarkerDirectiveQuote(v.sticky) + ' DATE=' +
+    build: (v) => '{locate ' + (noteMarkerHeadWord || 'STICKY') + '=' + noteMarkerDirectiveQuote(v.sticky) + ' DATE=' +
       noteMarkerDirectiveQuote(String(v.date || '').trim()) + ' LINE=' + (parseInt(v.line, 10) || 1) + '}'
   },
   {
@@ -10435,10 +10707,12 @@ const NOTE_MARKER_DEFS = [
   },
   {
     id: 'enum', label: '🔀 {enum} 列举选单', forbid: '}',
-    syntax: '{enum TERM="术语",NAME="围栏名" layout=vertical action=show showDirective=true folded=false}',
+    syntax: '{enum TERM="术语",NAME="围栏名",STICKY="日程名" DATE="YYYY-MM-DD" LINE=1 layout=vertical action=show showDirective=true folded=false}',
     fields: [
-      { key: 'items', label: '列举项目（每行一项）', type: 'textarea', required: true, rows: 5,
-        placeholder: 'TERM=便利贴\nNAME=如何使用花刮号指令\n（裸写等同 TERM；也认 [[术语]]）' },
+      // 🆕 2026-12-09：选单式项目编辑器（类型＋名称下拉＋日期＋行号，可加入/删除）；
+      //   真值仍写隐藏 #nmf_items，下面 check/build 口径完全不变。
+      { key: 'items', label: '枚举项目', type: 'enum-items', required: true, rows: 5,
+        placeholder: 'TERM=便利贴\nNAME=如何使用花刮号指令\nSTICKY=今日编程 DATE=2026-12-08 LINE=1\n（裸写等同 TERM；也认 [[术语]]）' },
       { key: 'layout', label: '排版', type: 'select', def: 'vertical',
         options: [['vertical', '直式菜单'], ['horizontal', '横式菜单']] },
       { key: 'action', label: '点选动作', type: 'select', def: 'show',
@@ -10449,7 +10723,8 @@ const NOTE_MARKER_DEFS = [
     check: (v) => noteMarkerParseEnumItemsText(v.items).length ? '' : '至少要列一项 TERM= 或 NAME=',
     build: (v) => {
       const items = noteMarkerParseEnumItemsText(v.items);
-      const head = items.map((it) => it.kind + '=' + noteMarkerDirectiveQuote(it.name)).join(',');
+      // 🆕 2026-12-09：日程项要连 DATE/LINE 一起组字，⛔不可只留头字＋名称。
+      const head = items.map((it) => noteMarkerEnumItemLine(it)).join(',');
       return '{enum ' + head + ' layout=' + String(v.layout || 'vertical') + ' action=' +
         String(v.action || 'show') + noteMarkerDirectiveBools(v, ['showDirective', 'folded']) + '}';
     }
@@ -10532,6 +10807,7 @@ function noteMarkerClose(refocus) {
   if (ov) ov.classList.remove('show');
   noteMarkerDef = null;
   noteMarkerResetTaps();
+  noteMarkerEnumSyncers.length = 0;
   if (refocus) { const inp = noteMarkerInput(); if (inp) inp.focus(); }
   noteMarkerHostEl = null;
   noteMarkerLineHitsCache = [];
@@ -10698,14 +10974,17 @@ function noteMarkerApplyPreset(def, preset) {
 }
 async function noteMarkerShowForm(def, preset, reference) {
   noteMarkerDef = def;
+  // 🆕 2026-12-09：原文头字（SCHEDULE/STICKY）只在「选区反查」时带入；菜单直接开表单一律回默认写法。
+  noteMarkerHeadWord = (preset && preset.headWord) ? String(preset.headWord).toUpperCase() : '';
   const list = document.getElementById('noteMarkerList');
   const form = document.getElementById('noteMarkerForm');
   const title = document.getElementById('noteMarkerTitle');
   const back = document.getElementById('noteMarkerBackButton');
   const ins = document.getElementById('noteMarkerInsert');
   if (!list || !form || !title || !back || !ins) return;
-  const nameChoices = def.fields.some((f) => f.type === 'gp-name' || f.type === 'name-pick')
+  const nameChoices = def.fields.some((f) => f.type === 'gp-name' || f.type === 'name-pick' || f.type === 'enum-items')
     ? await noteMarkerLoadGpNameChoices() : null;
+  noteMarkerEnumSyncers.length = 0;   // 🆕 2026-12-09：每次开表单重建清单重绘器，⛔不可跨表单累积。
   title.textContent = def.label + ' — 填写内容';
   list.hidden = true;
   list.textContent = '';
@@ -10714,6 +10993,8 @@ async function noteMarkerShowForm(def, preset, reference) {
   def.fields.forEach((f) => {
     const row = document.createElement('div');
     row.className = 'nm-row';
+    // 🆕 2026-12-09：enum 项目编辑器要整行宽度——label 移到项目上方，⛔不要占左边 74px 栏把名称挤掉。
+    if (f.type === 'enum-items') row.classList.add('nm-row-stack');
     row.setAttribute('data-nm-field', f.key);
     const label = document.createElement('span');
     label.className = 'nm-label';
@@ -10740,6 +11021,8 @@ async function noteMarkerShowForm(def, preset, reference) {
       ctl.appendChild(noteMarkerNamePickControl(f, (nameChoices && nameChoices[f.gpKind || 'NAME']) || []));
     } else if (f.type === 'sticky-pick') {
       ctl.appendChild(noteMarkerStickyTitleControl(f));
+    } else if (f.type === 'enum-items') {
+      ctl.appendChild(noteMarkerEnumItemsControl(f, nameChoices));
     } else {
       const el = noteMarkerFieldInput(f);
       el.classList.add(f.type === 'number' ? 'nm-num' : 'nm-wide');
@@ -10764,6 +11047,8 @@ async function noteMarkerShowForm(def, preset, reference) {
   }
   noteMarkerSyncAlertSchedule();
   noteMarkerApplyPreset(def, preset);
+  // 🆕 2026-12-09：预设（选区反查的 itemsText）写进隐藏 #nmf_items 之后要重画项目清单。
+  noteMarkerEnumSyncers.forEach((fn) => { try { fn(); } catch (_) { /* 清单重绘失败不影响表单取值 */ } });
   // ★ 已有属性值只显示在栏位下方当参照（⛔不写 value，否则插入时会一起落盘）。
   if (reference && typeof reference === 'object') {
     Object.keys(reference).forEach((key) => {
@@ -10786,7 +11071,8 @@ async function noteMarkerShowForm(def, preset, reference) {
   back.hidden = false;
   ins.hidden = false;
   noteMarkerUpdatePreview();
-  const first = form.querySelector('textarea, input:not([hidden]), select');
+  // ★ 2026-12-09：⛔不可用 'textarea' 选到 enum 的隐藏 #nmf_items（focus 无效、用户看不到焦点在哪）。
+  const first = form.querySelector('textarea:not([hidden]), input:not([hidden]), select:not([hidden])');
   if (first) first.focus();
 }
 function noteMarkerShowList() {
@@ -11262,6 +11548,9 @@ function noteMarkerOnKeydown(e) {
   if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); noteMarkerClose(true); return; }
   const t = e.target;
   if (e.key === 'Enter' && t && t.tagName !== 'BUTTON' && t.tagName !== 'TEXTAREA') {
+    // 🆕 2026-12-09：{enum} 新增列（.nm-enum-add）按 Enter 是「加入项目」，⛔不是插入整段指令。
+    //   本监听器绑在 ov 的「捕获」阶段，子孙元素的 handler 一定比较晚，所以必须在这里让位。
+    if (t.closest && t.closest('.nm-enum-add')) return;
     e.preventDefault(); e.stopPropagation(); noteMarkerDoInsert();
   }
 }

@@ -927,7 +927,17 @@
 //       资源查询戳刷为 gp-schedule-jump-20261208，APP_VERSION/manifest 1.10.210→1.10.211。
 // v400：SCHEDULE 结果改为逐项换行并加可见序号；过滤结果重新连续编号。
 //       资源查询戳刷为 gp-schedule-numbered-20261208，APP_VERSION/manifest 1.10.211→1.10.212。
-const CACHE_NAME = 'md-editor-lite-v400';
+// v401：{list STICKY} 与 {list SCHEDULE} 通用、{locate SCHEDULE} 与 {locate STICKY} 通用；
+//       日程清单结果内容字号与 {list NAME} 结果内容一致（.85em）；抽屉保存设定保留原文头字。
+//       资源查询戳刷为 enum-items-editor-20261209，APP_VERSION/manifest 1.10.212→1.10.213。
+// v402：三下 Shift 快捷插字也认 {locate SCHEDULE}／{list STICKY}（原先只读 attrs.sticky，SCHEDULE 写法标题栏空白）；
+//       并保留原文头字写回。共享插字引擎 /marker-quick-insert-main.js 同步刷戳。
+//       APP_VERSION/manifest 1.10.213→1.10.214。
+// v403：{enum} 支持 STICKY/SCHEDULE 日程标的（参考 {locate STICKY}：可带 DATE=/LINE=），chip 改用日程徽标 📅；
+//       三下 Shift 插字表单同步可读写日程项。资源查询戳刷为 enum-items-editor-20261209。
+// v404：修 {enum} 日程项「定位」被 pmenu 的名称/术语跳转委托抢先（那颗钮同时带 .gp-pmenu-nav-btn 与 .gp-locate-go），
+//       三端 pmenu 委托一律让位给 {locate} 定位链。资源查询戳刷为 enum-items-editor-20261209。
+const CACHE_NAME = 'md-editor-lite-v405';
 const ASSETS = [
   './',
   './index.html',
@@ -941,7 +951,7 @@ const ASSETS = [
   './marker-quick-insert-lite.js',
   './sticky-settings.js',
   './sticky-notes.js',
-  '/marker-quick-insert-main.js?v=quick-insert-schedule-20261208',
+  '/marker-quick-insert-main.js?v=enum-items-editor-20261209',
   './manifest.json',
   './icon.svg',
   './icon-180.png',

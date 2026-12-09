@@ -785,7 +785,8 @@
     const s = String(token == null ? '' : token);
     const lineRaw = gpLocateParam(s, ['LINE', 'ROW']);
     const line = /^\d+$/.test(lineRaw) ? +lineRaw : 0;
-    return { title: gpLocateParam(s, ['STICKY']), date: gpLocateParam(s, ['DATE']), line: line, directive: s };
+    // 🆕 2026-12-09：STICKY 与 SCHEDULE 通用（两种写法都认，取先出现者）。
+    return { title: gpLocateParam(s, ['STICKY', 'SCHEDULE']), date: gpLocateParam(s, ['DATE']), line: line, directive: s };
   }
   function gpLocateChipHtml(p, D) {
     const esc = D && typeof D.esc === 'function' ? D.esc : (v) => String(v == null ? '' : v);
@@ -990,8 +991,16 @@
     if (box.classList.contains('gp-enum-box')) {
       let specs = [];
       try { specs = JSON.parse(String(box.getAttribute('data-gp-enum-items') || '[]')); } catch (_) { specs = []; }
-      const parts = (Array.isArray(specs) ? specs : []).map((it) =>
-        String((it && it.kind) || 'NAME').toUpperCase() + '=' + q(String((it && it.name) || '')));
+      const parts = (Array.isArray(specs) ? specs : []).map((it) => {
+        const k = String((it && it.kind) || 'NAME').toUpperCase();
+        let one = k + '=' + q(String((it && it.name) || ''));
+        // 🆕 2026-12-09：日程项目要连 DATE/LINE 一起写回，⛔不可只留头字＋名称（会丢掉定位三栏）。
+        if (k === 'STICKY' || k === 'SCHEDULE') {
+          if (it && it.date) one += ' DATE=' + q(String(it.date));
+          if (it && it.line) one += ' LINE=' + String(it.line);
+        }
+        return one;
+      });
       return ['{enum' + (parts.length ? ' ' + parts.join(',') : ''),
         'layout=' + String(box.getAttribute('data-gp-enum-layout') || 'vertical'),
         'action=' + String(box.getAttribute('data-gp-enum-action') || 'show'),
@@ -1007,12 +1016,14 @@
       return parts.join(' ') + '}';
     }
     if (box.classList.contains('gp-name-list-box')) {
-      const kind = box.getAttribute('data-gp-schedule-list') === '1' ? 'SCHEDULE'
+      // 🆕 2026-12-09：日程清单头字保留原文写法（SCHEDULE 或 STICKY，两者通用）。
+      const isSched = box.getAttribute('data-gp-schedule-list') === '1';
+      const kind = isSched ? gpScheduleHeadWord(box)
         : box.getAttribute('data-gp-term-list') === '1' ? 'TERM' : 'NAME';
       const parts = [pattern ? '{list ' + kind + '=' + q(pattern) : '{list ' + kind];
       // ★ 2026-11-30：onlyFenced 只在 TERM 版存在（NAME 无 TERM= 围栏概念，不拼）。
       if (kind === 'TERM') parts.push('onlyFenced=' + (b('onlyFenced') ? 'true' : 'false'));
-      if (kind === 'SCHEDULE') parts.push('onlySticky=' + (b('onlySticky') ? 'true' : 'false'));
+      if (isSched) parts.push('onlySticky=' + (b('onlySticky') ? 'true' : 'false'));
       parts.push('showCount=' + (b('showCount') ? 'true' : 'false'));
       parts.push('showDirective=' + (b('showDirective') ? 'true' : 'false'));
       parts.push('folded=' + (b('folded') ? 'true' : 'false'));
@@ -1085,12 +1096,13 @@
       setCtrl('showDirective', p.showDirective !== false, true);
       setCtrl('folded', p.folded, true);
     } else if (isList) {
-      const kind = box.getAttribute('data-gp-schedule-list') === '1' ? 'SCHEDULE'
+      const isSched = box.getAttribute('data-gp-schedule-list') === '1';
+      const kind = isSched ? gpScheduleHeadWord(box, directive)
         : box.getAttribute('data-gp-term-list') === '1' ? 'TERM' : 'NAME';
       const p = gpParseListToken(directive, kind);
       setCtrl('pattern', p.pattern, false);
       if (kind === 'TERM') setCtrl('onlyFenced', p.onlyFenced, true);
-      if (kind === 'SCHEDULE') setCtrl('onlySticky', p.onlySticky, true);
+      if (isSched) setCtrl('onlySticky', p.onlySticky, true);
       setCtrl('showCount', p.showCount, true);
       setCtrl('showDirective', p.showDirective !== false, true);
       setCtrl('folded', p.folded, true);
@@ -1580,7 +1592,7 @@
     if (hasList) {
       prepared = String(prepared).replace(GP_LIST_RE_ONE, (m) => {
         const p = gpParseListToken(m);
-        const isSchedule = /\{list\s+SCHEDULE\b/i.test(m);
+        const isSchedule = /\{list\s+(?:SCHEDULE|STICKY)\b/i.test(m);
         const list = isSchedule ? gpCollectScheduleList(D) : gpCollectGpNameList(D);
         const tok = '%%TLLST_' + (seq++) + '_ZZ%%';
         ph.set(tok, { isList: true, list, kind: isSchedule ? 'SCHEDULE' : 'NAME', onlySticky: p.onlySticky,
@@ -2275,11 +2287,20 @@
   // ========== 🆕 2026-11-20：{list NAME} 具名围栏名称清单（共享 VIEW 引擎，与桌面/LITE 同口径） ==========
   //   · 数据源：从 D.gpIncludeIndex 的 key 重建（key 即围栏 NAME 小写；排除 'term:' 前缀）。
   //     若 index 因无 {include} 语法未建，则回退按本次 events 扫围栏 NAME。
-  const GP_LIST_RE_ANY = /\{list\s+(?:NAME|SCHEDULE)\b[^}]*\}/i;
-  const GP_LIST_RE_ONE = /\{list\s+(?:NAME|SCHEDULE)\b[^}]*\}/gi;
+  // 🆕 2026-12-09：{list SCHEDULE} 与 {list STICKY} 通用（同一份日程清单）。
+  const GP_LIST_RE_ANY = /\{list\s+(?:NAME|SCHEDULE|STICKY)\b[^}]*\}/i;
+  const GP_LIST_RE_ONE = /\{list\s+(?:NAME|SCHEDULE|STICKY)\b[^}]*\}/gi;
+  // 🆕 2026-12-09：日程清单「原文头字」——写回/重置时保留用户写法（SCHEDULE 或 STICKY）。
+  function gpScheduleHeadWord(box, directiveText) {
+    const attr = String((box && box.getAttribute && box.getAttribute('data-gp-list-head')) || '').toUpperCase();
+    if (attr === 'STICKY' || attr === 'SCHEDULE') return attr;
+    const src = directiveText != null ? String(directiveText)
+      : String((((box && box.querySelector) ? box.querySelector('.gp-include-directive') : null) || {}).textContent || '');
+    return /\{\s*list\s+STICKY\b/i.test(src) ? 'STICKY' : 'SCHEDULE';
+  }
   function gpParseListToken(token, listKey) {
     const s = String(token == null ? '' : token);
-    const key = listKey || ((s.match(/\{list\s+(NAME|SCHEDULE)\b/i) || [])[1] || 'NAME').toUpperCase();
+    const key = listKey || ((s.match(/\{list\s+(NAME|SCHEDULE|STICKY)\b/i) || [])[1] || 'NAME').toUpperCase();
     const readVal = (m) => {
       if (!m) return '';
       for (let i = 1; i < m.length; i++) if (m[i] != null) return String(m[i]).trim();
@@ -2464,7 +2485,8 @@
     const fold = '<label class="gp-include-fold" title="折叠/展开内容"><input type="checkbox" class="gp-include-fold-cb"' + foldAttr + '><span class="gp-include-fold-ico">\u25BE</span></label>';
     const legend = '<legend class="gp-include-label">' + fold + '<span class="gp-include-badge is-name"><span class="gp-brace-mark">{ }</span></span>日程清单 <span class="gp-name-list-total"' + (showCount ? '' : ' hidden') + '>' + visibleCount + '</span></legend>';
     const dirHtml = '<div class="gp-include-directive"' + (showDir ? '' : ' hidden') + '>' + D.esc(directive || '') + '</div>' + gpGpExecDirectiveHtml(showDir);
-    return '<fieldset class="gp-include-box gp-name-list-box gp-schedule-list-box" data-gp-name-list="1" data-gp-schedule-list="1">' +
+    return '<fieldset class="gp-include-box gp-name-list-box gp-schedule-list-box" data-gp-name-list="1" data-gp-schedule-list="1" data-gp-list-head="' +
+      gpScheduleHeadWord(null, directive) + '">' +
       legend + dirHtml + gpGpDrawerHtml(filterBar) + '<div class="gp-include-body">' + body + '</div></fieldset>';
   }
   // ========== 🆕 2026-11-21：{pmenu NAME} 围栏内容弹出式选单（共享 VIEW 引擎） ==========
@@ -2686,13 +2708,32 @@
   function gpParseEnumToken(token) {
     const s = String(token == null ? '' : token);
     const items = [];
-    const re = /\b(TERM|NAME)\s*=\s*(?:"([^"]*)"|'([^']*)'|“([^”]*)”|‘([^’]*)’|([^,\s}]+))/gi;
+    // 🆕 2026-12-09：项目头字扩到 STICKY/SCHEDULE（与 {locate STICKY} 同口径，后面可接 DATE= / LINE=）。
+    const re = /\b(TERM|NAME|STICKY|SCHEDULE)\s*=\s*(?:"([^"]*)"|'([^']*)'|“([^”]*)”|‘([^’]*)’|([^,\s}]+))/gi;
+    const hits = [];
     let m;
     while ((m = re.exec(s)) !== null) {
       const raw = [m[2], m[3], m[4], m[5], m[6]].find((x) => x != null);
       const nm = String(raw == null ? '' : raw).trim();
-      if (nm) items.push({ kind: m[1].toUpperCase(), name: nm });
+      if (nm) hits.push({ kind: m[1].toUpperCase(), name: nm, index: m.index, end: re.lastIndex });
     }
+    const tailRead = (tail, key) => {
+      const mm = String(tail || '').match(new RegExp('(?:^|[\\s,])' + key + '\\s*=\\s*(?:"([^"]*)"|\'([^\']*)\'|([^\\s,}]+))', 'i'));
+      if (!mm) return '';
+      return String([mm[1], mm[2], mm[3]].find((x) => x != null) || '').trim();
+    };
+    hits.forEach((h, i) => {
+      const item = { kind: h.kind, name: h.name };
+      if (h.kind === 'STICKY' || h.kind === 'SCHEDULE') {
+        // ★ 只在这一项到「下一项头字」之间找 DATE/LINE；⛔不可用整份 token（会把下一项的 DATE 抢走）。
+        const tail = s.slice(h.end, i + 1 < hits.length ? hits[i + 1].index : s.length);
+        const date = tailRead(tail, 'DATE');
+        const line = tailRead(tail, 'LINE') || tailRead(tail, 'ROW');
+        if (date) item.date = date;
+        if (/^\d+$/.test(line)) item.line = parseInt(line, 10);
+      }
+      items.push(item);
+    });
     const read = (key) => {
       const mm = s.match(new RegExp('(?:^|[\\s,])' + key + '\\s*=\\s*(?:"([^"]*)"|\'([^\']*)\'|([^\\s,}]+))', 'i'));
       if (!mm) return '';
@@ -2729,9 +2770,26 @@
       });
     });
     const esc = (s) => (D && typeof D.esc === 'function') ? D.esc(s) : String(s == null ? '' : s);
+    // 🆕 2026-12-09：STICKY/SCHEDULE 项目走日程数据源（与 {list SCHEDULE} 同一份），内容＝该日程备注。
+    const schedRows = gpCollectScheduleList(D);
+    const gpEvents = (D && Array.isArray(D.gpEvents)) ? D.gpEvents : [];
     return list.map((spec) => {
       const kind = String(spec.kind || 'NAME').toUpperCase();
       const name = String(spec.name || '').trim();
+      if (kind === 'STICKY' || kind === 'SCHEDULE') {
+        const date = String(spec.date || '').trim();
+        const row = schedRows.find((r) => String(r.title || '').toLowerCase() === name.toLowerCase() &&
+          (!date || String(r.date || '') === date));
+        const ev = row ? gpEvents.find((x) => x && String(x.uid || '') === String(row.uid)) : null;
+        const found = !!row;
+        const notes = ev ? String(ev.notes || '') : '';
+        const body = found
+          ? (notes || ('日程「' + name + '」· ' + row.date + '（没有备注内容）'))
+          : '找不到日程「' + esc(name) + '」' + (date ? '（DATE=' + esc(date) + '）' : '') + '对应的内容。';
+        return { kind: kind, name: name, date: date || (row ? String(row.date || '') : ''),
+          line: Math.max(1, parseInt(spec.line, 10) || 1), uid: row ? String(row.uid) : '',
+          body: body, hasFence: false, found: found, hasNav: found };
+      }
       const hit = (maps[kind] || maps.NAME).get(name.toLowerCase());
       const found = !!hit;
       const hasFence = !!(hit && hit.hasFence);
@@ -2744,15 +2802,21 @@
   function gpEnumBodyHtml(items, layout, action, D) {
     const arr = Array.isArray(items) ? items : [];
     const esc = (s) => (D && typeof D.esc === 'function') ? D.esc(s) : String(s == null ? '' : s);
+    // 🆕 2026-12-09：日程项目（STICKY/SCHEDULE）前缀用日程徽标 📅，⛔不带花刮号 { } 徽标。
+    const isSched = (it) => it && (it.kind === 'STICKY' || it.kind === 'SCHEDULE');
     const attr = (it) => {
       const html = gpRenderGpBodyHtml(it.body, D);
       const nav = it.hasNav ? ' data-nav-name="' + esc(it.name) + '"' : '';
+      const sched = isSched(it)
+        ? ' data-nav-date="' + esc(it.date || '') + '" data-nav-line="' + (it.line || 1) + '"' : '';
       return ' data-content="' + esc(html) + '" data-item-name="' + esc(it.name) + '"' +
-        ' data-nav-kind="' + esc(it.kind) + '"' + nav;
+        ' data-nav-kind="' + esc(it.kind) + '"' + nav + sched;
     };
-    const label = (it) => (it.kind === 'TERM' ? '\u{1F4D6} ' : '') + '{ } ' + esc(it.name);
+    const label = (it) => isSched(it) ? '\u{1F4C5} ' + esc(it.name)
+      : (it.kind === 'TERM' ? '\u{1F4D6} ' : '') + '{ } ' + esc(it.name);
     // chip 沿用正文胶囊惯例：TERM 加 📖，名称徽标统一 .gp-brace-mark 输出 { }（option 内不能放标签，用纯文字版）。
-    const chipLabel = (it) => (it.kind === 'TERM' ? '\u{1F4D6} ' : '') + '<span class="gp-brace-mark">{ }</span>' + esc(it.name);
+    const chipLabel = (it) => isSched(it) ? '\u{1F4C5} ' + esc(it.name)
+      : (it.kind === 'TERM' ? '\u{1F4D6} ' : '') + '<span class="gp-brace-mark">{ }</span>' + esc(it.name);
     // 隐藏的「定位」按钮恒输出：横式 chips 也要有，否则 action=jump 时 gpEnumJump 找不到按钮直接 return。
     const navBtn = '<button type="button" class="gp-pmenu-nav-btn gp-enum-nav-btn" hidden title="跳转到该内容位置">定位</button>';
     let menu;
@@ -2768,6 +2832,51 @@
     const content = action === 'show'
       ? '<div class="gp-pmenu-content">选择上方菜单项目以显示内容</div>' : '';
     return menu + content;
+  }
+  // 🆕 2026-12-09：抽屉里的「枚举项目编辑器」——类型＋名称（带下拉）＋日期＋行号，可加入／可删除。
+  //   ⛔新增列的控件一律不带 data-gp-temp-param（便利贴 noteGpParamWrite 会把它写进主进程缓存）。
+  //   真值只存在 data-gp-enum-items（组字与保存设定都读它）。
+  function gpEnumItemsEditorHtml(specs, D) {
+    const esc = (s) => (D && typeof D.esc === 'function') ? D.esc(s)
+      : String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const arr = Array.isArray(specs) ? specs : [];
+    const kindLabel = (k) => k === 'TERM' ? '\u{1F4D6} 术语' : (k === 'NAME' ? '{ } 围栏名称' : '\u{1F4C5} 日程');
+    const rows = arr.map((it, i) => {
+      const k = String((it && it.kind) || 'NAME').toUpperCase();
+      const sched = k === 'STICKY' || k === 'SCHEDULE';
+      return '<li class="gp-enum-item-row" data-gp-enum-idx="' + i + '">' +
+        '<span class="gp-enum-item-kind">' + esc(kindLabel(k)) + '</span>' +
+        '<span class="gp-enum-item-name">' + esc(String((it && it.name) || '')) + '</span>' +
+        (sched ? '<span class="gp-enum-item-meta">' + esc(String((it && it.date) || '（未填日期）')) +
+          ' · 行 ' + (parseInt(it && it.line, 10) || 1) + '</span>' : '') +
+        '<button type="button" class="gp-enum-item-del" data-gp-enum-del="' + i + '" title="删除此项目">\u2715</button></li>';
+    }).join('');
+    return '<div class="gp-enum-items-editor" data-gp-enum-editor="1">' +
+      '<ul class="gp-enum-item-list">' + (rows || '<li class="gp-enum-item-empty">（还没有项目：在下方选「类型＋名称」后按「加入」）</li>') + '</ul>' +
+      '<div class="gp-enum-item-add">' +
+        '<select class="gp-enum-add-kind" aria-label="项目类型">' +
+          '<option value="TERM">\u{1F4D6} 术语</option><option value="NAME">{ } 名称</option>' +
+          '<option value="STICKY">\u{1F4C5} STICKY</option><option value="SCHEDULE">\u{1F4C5} SCHEDULE</option></select>' +
+        '<span class="gp-return-name-field"><input type="text" class="gp-enum-add-name" placeholder="名称（点 ▼ 或双击从清单挑）" spellcheck="false" autocomplete="off">' +
+        '<button type="button" class="gp-return-name-caret" title="点此或双击输入框，列出可选名称">\u25BC</button></span>' +
+        '<input type="text" class="gp-enum-add-date" placeholder="（日程项目才用）" spellcheck="false" autocomplete="off" disabled>' +
+        '<input type="number" class="gp-enum-add-line" min="1" step="1" value="1" aria-label="行号" disabled>' +
+        '<button type="button" class="gp-enum-add-btn">\uFF0B 加入</button>' +
+      '</div></div>';
+  }
+  // 名称下拉候选：便利贴窗经 window.gpEnumNameCandidatesHook 提供（IPC sticky-note-order）；
+  //   主窗由 tl 的同名委托处理（见 gpGpEnumInstall 的让位守卫），这里拿不到就回空数组。
+  function gpEnumNameCandidates(kind, partial) {
+    const W = typeof window !== 'undefined' ? window : {};
+    if (typeof W.gpEnumNameCandidatesHook !== 'function') return [];
+    try { return W.gpEnumNameCandidatesHook(kind, partial) || []; } catch (_) { return []; }
+  }
+  function gpShowEnumNamePicks(panel, nameInput, dateInput, kind, cands) {
+    const W = typeof window !== 'undefined' ? window : {};
+    if (typeof W.gpShowEnumNamePicksHook === 'function') {
+      try { W.gpShowEnumNamePicksHook(panel, nameInput, dateInput, kind, cands); return true; } catch (_) { return false; }
+    }
+    return false;
   }
   function gpGpEnumBoxHtml(parsed, items, directive, showDirective, folded, D, srcLine) {
     const esc = (s) => (D && typeof D.esc === 'function') ? D.esc(s) : String(s == null ? '' : s);
@@ -2786,7 +2895,9 @@
       '<label class="gp-temp-name"><span>点选</span><select data-gp-temp-param="action"><option value="show"' + (action === 'show' ? ' selected' : '') + '>输出结果</option><option value="jump"' + (action === 'jump' ? ' selected' : '') + '>跳转定位</option></select></label>' +
       gpTempToggle(D, 'showDirective', '显示指令', showDir, '临时切换 showDirective') +
       gpTempToggle(D, 'folded', '折叠', !!folded, '临时切换 folded（与折叠箭头同步）') +
-      '<span class="gp-list-filter-count">' + ((items || []).length) + '/' + ((items || []).length) + '</span></div>';
+      '<span class="gp-list-filter-count">' + ((items || []).length) + '/' + ((items || []).length) + '</span></div>' +
+      // 🆕 2026-12-09：枚举项目编辑器（可加入／删除；名称下拉按类型分池，日程项点选连日期一起带入）。
+      gpEnumItemsEditorHtml((parsed && parsed.items) || [], D);
     return '<fieldset class="gp-include-box gp-pmenu-box gp-enum-box" data-gp-enum="1" data-gp-enum-layout="' + esc(layout) +
       '" data-gp-enum-action="' + esc(action) + '" data-gp-enum-items="' + spec + '"' +
       (Number.isFinite(+srcLine) ? ' data-gp-src-line="' + (+srcLine) + '"' : '') + '>' + legend + dirHtml +
@@ -2814,24 +2925,35 @@
     const nodes = box.querySelectorAll('.gp-enum-chip, .gp-enum-select option[value]:not([value=""])') || [];
     return Array.prototype.map.call(nodes, (el) => {
       const name = String(el.getAttribute && el.getAttribute('data-item-name') || '');
-      return {
+      const date = String(el.getAttribute && el.getAttribute('data-nav-date') || '');
+      const line = parseInt(el.getAttribute && el.getAttribute('data-nav-line'), 10) || 0;
+      const it = {
         kind: String(el.getAttribute && el.getAttribute('data-nav-kind') || 'NAME').toUpperCase(),
         name: name,
         html: String(el.getAttribute && el.getAttribute('data-content') || ''),
         hasNav: !!(el.getAttribute && el.getAttribute('data-nav-name'))
       };
+      // 🆕 2026-12-09：日程项目的 DATE/LINE 也要从 DOM 读回，否则横直互换后定位三栏会丢。
+      if (date) it.date = date;
+      if (line) it.line = line;
+      return it;
     }).filter((it) => !!it.name);
   }
   function gpEnumBodyHtmlFromRendered(items, layout, action) {
     const arr = Array.isArray(items) ? items : [];
     const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const isSched = (it) => it && (it.kind === 'STICKY' || it.kind === 'SCHEDULE');
     const attr = (it) => {
       const nav = it.hasNav ? ' data-nav-name="' + esc(it.name) + '"' : '';
+      const sched = isSched(it)
+        ? ' data-nav-date="' + esc(it.date || '') + '" data-nav-line="' + (it.line || 1) + '"' : '';
       return ' data-content="' + esc(it.html) + '" data-item-name="' + esc(it.name) + '"' +
-        ' data-nav-kind="' + esc(it.kind) + '"' + nav;
+        ' data-nav-kind="' + esc(it.kind) + '"' + nav + sched;
     };
-    const label = (it) => (it.kind === 'TERM' ? '\u{1F4D6} ' : '') + '{ } ' + esc(it.name);
-    const chipLabel = (it) => (it.kind === 'TERM' ? '\u{1F4D6} ' : '') + '<span class="gp-brace-mark">{ }</span>' + esc(it.name);
+    const label = (it) => isSched(it) ? '\u{1F4C5} ' + esc(it.name)
+      : (it.kind === 'TERM' ? '\u{1F4D6} ' : '') + '{ } ' + esc(it.name);
+    const chipLabel = (it) => isSched(it) ? '\u{1F4C5} ' + esc(it.name)
+      : (it.kind === 'TERM' ? '\u{1F4D6} ' : '') + '<span class="gp-brace-mark">{ }</span>' + esc(it.name);
     const navBtn = '<button type="button" class="gp-pmenu-nav-btn gp-enum-nav-btn" hidden title="跳转到该内容位置">定位</button>';
     let menu;
     if (layout === 'horizontal') {
@@ -2847,17 +2969,57 @@
       ? '<div class="gp-pmenu-content">选择上方菜单项目以显示内容</div>' : '';
     return menu + content;
   }
+  // 🆕 2026-12-09：便利贴窗（D-free）加入/删除项目后的合并——已渲染的项目沿用旧 DOM 的内容，
+  //   新加入的项目没有已渲染内容（D 为 null 无法就地解析）→ 给占位，按「保存设定」写回原文后由主窗重绘。
+  function gpEnumItemsMergeRendered(box, specs) {
+    const rendered = gpEnumItemsFromRenderedDom(box);
+    const exact = new Map(), loose = new Map();
+    rendered.forEach((it) => {
+      const k = String(it.kind || '').toUpperCase();
+      const n = String(it.name || '').trim().toLowerCase();
+      const ek = k + '\u0000' + n + '\u0000' + String(it.date || '');
+      if (!exact.has(ek)) exact.set(ek, it);
+      const lk = k + '\u0000' + n;
+      if (!loose.has(lk)) loose.set(lk, it);
+    });
+    const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    return (Array.isArray(specs) ? specs : []).map((spec) => {
+      const kind = String((spec && spec.kind) || 'NAME').toUpperCase();
+      const name = String((spec && spec.name) || '').trim();
+      const date = String((spec && spec.date) || '').trim();
+      const line = parseInt(spec && spec.line, 10) || 0;
+      const hit = exact.get(kind + '\u0000' + name.toLowerCase() + '\u0000' + date) ||
+        (!date ? loose.get(kind + '\u0000' + name.toLowerCase()) : null);
+      const out = hit ? Object.assign({}, hit, { kind: kind, name: name })
+        : { kind: kind, name: name, hasNav: false,
+            html: '<div class="gp-include-missing">新加入的项目「' + esc(name) +
+              '」尚未渲染：按「保存设定」写回原文后由主窗重绘内容。</div>' };
+      if (date) out.date = date;
+      if (line) out.line = line;
+      return out;
+    });
+  }
   function gpGpEnumRerender(box, parsed, D) {
     if (!box) return;
     const layout = (parsed && parsed.layout) || 'vertical';
     const action = (parsed && parsed.action) || 'show';
     const hasD = !!(D && typeof D.markdown === 'function' && typeof D.inline === 'function');
+    // 🆕 2026-12-09：项目真值也要跟着写回（加入/删除/原文初始化都靠它组字与保存设定）。
+    let specs = null;
+    if (parsed && Array.isArray(parsed.items)) {
+      specs = parsed.items;
+      box.setAttribute('data-gp-enum-items', JSON.stringify(specs));
+    } else {
+      try { specs = JSON.parse(String(box.getAttribute('data-gp-enum-items') || '[]')); } catch (_) { specs = []; }
+    }
     // ⛔ 必须先从旧 DOM 读回项目，再覆写 body.innerHTML，否则横式 chips 会被先删掉。
-    const items = hasD ? gpBuildEnumItems(parsed, D) : gpEnumItemsFromRenderedDom(box);
+    const items = hasD ? gpBuildEnumItems(parsed, D) : gpEnumItemsMergeRendered(box, specs);
     box.setAttribute('data-gp-enum-layout', layout);
     box.setAttribute('data-gp-enum-action', action);
     const body = box.querySelector ? box.querySelector('.gp-include-body') : null;
     if (body) body.innerHTML = hasD ? gpEnumBodyHtml(items, layout, action, D) : gpEnumBodyHtmlFromRendered(items, layout, action);
+    const editor = box.querySelector ? box.querySelector('.gp-enum-items-editor') : null;
+    if (editor && editor.outerHTML !== undefined) editor.outerHTML = gpEnumItemsEditorHtml(specs, D);
     const cnt = box.querySelector ? box.querySelector('.gp-list-filter-count') : null;
     if (cnt) cnt.textContent = items.length + '/' + items.length;
     const total = box.querySelector ? box.querySelector('.gp-name-list-total') : null;
@@ -2867,6 +3029,8 @@
   function gpEnumJump(box, kind, name) {
     if (!name) return;
     const k = String(kind || 'NAME').toUpperCase();
+    // 🆕 2026-12-09：日程项的「定位」钮已带 gp-locate-go，交由既有 {locate} 委托处理，⛔不在此另跳。
+    if (k === 'STICKY' || k === 'SCHEDULE') return;
     const W = typeof window !== 'undefined' ? window : {};
     // 主窗：直接走桌面跳转核心（calendar-editor.js 暴露到 window）。
     if (typeof W.tlGpReturnPrepare === 'function' && typeof W.tlJumpToGpTerm === 'function') {
@@ -2885,6 +3049,119 @@
     navBtn.hidden = true;
   }
   function gpGpEnumInstall() {
+    // 🆕 2026-12-09：抽屉「枚举项目编辑器」的加入／删除／名称下拉委托（便利贴窗 D-free 路径）。
+    //   ★ 主窗由 calendar-editor.js 的 tl 委托处理（window.__tlEnumEditBound），这里必须在事件当下让位，
+    //     ⛔不可只靠「谁先绑」——两边的 document click 都会跑，重复删除会一次砍掉两项。
+    if (typeof window !== 'undefined' && !window.__gpEnumEditBound) {
+      window.__gpEnumEditBound = true;
+      const yielded = () => (typeof window !== 'undefined' && !!window.__tlEnumEditBound);
+      const readSpecs = (box) => {
+        let specs = [];
+        try { specs = JSON.parse(String(box.getAttribute('data-gp-enum-items') || '[]')); } catch (_) { specs = []; }
+        return Array.isArray(specs) ? specs : [];
+      };
+      const commit = (box, specs) => {
+        box.setAttribute('data-gp-enum-items', JSON.stringify(specs));
+        gpEnumRerenderAdapt(box, {
+          items: specs,
+          layout: String(box.getAttribute('data-gp-enum-layout') || 'vertical'),
+          action: String(box.getAttribute('data-gp-enum-action') || 'show')
+        });
+      };
+      const toast = (msg, bad) => {
+        const W = typeof window !== 'undefined' ? window : {};
+        if (typeof W.gpEnumToastHook === 'function') { try { W.gpEnumToastHook(msg, bad); } catch (_) { /* 提示失败不影响操作 */ } }
+      };
+      const syncKind = (sel) => {
+        const wrap = sel.closest ? sel.closest('.gp-enum-item-add') : null;
+        if (!wrap) return;
+        const k = String(sel.value || 'TERM').toUpperCase();
+        const sched = k === 'STICKY' || k === 'SCHEDULE';
+        const dateEl = wrap.querySelector('.gp-enum-add-date');
+        const lineEl = wrap.querySelector('.gp-enum-add-line');
+        if (dateEl) { dateEl.disabled = !sched; dateEl.placeholder = sched ? 'YYYY-MM-DD' : '（日程项目才用）'; }
+        if (lineEl) lineEl.disabled = !sched;
+        const field = wrap.querySelector('.gp-return-name-field');
+        const old = field && field.querySelector('.gp-return-name-picks');
+        if (old && old.parentNode) old.parentNode.removeChild(old);
+      };
+      const openPicks = async (wrap) => {
+        const sel = wrap.querySelector('.gp-enum-add-kind');
+        const nameEl = wrap.querySelector('.gp-enum-add-name');
+        const dateEl = wrap.querySelector('.gp-enum-add-date');
+        const field = wrap.querySelector('.gp-return-name-field');
+        if (!sel || !nameEl || !field) return;
+        const k = String(sel.value || 'TERM').toUpperCase();
+        const cands = await gpEnumNameCandidates(k, nameEl.value);
+        if (!Array.isArray(cands) || !cands.length) {
+          toast('找不到符合的' + (k === 'TERM' ? '术语' : (k === 'NAME' ? '围栏名称' : '日程名称')), true);
+          return;
+        }
+        if (!gpShowEnumNamePicks(field, nameEl, dateEl, k, cands)) toast('此窗口没有可用的候选清单', true);
+      };
+      document.addEventListener('click', (e) => {
+        if (yielded()) return;
+        const t = e.target && e.target.closest ? e.target : null;
+        if (!t) return;
+        const box = t.closest('.gp-enum-box');
+        if (!box) return;
+        const del = t.closest('.gp-enum-item-del');
+        if (del) {
+          e.preventDefault(); e.stopPropagation();
+          const idx = parseInt(del.getAttribute('data-gp-enum-del'), 10);
+          const specs = readSpecs(box);
+          if (Number.isInteger(idx) && idx >= 0 && idx < specs.length) {
+            specs.splice(idx, 1);
+            commit(box, specs);
+          }
+          return;
+        }
+        const addBtn = t.closest('.gp-enum-add-btn');
+        if (addBtn) {
+          e.preventDefault(); e.stopPropagation();
+          const wrap = addBtn.closest('.gp-enum-item-add');
+          if (!wrap) return;
+          const sel = wrap.querySelector('.gp-enum-add-kind');
+          const nameEl = wrap.querySelector('.gp-enum-add-name');
+          const dateEl = wrap.querySelector('.gp-enum-add-date');
+          const lineEl = wrap.querySelector('.gp-enum-add-line');
+          const k = String((sel && sel.value) || 'TERM').toUpperCase();
+          const name = String((nameEl && nameEl.value) || '').trim();
+          if (!name) { toast('请先填名称（或从 ▼ 清单挑一个）', true); if (nameEl) nameEl.focus(); return; }
+          const sched = k === 'STICKY' || k === 'SCHEDULE';
+          const date = String((dateEl && dateEl.value) || '').trim();
+          if (sched && !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+            toast('日程项目的日期请填 YYYY-MM-DD（从 ▼ 清单挑会自动带入）', true);
+            if (dateEl) dateEl.focus();
+            return;
+          }
+          const it = { kind: k, name: name };
+          if (sched) { it.date = date; it.line = Math.max(1, parseInt(lineEl && lineEl.value, 10) || 1); }
+          const specs = readSpecs(box);
+          specs.push(it);
+          commit(box, specs);   // 重绘会连新增列一起重建＝自动清空输入
+          return;
+        }
+        const caret = t.closest('.gp-enum-item-add .gp-return-name-caret');
+        if (caret) {
+          e.preventDefault(); e.stopPropagation();
+          const wrap = caret.closest('.gp-enum-item-add');
+          if (wrap) openPicks(wrap);
+        }
+      });
+      document.addEventListener('change', (e) => {
+        if (yielded()) return;
+        const sel = e.target && e.target.classList && e.target.classList.contains('gp-enum-add-kind') ? e.target : null;
+        if (sel) syncKind(sel);
+      });
+      document.addEventListener('dblclick', (e) => {
+        if (yielded()) return;
+        const t = e.target && e.target.classList && e.target.classList.contains('gp-enum-add-name') ? e.target : null;
+        if (!t) return;
+        const wrap = t.closest ? t.closest('.gp-enum-item-add') : null;
+        if (wrap) openPicks(wrap);
+      });
+    }
     if (typeof window !== 'undefined' && window.__gpEnumBound) return;
     if (typeof window !== 'undefined') window.__gpEnumBound = true;
     if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
@@ -2893,15 +3170,35 @@
       const action = String(box.getAttribute('data-gp-enum-action') || 'show');
       const name = String(ref.getAttribute('data-nav-name') || '').trim();
       const kind = String(ref.getAttribute('data-nav-kind') || 'NAME');
+      const sched = kind === 'STICKY' || kind === 'SCHEDULE';
+      const navBtn = box.querySelector ? box.querySelector('.gp-enum-nav-btn') : null;
+      // 🆕 2026-12-09：日程项把 {locate} 三栏写进「定位」钮，点它即走既有定位链（便利贴窗走 IPC）。
+      if (navBtn) {
+        if (sched && name) {
+          navBtn.classList.add('gp-locate-go');
+          navBtn.setAttribute('data-gp-locate-title', name);
+          navBtn.setAttribute('data-gp-locate-date', String(ref.getAttribute('data-nav-date') || ''));
+          navBtn.setAttribute('data-gp-locate-line', String(parseInt(ref.getAttribute('data-nav-line'), 10) || 1));
+        } else {
+          navBtn.classList.remove('gp-locate-go');
+          navBtn.removeAttribute('data-gp-locate-title');
+          navBtn.removeAttribute('data-gp-locate-date');
+          navBtn.removeAttribute('data-gp-locate-line');
+        }
+      }
       if (action === 'jump') {
         // 主窗已由 calendar-editor.js 的 enum 委托处理，避免双跳。
         if (typeof window !== 'undefined' && window.__tlEnumBound) return;
-        if (name) gpEnumJump(box, kind, name);
+        if (!name) return;
+        if (sched) {
+          if (navBtn && typeof navBtn.click === 'function') navBtn.click();
+          return;
+        }
+        gpEnumJump(box, kind, name);
         return;
       }
       const out = box.querySelector ? box.querySelector('.gp-pmenu-content') : null;
       if (out) out.innerHTML = String(ref.getAttribute('data-content') || '选择上方菜单项目以显示内容');
-      const navBtn = box.querySelector ? box.querySelector('.gp-enum-nav-btn') : null;
       if (navBtn) {
         navBtn.hidden = !name;
         navBtn.setAttribute('data-gp-pmenu-kind', kind);

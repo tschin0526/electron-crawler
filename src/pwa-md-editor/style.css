@@ -938,6 +938,30 @@ body {
 .gp-param-drawer-confirm:hover { background: var(--gp-hover, rgba(127,127,127,.28)); }
 .gp-param-drawer-close { border: 0; background: transparent; color: inherit; cursor: pointer; font-size: 1.1em; line-height: 1; padding: 0 .15em; }
 .gp-param-drawer-body .gp-temp-param-bar, .gp-param-drawer-body .gp-list-filter-bar, .gp-param-drawer-body .gp-pmenu-filter-bar { margin-bottom: 0; }
+/* 🆕 2026-12-09：{enum} 抽屉「枚举项目编辑器」——类型＋名称（带下拉）＋日期＋行号，可加入／可删除 */
+.gp-enum-box .gp-param-drawer-panel { min-width: 19em; max-width: 30em; }
+.gp-enum-items-editor { display: flex; flex-direction: column; gap: .35em; margin-top: .45em; padding: .4em; border: 1px dashed var(--gp-border, rgba(212,175,55,.55)); border-radius: 7px; }
+.gp-enum-item-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .2em; max-height: 11em; overflow-y: auto; }
+/* 清单列：类型 + 名称同一行，日期·行号掉到第二行（名称因此拿到整行宽度） */
+.gp-enum-item-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 1px .35em; align-items: center; padding: .18em .35em; border: 1px solid rgba(212,175,55,.45); border-radius: 5px; background: rgba(212,175,55,.08); }
+.gp-enum-item-empty { padding: .15em .2em; font-size: .8em; opacity: .7; }
+.gp-enum-item-kind { grid-column: 1; grid-row: 1; font-size: .78em; color: #9a7b12; white-space: nowrap; }
+.gp-enum-item-name { grid-column: 2; grid-row: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .9em; }
+.gp-enum-item-meta { grid-column: 1 / span 2; grid-row: 2; font-size: .78em; color: #9a7b12; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.gp-enum-item-del { grid-column: 3; grid-row: 1 / span 2; align-self: center; width: 1.4em; height: 1.4em; padding: 0; border: 1px solid rgba(220,38,38,.45); border-radius: 4px; background: rgba(220,38,38,.08); color: #b91c1c; font-size: .78em; line-height: 1; cursor: pointer; }
+.gp-enum-item-del:hover { background: rgba(220,38,38,.22); }
+/* 新增列两行网格：① 类型 + 名称（占两栏） ② 日期 + 行号 + 加入 */
+.gp-enum-item-add { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; grid-template-areas: "name name name name" "kind date line add"; gap: .25em .3em; align-items: center; }
+.gp-enum-item-add > select { grid-area: kind; max-width: 100%; font-size: .82em; }
+.gp-enum-item-add .gp-return-name-field { grid-area: name; position: relative; display: flex; min-width: 0; }
+.gp-enum-item-add .gp-return-name-field > input { width: 100%; padding-right: 26px !important; font-size: .85em; }
+.gp-enum-item-add .gp-return-name-field > .gp-return-name-picks { position: absolute; left: 0; top: 100%; width: 100%; min-width: 20em; z-index: 30; max-height: 12em; overflow-y: auto; margin-top: 2px; }
+.gp-enum-item-add .gp-enum-add-date { grid-area: date; min-width: 0; width: 100%; font-size: .85em; }
+.gp-enum-item-add .gp-enum-add-line { grid-area: line; width: 3.6em; font-size: .85em; }
+.gp-enum-item-add .gp-enum-add-btn { grid-area: add; padding: .2em .6em; border: 1px solid #D4AF37; border-radius: 6px; background: rgba(212,175,55,.16); color: #9a7b12; font: inherit; font-size: .85em; cursor: pointer; white-space: nowrap; }
+.gp-enum-item-add .gp-enum-add-btn:hover { background: rgba(212,175,55,.34); }
+.gp-enum-item-add input:disabled { opacity: .45; cursor: not-allowed; }
+.nm-enum-hidden { display: none !important; }
 .gp-include-label-text[hidden], .gp-include-directive[hidden], .gp-exec-directive[hidden],
 .gp-name-list-count[hidden], .gp-name-list-total[hidden] { display: none; }
 /* 🆕 2026-11-18：{NAME=X} 围栏名称引用胶囊（与桌面同款）——金色圆角标签。 */
@@ -952,7 +976,8 @@ body {
 .gp-schedule-list-box .gp-schedule-list > li { display: flex; align-items: baseline; gap: .15em; width: 100%; max-width: 100%; }
 .gp-schedule-list-box .gp-schedule-list > li[hidden] { display: none; }
 .gp-schedule-seq { flex: 0 0 1.8em; text-align: right; font-weight: 600; color: var(--ev-muted, #888); }
-.gp-schedule-ref { border: 0; padding: 0; background: transparent; color: var(--ev-primary, #2563eb); text-align: left; text-decoration: underline; cursor: pointer; font: inherit; }
+/* 🆕 2026-12-09：日程清单内容字号与 {list NAME} 结果内容（.gp-name-ref 的 .85em）一致。 */
+.gp-schedule-ref { border: 0; padding: 0; background: transparent; color: var(--ev-primary, #2563eb); text-align: left; text-decoration: underline; cursor: pointer; font: inherit; font-size: .85em; }
 .gp-schedule-ref:hover { filter: brightness(1.12); }
 .gp-schedule-label { color: inherit; }
 .gp-schedule-sticky { margin-left: .35em; color: var(--ev-muted, #777); font-size: .85em; white-space: nowrap; }
@@ -2633,6 +2658,32 @@ table.md-tg-table { width: 100%; border-collapse: collapse; }
 #tlMkBox .nm-schedule-days { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; }
 #tlMkBox .nm-schedule-days label { display: flex; align-items: center; gap: 4px; font-size: 11px; }
 #tlMkBox .nm-schedule-days input { width: 16px; height: 16px; margin: 0; accent-color: var(--gold); }
+/* 🆕 2026-12-09：{enum} 选单式项目编辑器（类型＋名称下拉＋日期＋行号，可加入／可删除）
+   ★ 2026-12-09 布局修正：label 移到项目上方（省掉左边 74px 栏）、清单名称独占一行、
+     新增列改成两行网格 —— 名称输入与下拉候选窗都要拿到整行宽度，⛔不可再被挤成一个字。 */
+#tlMkBox .nm-row.nm-row-stack { grid-template-columns: minmax(0, 1fr); }
+#tlMkBox .nm-row.nm-row-stack > .nm-label { margin-bottom: 1px; }
+#tlMkBox .nm-row.nm-row-stack > .nm-ctl { width: 100%; }
+#tlMkBox .nm-row.nm-row-stack > .nm-ref { grid-column: 1; }
+#tlMkBox .nm-enum-items { display: flex; flex: 1 1 auto; flex-direction: column; gap: 5px; min-width: 0; width: 100%; }
+#tlMkBox .nm-enum-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; max-height: 168px; overflow-y: auto; }
+#tlMkBox .nm-enum-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 1px 6px; align-items: center; padding: 3px 6px; border: 1px solid rgba(212,175,55,.45); border-radius: 5px; background: rgba(212,175,55,.08); }
+#tlMkBox .nm-enum-empty { padding: 4px 6px; font-size: 11px; opacity: .7; }
+#tlMkBox .nm-enum-kind { grid-column: 1; grid-row: 1; font-size: 10.5px; color: #9a7b12; white-space: nowrap; }
+#tlMkBox .nm-enum-name { grid-column: 2; grid-row: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+#tlMkBox .nm-enum-meta { grid-column: 1 / span 2; grid-row: 2; font-size: 10.5px; color: #9a7b12; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#tlMkBox .nm-enum-del { grid-column: 3; grid-row: 1 / span 2; align-self: center; width: 20px; height: 20px; padding: 0; border: 1px solid rgba(220,38,38,.45); border-radius: 4px; background: rgba(220,38,38,.08); color: #b91c1c; font-size: 10px; line-height: 1; cursor: pointer; }
+#tlMkBox .nm-enum-del:hover { background: rgba(220,38,38,.22); }
+#tlMkBox .nm-enum-add { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; grid-template-areas: "name name name name" "kind date line add"; gap: 4px 5px; align-items: center; padding: 5px; border: 1px dashed rgba(212,175,55,.6); border-radius: 6px; }
+#tlMkBox .nm-enum-add > select { grid-area: kind; }
+#tlMkBox .nm-enum-add .nm-enum-name-field { grid-area: name; position: relative; display: flex; min-width: 0; }
+#tlMkBox .nm-enum-add .nm-enum-name-field > input { width: 100%; padding-right: 26px !important; }
+#tlMkBox .nm-enum-add .nm-enum-name-field > .gp-return-name-picks { position: absolute; left: 0; top: 100%; width: 100%; min-width: 20em; z-index: 3; max-height: 190px; overflow-y: auto; margin-top: 2px; }
+#tlMkBox .nm-enum-add .nm-enum-date { grid-area: date; min-width: 0; width: 100%; }
+#tlMkBox .nm-enum-add .nm-enum-line { grid-area: line; width: 52px; }
+#tlMkBox .nm-enum-add .nm-enum-add-btn { grid-area: add; padding: 4px 8px; border: 1px solid #D4AF37; border-radius: 6px; background: rgba(212,175,55,.16); color: #9a7b12; font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; }
+#tlMkBox .nm-enum-add .nm-enum-add-btn:hover { background: rgba(212,175,55,.34); }
+#tlMkBox .nm-enum-add input:disabled { opacity: .45; cursor: not-allowed; }
 #tlMkBox .nm-preview { margin-top: 8px; padding: 8px; border: 1px dashed var(--gold); border-radius: 8px; background: var(--bg); font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 #tlMkBox .nm-preview.is-error { color: #ef4444; font-family: inherit; }
 @media (max-width: 600px) {
