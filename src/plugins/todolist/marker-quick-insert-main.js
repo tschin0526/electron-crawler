@@ -112,7 +112,7 @@ function tlMkParseEnumTokenText(token) {
   const av = read('action').toLowerCase();
   return {
     itemsText: items.map((it) => tlMkEnumItemLine(it)).join('\n'),
-    layout: (lv === 'horizontal' || lv === 'h') ? 'horizontal' : 'vertical',
+    layout: (lv === 'menu') ? 'menu' : ((lv === 'horizontal' || lv === 'h') ? 'horizontal' : 'vertical'),
     action: (av === 'jump' || av === 'locate') ? 'jump' : 'show',
     showDirective: bool('showDirective', true), folded: bool('folded', false)
   };
@@ -898,7 +898,7 @@ const TL_MK_DEFS = [
       { key: 'items', label: '枚举项目', type: 'enum-items', required: true, rows: 5,
         placeholder: 'TERM=便利贴\nNAME=如何使用花刮号指令\nSTICKY=今日编程 DATE=2026-12-08 LINE=1\n（裸写等同 TERM；也认 [[术语]]）' },
       { key: 'layout', label: '排版', type: 'select', def: 'vertical',
-        options: [['vertical', '直式菜单'], ['horizontal', '横式菜单']] },
+        options: [['vertical', '直式菜单'], ['horizontal', '横式菜单'], ['menu', '滑动菜单']] },
       { key: 'action', label: '点选动作', type: 'select', def: 'show',
         options: [['show', '显示结果'], ['jump', '跳转定位']] },
       tlMkDirectiveBoolField('showDirective', '显示指令', 'true'),

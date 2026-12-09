@@ -948,7 +948,18 @@
 //       渲染端 gpGpDrawerHydrate 判「控件≠data-gp-enum-layout」→ 整块重建菜单 → 翻页回来横式变直式且选择消失。
 //       改为只动 pmenu/enum 自己的 select；gpGpEnumRerender 另加「重建前记选中项、重建后静默回填」。
 //       共享 /vsr.js 改 → 资源查询戳刷为 enum-layout-keep-20261209，APP_VERSION/manifest 1.10.218→1.10.219。
-const CACHE_NAME = 'md-editor-lite-v407';
+// v408：{enum} 新增第三种排列 layout=menu —— 全部项目排成一行、可左右滑动（不换行），看得到画面外的项目；
+//       三端 parse/渲染/抽屉控件/快捷插字表单同步；菜单结构与横式同为 chips（选中记忆与回填全复用），
+//       定位钮留在滑动容器外。资源查询戳刷为 enum-layout-menu-20261209，APP_VERSION/manifest 1.10.219→1.10.220。
+// v409：选中的 {enum} 胶囊用粗一点的边框线描边（border-width:2px + 实色），与未选中项目区别；
+//       三端 apply 同步选中态（is-selected class + data-gp-enum-selected 双写，旧的清掉）。
+//       资源查询戳刷为 enum-chip-selected-20261209，APP_VERSION/manifest 1.10.220→1.10.221。
+// v410：滑动菜单的滚动条压住文字（macOS overlay 滚动条浮在内容上）→ 改用 ::-webkit-scrollbar 细条（height .35em）
+//       ＋底部留白；⛔移除 scrollbar-width: thin（新版 Chromium 会用它覆盖 ::-webkit-scrollbar 自定义样式）。
+//       只改 CSS → 资源查询戳刷为 enum-menu-scrollbar-20261209，APP_VERSION/manifest 1.10.221→1.10.222。
+// v411：滚动条再细（视觉约 3px）：命中区 .6em ＋ thumb 上下各 .17em 透明 border ＋ background-clip: content-box。
+//       资源查询戳刷为 enum-menu-scrollbar2-20261209，APP_VERSION/manifest 1.10.222→1.10.223。
+const CACHE_NAME = 'md-editor-lite-v411';
 const ASSETS = [
   './',
   './index.html',

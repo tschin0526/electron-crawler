@@ -25,8 +25,8 @@
     // ⚠️ 加载标记（一次性）：确认本文件已生效。若硬刷新后 DevTools Console 看不到这行 → 跑的是旧缓存脚本
     if (!window.__calEditorLoaded) {
       window.__calEditorLoaded = true;
-      window.__calEditorBuild = 'enum-select-persist-v312-20261209';
-      console.log('[calendar-editor] 已加载 — BUILD enum-select-persist-v312-20261209（{enum} 选中项本次运行内保持、重启才清）');
+      window.__calEditorBuild = 'enum-chip-selected-v314-20261209';
+      console.log('[calendar-editor] 已加载 — BUILD enum-chip-selected-v314-20261209（{enum} 选中项本次运行内保持、重启才清）');
       console.log('[calendar-editor] 滚动策略(2026-09-30-v3)：进入程式 / 切换 列表·日·月·周·年 模式 / 按「今天」/ 点选日期格 → 表身滚到今天；编辑存档 / 过滤 / 搜索 / 切范围 / < > 不自动滚动');
     }
     // 下方明细显示范围：'day'=选定日单日 / 'full'=整月（月模式）·整周（周模式）·整年（年模式）。仅内存态，不持久化。
@@ -5841,7 +5841,7 @@
       const av = read('action').toLowerCase();
       return {
         items: items,
-        layout: (lv === 'horizontal' || lv === 'h') ? 'horizontal' : 'vertical',
+        layout: (lv === 'menu') ? 'menu' : ((lv === 'horizontal' || lv === 'h') ? 'horizontal' : 'vertical'),
         action: (av === 'jump' || av === 'locate') ? 'jump' : 'show',
         showCount: bool('showCount', false),
         folded: bool('folded', false),
@@ -5910,8 +5910,8 @@
       // 隐藏的「定位」按钮恒输出（三端同口径）：横式 chips 也要有，否则 action=jump 点选无反应。
       const navBtn = '<button type="button" class="gp-pmenu-nav-btn gp-enum-nav-btn" hidden title="跳转到该内容位置">定位</button>';
       let menu;
-      if (layout === 'horizontal') {
-        menu = '<div class="gp-enum-chips">' + arr.map((it, i) =>
+      if (layout === 'horizontal' || layout === 'menu') {
+        menu = '<div class="gp-enum-chips' + (layout === 'menu' ? ' is-menu' : '') + '">' + arr.map((it, i) =>
           '<button type="button" class="gp-enum-chip' + (it.hasNav ? '' : ' is-missing') + '" data-enum-idx="' + i + '"' + attr(it) + '>' + chipLabel(it) + '</button>'
         ).join('') + '</div>' + navBtn;
       } else {
@@ -6011,7 +6011,7 @@
       const legend = '<legend class="gp-include-label">' + fold + badge + '枚举选单 <span class="gp-name-list-total">' + ((items || []).length) + '</span></legend>';
       const dirHtml = '<div class="gp-include-directive"' + (showDir ? '' : ' hidden') + '>' + tlEscapeHtml(directive || '') + '</div>' + tlGpExecDirectiveHtml(showDir);
       const filterBar = '<div class="gp-list-filter-bar">' +
-        '<label class="gp-temp-name"><span>排列</span><select data-gp-temp-param="layout"><option value="vertical"' + (layout === 'vertical' ? ' selected' : '') + '>直式</option><option value="horizontal"' + (layout === 'horizontal' ? ' selected' : '') + '>横式</option></select></label>' +
+        '<label class="gp-temp-name"><span>排列</span><select data-gp-temp-param="layout"><option value="vertical"' + (layout === 'vertical' ? ' selected' : '') + '>直式</option><option value="horizontal"' + (layout === 'horizontal' ? ' selected' : '') + '>横式</option><option value="menu"' + (layout === 'menu' ? ' selected' : '') + '>滑动菜单</option></select></label>' +
         '<label class="gp-temp-name"><span>点选</span><select data-gp-temp-param="action"><option value="show"' + (action === 'show' ? ' selected' : '') + '>输出结果</option><option value="jump"' + (action === 'jump' ? ' selected' : '') + '>跳转定位</option></select></label>' +
         tlGpTempToggle('showDirective', '显示指令', showDir, '临时切换 showDirective') +
         tlGpTempToggle('folded', '折叠', !!folded, '临时切换 folded（与折叠箭头同步）') +
@@ -6233,6 +6233,18 @@
       if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
       const apply = (box, ref, opts) => {
         if (!box || !ref) return;
+        // 🆕 2026-12-09：选中胶囊描边 —— 选中态只留在当前这一颗（class 与 data 标记双写，CSS 两者都认）。
+        try {
+          const chipsAll = box.querySelectorAll ? box.querySelectorAll('.gp-enum-chip') : [];
+          Array.prototype.forEach.call(chipsAll, (c) => {
+            if (c.classList) c.classList.remove('is-selected');
+            if (c.removeAttribute) c.removeAttribute('data-gp-enum-selected');
+          });
+          if (ref.classList && ref.classList.contains && ref.classList.contains('gp-enum-chip')) {
+            ref.classList.add('is-selected');
+            ref.setAttribute('data-gp-enum-selected', '1');
+          }
+        } catch (_) { /* 描边失败不影响内容回填 */ }
         // 🆕 2026-12-09：opts.restore=true ＝ 重绘后的「静默回填」——只补内容与定位钮，
         //   ⛔不可再触发 action=jump 的跳转（否则重绘回来会自己跳走）。
         const restore = !!(opts && opts.restore);

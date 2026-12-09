@@ -3081,7 +3081,7 @@ function calParseEnumToken(token) {
   const av = read('action').toLowerCase();
   return {
     items: items,
-    layout: (lv === 'horizontal' || lv === 'h') ? 'horizontal' : 'vertical',
+    layout: (lv === 'menu') ? 'menu' : ((lv === 'horizontal' || lv === 'h') ? 'horizontal' : 'vertical'),
     action: (av === 'jump' || av === 'locate') ? 'jump' : 'show',
     showCount: bool('showCount', false),
     folded: bool('folded', false),
@@ -3150,8 +3150,8 @@ function calEnumBodyHtml(items, layout, action) {
   // 隐藏的「定位」按钮恒输出：横式 chips 也要有，否则 action=jump 点选无反应。
   const navBtn = '<button type="button" class="gp-pmenu-nav-btn gp-enum-nav-btn" hidden title="跳转到该内容位置">定位</button>';
   let menu;
-  if (layout === 'horizontal') {
-    menu = '<div class="gp-enum-chips">' + arr.map((it, i) =>
+  if (layout === 'horizontal' || layout === 'menu') {
+    menu = '<div class="gp-enum-chips' + (layout === 'menu' ? ' is-menu' : '') + '">' + arr.map((it, i) =>
       '<button type="button" class="gp-enum-chip' + (it.hasNav ? '' : ' is-missing') + '" data-enum-idx="' + i + '"' + attr(it) + '>' + chipLabel(it) + '</button>'
     ).join('') + '</div>' + navBtn;
   } else {
@@ -3290,7 +3290,7 @@ function calGpEnumBoxHtml(parsed, items, directive, showDirective, folded, srcLi
   const legend = '<legend class="gp-include-label">' + fold + badge + '枚举选单 <span class="gp-name-list-total">' + ((items || []).length) + '</span></legend>';
   const dirHtml = '<div class="gp-include-directive"' + (showDir ? '' : ' hidden') + '>' + escapeHtml(directive || '') + '</div>' + calGpExecDirectiveHtml(showDir);
   const filterBar = '<div class="gp-list-filter-bar">' +
-    '<label class="gp-temp-name"><span>排列</span><select data-gp-temp-param="layout"><option value="vertical"' + (layout === 'vertical' ? ' selected' : '') + '>直式</option><option value="horizontal"' + (layout === 'horizontal' ? ' selected' : '') + '>横式</option></select></label>' +
+    '<label class="gp-temp-name"><span>排列</span><select data-gp-temp-param="layout"><option value="vertical"' + (layout === 'vertical' ? ' selected' : '') + '>直式</option><option value="horizontal"' + (layout === 'horizontal' ? ' selected' : '') + '>横式</option><option value="menu"' + (layout === 'menu' ? ' selected' : '') + '>滑动菜单</option></select></label>' +
     '<label class="gp-temp-name"><span>点选</span><select data-gp-temp-param="action"><option value="show"' + (action === 'show' ? ' selected' : '') + '>输出结果</option><option value="jump"' + (action === 'jump' ? ' selected' : '') + '>跳转定位</option></select></label>' +
     calGpTempToggle('showDirective', '显示指令', showDir, '临时切换 showDirective') +
     calGpTempToggle('folded', '折叠', !!folded, '临时切换 folded（与折叠箭头同步）') +
@@ -3489,6 +3489,18 @@ function calGpEnumInstall() {
   if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
   const apply = (box, ref, opts) => {
     if (!box || !ref) return;
+    // 🆕 2026-12-09：选中胶囊描边 —— 选中态只留在当前这一颗（class 与 data 标记双写，CSS 两者都认）。
+    try {
+      const chipsAll = box.querySelectorAll ? box.querySelectorAll('.gp-enum-chip') : [];
+      Array.prototype.forEach.call(chipsAll, (c) => {
+        if (c.classList) c.classList.remove('is-selected');
+        if (c.removeAttribute) c.removeAttribute('data-gp-enum-selected');
+      });
+      if (ref.classList && ref.classList.contains && ref.classList.contains('gp-enum-chip')) {
+        ref.classList.add('is-selected');
+        ref.setAttribute('data-gp-enum-selected', '1');
+      }
+    } catch (_) { /* 描边失败不影响内容回填 */ }
     // 🆕 2026-12-09：opts.restore=true ＝ 重绘后的「静默回填」——只补内容与定位钮，
     //   ⛔不可再触发 action=jump 的跳转（否则重绘回来会自己跳走）。
     const restore = !!(opts && opts.restore);

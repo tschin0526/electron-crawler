@@ -129,6 +129,16 @@
     .gp-breakdown-empty { list-style: none; margin: .12em 0; font-size: .8em; color: var(--ev-muted, #888); font-style: italic; }
     /* 🆕 2026-12-04：{enum} 主动列举选单（VIEW 无 pmenu 样式，独立补全） */
     .gp-enum-chips { display: flex; flex-wrap: wrap; align-items: center; gap: .35em; }
+    /* 🆕 2026-12-09：layout=menu —— 全部项目排成一行、可左右滑动（不换行），看得到画面外的项目。 */
+    /* ⛔不可同时写 scrollbar-width：新版 Chromium 会用它覆盖 ::-webkit-scrollbar 自定义样式 → 细滚动条失效。 */
+    .gp-enum-chips.is-menu { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch; padding-bottom: .45em; }
+    /* 滚动条压到字（macOS overlay 滚动条会浮在内容上）：改细 + 底部留白，⛔不可用默认粗条。 */
+    /* 视觉约 3px（.6em 命中区 - 上下各 .17em 透明 border），既细又好拖。 */
+    .gp-enum-chips.is-menu::-webkit-scrollbar { height: .6em; }
+    .gp-enum-chips.is-menu::-webkit-scrollbar-track { background: transparent; }
+    .gp-enum-chips.is-menu::-webkit-scrollbar-thumb { background: rgba(120,120,120,.5); border-radius: 999px; border: .17em solid transparent; background-clip: content-box; }
+    .gp-enum-chips.is-menu::-webkit-scrollbar-thumb:hover { background: rgba(120,120,120,.8); background-clip: content-box; }
+    .gp-enum-chips.is-menu .gp-enum-chip { flex: 0 0 auto; white-space: nowrap; }
     .gp-enum-chip {
       font: inherit; font-size: .85em; padding: .3em .65em; white-space: nowrap;
       border: 1px solid rgba(212,175,55,.55); border-radius: 999px;
@@ -136,6 +146,9 @@
     }
     .gp-enum-chip:hover { background-color: rgba(212,175,55,.18); }
     .gp-enum-chip.is-missing { opacity: .6; border-style: dashed; }
+    /* 🆕 2026-12-09：选中的胶囊用粗一点的边框线描边，与未选中项目区别开（class 与 data 标记都认）。 */
+    .gp-enum-chip.is-selected,
+    .gp-enum-chip[data-gp-enum-selected="1"] { border-width: 2px; border-color: rgba(212,175,55,1); }
     .gp-enum-box .gp-list-filter-bar { display: flex; align-items: center; gap: .4em; flex-wrap: wrap; }
     .gp-enum-box .gp-list-filter-bar .gp-temp-name { display: inline-flex; align-items: center; gap: .25em; font-size: .85em; white-space: nowrap; }
     .gp-enum-box .gp-list-filter-bar select {
