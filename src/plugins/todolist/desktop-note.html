@@ -2009,6 +2009,8 @@
           <!-- 🆕 只在「编辑子事件（CheckBox）」显示：切到原文模式，编辑框重新载入底稿原文（含 - [ ] 前缀） -->
           <button type="button" class="ac-copy" id="noteCheckToBlockButton" hidden title="切换为原文模式：重新载入原始 Markdown（含 - [ ] 前缀），可直接编辑区块结构">⇄ 原文模式</button>
           <button type="button" class="ac-copy ac-primary" id="saveCheckButton">保存</button>
+          <!-- 🆕 2026-12-09：保存并离开 —— 保存成功才关闭（与拦截条「保存并关闭」同口径），不必先按关闭再选 -->
+          <button type="button" class="ac-copy ac-primary" id="saveLeaveCheckButton" title="保存内容并离开编辑画面（保存成功才会关闭）">保存并离开</button>
           <button type="button" class="ac-copy" id="closeCheckButton">关闭</button>
         </div>
         <!-- 🆕 关闭拦截条：新增／编辑子事件／区块都适用——按下方「关闭」按钮时若有改动或草稿未加入，就在这里三选一（默认焦点＝继续编辑，不丢内容） -->

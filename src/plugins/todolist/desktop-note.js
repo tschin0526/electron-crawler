@@ -1291,6 +1291,14 @@ function setupControls() {
   // 🆕 弹层按钮行「复制｜保存｜关闭」：保存＝⌘S 同路径（confirmAddCheck），关闭＝Esc 同路径（requestCloseAddCheck，有改动会先问）
   const acSave = document.getElementById('saveCheckButton');
   if (acSave) acSave.onclick = (e) => { e.stopPropagation(); confirmAddCheck(); };
+  // 🆕 2026-12-09：「保存并离开」＝ 先落盘成功才关闭（与拦截条「保存并关闭」同口径），
+  //   保存失败／表格插入中等返回 false 的情况一律留在编辑画面，⛔不关窗、不丢内容。
+  const acSaveLeave = document.getElementById('saveLeaveCheckButton');
+  if (acSaveLeave) acSaveLeave.onclick = async (e) => {
+    e.stopPropagation();
+    hideAddCheckUnsavedBar();
+    if (await confirmAddCheck()) closeAddCheck();
+  };
   const acClose = document.getElementById('closeCheckButton');
   if (acClose) acClose.onclick = (e) => { e.stopPropagation(); requestCloseAddCheck(); };
   // 🆕「未保存改动」决策条：三选一（继续编辑＝安全默认 · 不保存关闭＝丢弃 · 保存并关闭＝先落盘成功才关）
