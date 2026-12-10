@@ -3527,15 +3527,46 @@
     if (editor && editor.outerHTML !== undefined) editor.outerHTML = gpMenuItemsEditorHtml(specs, D || { esc: gpMenuEsc });
     const chipsWrap = box.querySelector ? box.querySelector('.gp-menu-chips') : null;
     if (chipsWrap) {
+      // ★ 2026-12-10：改标签只换文字，⛔不能把预展开结果 data-content 清掉，
+      //   否则点选时写进结果区的是空字串，看起来像「点了没反应」。
+      const oldChips = chipsWrap.querySelectorAll
+        ? Array.prototype.slice.call(chipsWrap.querySelectorAll('.gp-menu-chip')) : [];
+      const contentByDirective = new Map();
+      let selectedIdx = '';
+      oldChips.forEach((c) => {
+        const dir = String((c.getAttribute && c.getAttribute('data-menu-directive')) || '');
+        const html = c.getAttribute && c.getAttribute('data-content');
+        if (dir && html != null && !contentByDirective.has(dir)) contentByDirective.set(dir, html);
+        if (selectedIdx === '' && (c.getAttribute('data-gp-menu-selected') === '1' || c.classList.contains('is-selected'))) {
+          selectedIdx = String(c.getAttribute('data-menu-idx') || '');
+        }
+      });
+      const DD = D || (typeof window !== 'undefined' && window.gpGpDrawerD) || null;
       chipsWrap.textContent = '';
       specs.forEach((it, i) => {
+        const dir = String((it && it.directive) || '');
+        let content = contentByDirective.has(dir) ? contentByDirective.get(dir) : '';
+        // 指令本身变了才重算；标签变化一律沿用旧结果。
+        if (dir && !contentByDirective.has(dir) && typeof gpRenderWithIncludes === 'function' &&
+            DD && typeof DD.markdown === 'function') {
+          try {
+            const renderText = (t) => DD.markdown(DD.nameRefs(DD.termDefs(noteMarkersLines(t, DD))));
+            content = String(gpRenderWithIncludes(dir, renderText, DD) || '');
+          } catch (_) {
+            content = '<div class="gp-include-missing">无法展开此指令：' + gpMenuEsc(dir) + '</div>';
+          }
+        }
         const b = document.createElement('button');
         b.type = 'button';
         b.className = 'gp-menu-chip';
         b.setAttribute('data-menu-idx', String(i));
-        b.setAttribute('data-menu-directive', String((it && it.directive) || ''));
-        b.setAttribute('data-content', '');
+        b.setAttribute('data-menu-directive', dir);
+        b.setAttribute('data-content', content);
         b.textContent = String((it && it.label) || '');
+        if (selectedIdx !== '' && String(i) === selectedIdx) {
+          b.classList.add('is-selected');
+          b.setAttribute('data-gp-menu-selected', '1');
+        }
         chipsWrap.appendChild(b);
       });
     }
@@ -3543,13 +3574,13 @@
     if (total) total.textContent = String(specs.length);
     const cnt = box.querySelector ? box.querySelector('.gp-list-filter-count') : null;
     if (cnt) cnt.textContent = specs.length + ' 项';
+    // ★ 2026-12-10：只更新「当前指令」，⛔不可覆盖 .gp-include-directive。
+    //   那是「文本中的指令」原文，保存设定时要拿它当 oldDir 去原文里定位；
+    //   一旦在确认阶段被改成新指令，就会找不到原指令而写回失败。
     let built = '';
     try { built = String(gpGpDrawerBuildDirective(box) || ''); } catch (_) { built = ''; }
-    const dirEl = box.querySelector ? box.querySelector('.gp-include-directive') : null;
-    if (dirEl && built) dirEl.textContent = built;
-    const exec = box.querySelector ? box.querySelector('.gp-exec-directive-code') : null;
-    if (exec && built) exec.textContent = built;
     if (built) box.setAttribute('data-gp-menu-key', built);
+    if (typeof gpGpDrawerSync === 'function') gpGpDrawerSync(box);
     box.removeAttribute('data-gp-menu-restored');
   }
   function gpGpMenuInstall() {
