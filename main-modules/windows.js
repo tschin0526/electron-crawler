@@ -424,7 +424,7 @@ function applyPmenuSelectToHtml(id, html) {
   if (typeof html !== 'string') return html;
   // 🆕 2026-12-09：横式 {enum} 没有 select（只有 chips），⛔不可再用「没有 gp-pmenu-select 就整页早退」，
   //   否则横式选单的选择在翻页/重绘后一定被初始化掉（用户回报）。
-  if (html.indexOf('gp-pmenu-select') < 0 && html.indexOf('gp-enum-chip') < 0) return html;
+  if (html.indexOf('gp-pmenu-select') < 0 && html.indexOf('gp-enum-chip') < 0 && html.indexOf('gp-menu-chip') < 0) return html;
   const state = pmenuSelectState.get(id);
   if (!state || !state.size) return html;
   let ord = -1;
@@ -463,6 +463,14 @@ function applyPmenuSelectToHtml(id, html) {
       const clean = btn.replace(/\s+data-gp-enum-selected="[^"]*"/g, '');
       if (String(chipIdx) !== want) return clean;
       return clean.replace(/\/?>$/, (tail) => (tail.indexOf('/') === 0 ? ' data-gp-enum-selected="1"/' : ' data-gp-enum-selected="1">'));
+    });
+    // 🆕 2026-12-10：{menu} 与 enum 共用 ordinal（菜单框也带 gp-pmenu-box），chip 改为 data-gp-menu-selected。
+    chipIdx = -1;
+    out = out.replace(/<button\b[^>]*\bclass="[^"]*\bgp-menu-chip\b[^"]*"[^>]*>/g, (btn) => {
+      chipIdx++;
+      const clean = btn.replace(/\s+data-gp-menu-selected="[^"]*"/g, '');
+      if (String(chipIdx) !== want) return clean;
+      return clean.replace(/\/?>$/, (tail) => (tail.indexOf('/') === 0 ? ' data-gp-menu-selected="1"/' : ' data-gp-menu-selected="1">'));
     });
     return out;
   });
@@ -1150,6 +1158,7 @@ function closeAllStickyNoteWindows() {
 
 // 渲染端请求开启/关闭桌面便利贴（传入 calendar.md 路径 + 要显示的便利贴清单 [{key,idx}] + mode）
 ipcMain.handle('open-sticky-notes', (e, arg) => {
+  console.log('[TIMING] 收到 open-sticky-notes（渲染端已解析完 calendar.md 并发出请求）');
   try {
     closeAllStickyNoteWindows();
     stickyNoteFile = (arg && arg.file) || '';
@@ -1174,6 +1183,12 @@ ipcMain.handle('open-sticky-notes', (e, arg) => {
     if (typeof reloadViewRulesAfterOpen === 'function') {
       try { reloadViewRulesAfterOpen(); } catch (e) { /* reload 失败不影响便利贴开启 */ }
     }
+    // 🆕 2026-12-10：清掉启动期提前 sync 留下的目录时间戳。
+    //    tlLoadCustomViewRules() 会在规则到达时 tlPushStickyRefreshes(true) → sticky-note-sync →
+    //    lastStickyCatalogSync 被设成此时；随后翻页窗 sticky-note-order 被 1200ms TTL 挡住，
+    //    拿到的是「规则尚未套用、VIEW 提醒贴无 notify 旗标」的旧目录 → 通知队列空、不闪。
+    //    放在 reload 之后：即便重载又触发一次 sync，接下来的 order 也会强制重算一次。
+    lastStickyCatalogSync = 0;
     const notes = (arg && Array.isArray(arg.notes)) ? arg.notes : [];
     stickyNoteHtml.clear();
     stickyNoteTitleHtml.clear();
@@ -1204,6 +1219,11 @@ ipcMain.handle('open-sticky-notes', (e, arg) => {
       notifySeconds: (typeof n.notifySeconds === 'number' && isFinite(n.notifySeconds)) ? n.notifySeconds : 15
     }));
     stickyNoteCatalog = stickyNoteOrder.slice();
+    // [NOTIFY-DIAG] 节点1：open-sticky-notes 收到的笔记里，有几张带 notify 旗标
+    console.log('[NOTIFY-DIAG] ① open-sticky-notes notes=' + notes.length +
+      ' notify贴=' + notes.filter(n => n && n.notify).length +
+      ' view贴=' + notes.filter(n => n && n.view).length +
+      ' view+notify=' + notes.filter(n => n && n.view && n.notify).length);
     adoptStickyState(stickyNoteOrder);
     const mode = (arg && arg.mode === 'flip') ? 'flip' : 'split';
     stickyNoteMode = mode;
@@ -1220,6 +1240,7 @@ ipcMain.handle('open-sticky-notes', (e, arg) => {
       count = stickyNoteWindows.size;
     }
     notifyStickyNoteOpenState();
+    console.log('[TIMING] 便利贴窗口已创建，count=' + count + '，mode=' + mode);
     return { ok: true, count, mode, pages: mode === 'flip' ? stickyNoteOrder.length : count };
   } catch (err) {
     console.warn('[Main] 开启桌面便利贴失败:', err);
@@ -1237,27 +1258,39 @@ function triggerStickyRefreshAndAwaitSync(timeoutMs) {
       return;
     }
     let done = false;
+    const reqId = '__order_refresh__' + Date.now() + '_' + (++stickyOrderRefreshSeq);
+    // [NOTIFY-DIAG] 节点2a：发出 refresh-request，开始等 sync
+    console.log('[NOTIFY-DIAG] ② refresh-request 发出 reqId=' + reqId);
     const onSync = () => {
       if (done) return;
       done = true;
       clearTimeout(timer);
       ipcMain.removeListener('sticky-note-sync', onSync);
+      // [NOTIFY-DIAG] 节点2b：主窗及时回 sync
+      console.log('[NOTIFY-DIAG] ② 收到 sticky-note-sync（及时）');
       resolve(true);
     };
     const timer = setTimeout(() => {
       if (done) return;
       done = true;
       ipcMain.removeListener('sticky-note-sync', onSync);
+      // [NOTIFY-DIAG] 节点2c：超时，主窗没在时限内回 sync
+      console.log('[NOTIFY-DIAG] ② ⚠️ refresh 超时 ' + (timeoutMs || 2000) + 'ms（拿旧目录兜底）');
       resolve(false); // 超时，拿现有目录兜底
     }, timeoutMs || 2000);
     ipcMain.once('sticky-note-sync', onSync); // 先挂监听，再发请求，避免漏掉回包
-    mainWindow.webContents.send('sticky-note-refresh-request', {
-      requestId: '__order_refresh__' + Date.now() + '_' + (++stickyOrderRefreshSeq)
-    });
+    mainWindow.webContents.send('sticky-note-refresh-request', { requestId: reqId });
   });
 }
 async function ensureFreshStickyCatalog(timeoutMs) {
-  if (Date.now() - lastStickyCatalogSync < STICKY_ORDER_REFRESH_TTL) return; // 近期已刷新，目录足够新
+  const age = Date.now() - lastStickyCatalogSync;
+  if (age < STICKY_ORDER_REFRESH_TTL) {
+    // [NOTIFY-DIAG] 节点2d：被 TTL 跳过（目录不重算）
+    console.log('[NOTIFY-DIAG] ② ensureFresh TTL跳过 age=' + age + 'ms < ' + STICKY_ORDER_REFRESH_TTL);
+    return; // 近期已刷新，目录足够新
+  }
+  // [NOTIFY-DIAG] 节点2e：TTL 过期，触发重算
+  console.log('[NOTIFY-DIAG] ② ensureFresh 触发重算 age=' + age + 'ms');
   await triggerStickyRefreshAndAwaitSync(timeoutMs);
   lastStickyCatalogSync = Date.now();
 }
@@ -1287,6 +1320,11 @@ ipcMain.handle('sticky-note-order', async () => {
   const order = stickyNoteMode === 'flip'
     ? stickyNoteOrder.map(note => notesById.get(noteWinId(note.key, note.idx))).filter(Boolean)
     : notes.filter(note => note.isOpen);
+  // [NOTIFY-DIAG] 节点3：sticky-note-order 返回给便利贴窗的 order 里 notify 数量
+  console.log('[NOTIFY-DIAG] ③ sticky-note-order order=' + order.length +
+    ' notify贴=' + order.filter(n => n && n.notify).length +
+    ' view+notify=' + order.filter(n => n && n.view && n.notify).length +
+    ' mode=' + stickyNoteMode);
   return { mode: stickyNoteMode, order, notes, events: stickyNoteAllEvents };
 });
 // 🆕 術語記號解析：與桌面 calendar-editor.js::tlParseTermToken 逐行同口徑（主进程無法 import 瀏覽器腳本，故複刻一份）。

@@ -3769,6 +3769,17 @@
       const raw = String(notes);
       // 🆕 2026-11-16：整份 notes 只建一次 {include} 索引，供所有 chunk 共用；无语法时不扫描。
       const gpIncludeIndex = /\{include\s+(?:name|TERM)\s*=/i.test(raw) ? tlCollectGpIncludeIndex() : null;
+      // ★★ 2026-12-10：跨行 {menu} 必须在 tlSplitMdBlocks 之前先保护成占位符（保行数），
+      //   否则 task 行只拿到 `{menu "插入"=`，内层指令会被后续 para 块直接渲染掉。
+      const menuProtection = tlProtectMenuTokensForNotes(raw, gpIncludeIndex);
+      const renderRaw = menuProtection.text;
+      const injectMenus = (html) => {
+        let out = String(html == null ? '' : html);
+        menuProtection.boxes.forEach((box, n) => {
+          out = out.split('%%TLMENUPROT_' + n + '_ZZ%%').join(box);
+        });
+        return out;
+      };
       // 🆕 evOverride：调用方手上已有 event 对象时直接传进来，不再回查 tlCalEvents。
       //    ⚠️ 便利贴窗正文走 tlStickyNoteRefs（下方 line ~1255），那时 tlCalEvents 可能尚未刷新/不含该 uid，
       //    回查失败 → event=null → canEdit=false → 整段渲染（没有 .md-unit 区块），
@@ -3783,7 +3794,7 @@
         //   ★ roDot 时与便利贴 canEdit 分支用同一批 block：task 行内 roDot / 其它单元外层 roDot，
         //     最后一项次才与便利贴一致（2026-12-01 修正 24 vs 42）；gp 内仍只挂一颗外层点。
         //   无 roDot（节日/tooltip）时仍只包 gp/hr，维持旧行为零回归。
-        const rawN = raw.replace(/\r\n/g, '\n');
+        const rawN = renderRaw.replace(/\r\n/g, '\n');
         // 🆕 roDot：唯讀（include 外部檔）行程仍顯示「編輯小圓點」當右鍵入口 →
         //    「跳轉到便利貼」等非編輯功能不會因唯讀而連入口一起消失（2026-11-08 使用者回報）。
         //    只有「有 uid、找得到事件、且 event.ro」才加；節日／tooltip（uid=null 或 event=null）維持無圓點。
@@ -3802,7 +3813,7 @@
         //   原始 data-start/end 行号不受影响；插入内容不经过 tlNotesWithChecks → GFM checkbox 天然 disabled（只读）。
         const renderChunk = (s) => tlRenderWithIncludes(s, gpIncludeIndex);
         const wrapBlocks = roDot ? allBlocks : allBlocks.filter((b) => b.type === 'gp' || b.type === 'hr');
-        if (!wrapBlocks.length) return renderChunk(display);
+        if (!wrapBlocks.length) return injectMenus(renderChunk(display));
         const dLines = display.replace(/\r\n/g, '\n').split('\n');
         let out = '', cursor = 0;
         wrapBlocks.forEach((b) => {
@@ -3841,10 +3852,10 @@
           cursor = b.end + 1;
         });
         if (cursor < dLines.length) out += renderChunk(dLines.slice(cursor).join('\n'));
-        return out;
+        return injectMenus(out);
       }
-      const lines = raw.replace(/\r\n/g, '\n').split('\n');
-      const blocks = tlSplitMdBlocks(raw);
+      const lines = renderRaw.replace(/\r\n/g, '\n').split('\n');
+      const blocks = tlSplitMdBlocks(renderRaw);
       // ★ 可编辑分支（便利贴走这里）也要写实体项次：CSS ::after 已关闭，不能漏。
       const seqByLine = new Map();
       blocks.forEach((b, idx) => { seqByLine.set(b.start, idx + 1); });
@@ -3899,7 +3910,7 @@
       // ★ 统一还原隐藏 payload：此时 termDefs/nameRefs/renderMarkdown 都已结束，
       //   payload JSON 里的 [[…]] 不会再被当 Markdown 渲染，data 属性引号保持完整。
       payloadSink.forEach((p, n) => { out = out.split('%%TLGPPAYLOAD' + n + '_ZZ%%').join(p); });
-      return out;
+      return injectMenus(out);
     }
     // 🆕「最小的 MD 表達單元」切分：回傳 [{start,end,type}]（行索引含頭尾）。
     //   type：gp 分組（連續同名 {gp} 標記行，整段原子，覆蓋其內的 task/list/para 等型態）/ code 代碼圍欄（整塊原子）/
@@ -4497,6 +4508,26 @@
           'showDirective=' + (b('showDirective') ? 'true' : 'false'),
           'folded=' + (b('folded') ? 'true' : 'false')].join(' ') + '}';
       }
+      if (box.classList.contains('gp-menu-box')) {
+        // ★ menu 框复用 gp-pmenu-box（共用选择持久化/委托），⛔必须排在 pmenu 之前，
+        //   否则「当前执行」与抽屉写回都会被 pmenu 分支截胡成假的 {pmenu NAME ...}。
+        //   🆕 编辑过菜单项（dirty）→ 从 data-gp-menu-items 重建整颗原文；否则返回原文保留用户写法。
+        if (box.getAttribute('data-gp-menu-dirty') === '1') {
+          let specs = [];
+          try { specs = JSON.parse(String(box.getAttribute('data-gp-menu-items') || '[]')); } catch (_) { specs = []; }
+          const parts = (Array.isArray(specs) ? specs : []).map((it) => {
+            const label = String((it && it.label) || '');
+            const quote = String((it && it.quote) || ('"' + label + '"'));
+            return quote + '=' + String((it && it.directive) || '');
+          });
+          return '{menu ' + parts.join(' ') +
+            ' showDirective=' + (b('showDirective') ? 'true' : 'false') +
+            ' folded=' + (b('folded') ? 'true' : 'false') + ' }';
+        }
+        const dirEl = box.querySelector('.gp-include-directive');
+        const raw = dirEl ? String(dirEl.textContent || '') : String(box.getAttribute('data-gp-menu-key') || '');
+        return raw.trim();
+      }
       if (box.classList.contains('gp-pmenu-box')) {
         const kind = String(box.getAttribute('data-gp-pmenu-kind') || 'NAME').toUpperCase();
         const parts = [pattern ? '{pmenu ' + kind + '=' + q(pattern) : '{pmenu ' + kind];
@@ -4651,11 +4682,27 @@
     }
     function tlGpDirectiveReplaceInNotes(notes, oldDir, newDir, ordinal) {
       if (ordinal < 0 || !oldDir || !newDir) return null;
-      const re = /\{(?:include|whereuse|list|pmenu|enum|breakdown)\b[^\}]*\}/gi;
       const want = tlGpDirectiveNorm(oldDir);
+      const src = String(notes == null ? '' : notes);
+      // ★ {menu} 内层还有完整花刮号指令，⛔不可过 [^\}]* 正则；改用配对扫描整颗 token。
+      if (/^\{\s*menu\b/i.test(String(oldDir).trim())) {
+        const tokens = tlScanMenuTokens(src);
+        let seen = -1, replaced = false, out = '', pos = 0;
+        tokens.forEach((t) => {
+          out += src.slice(pos, t.index);
+          const hit = tlGpDirectiveNorm(t.token) === want;
+          if (hit) seen++;
+          if (hit && seen === ordinal) { out += newDir; replaced = true; }
+          else out += t.token;
+          pos = t.end;
+        });
+        out += src.slice(pos);
+        return replaced ? out : null;
+      }
+      const re = /\{(?:include|whereuse|list|pmenu|enum|breakdown)\b[^\}]*\}/gi;
       let seen = -1;
       let replaced = false;
-      const out = String(notes == null ? '' : notes).replace(re, (m) => {
+      const out = src.replace(re, (m) => {
         if (tlGpDirectiveNorm(m) !== want) return m;
         seen++;
         if (seen !== ordinal) return m;
@@ -4925,6 +4972,12 @@
       Array.prototype.forEach.call(ctrls, (c) => {
         const key = c.getAttribute && c.getAttribute('data-gp-temp-param');
         if (!key) return;
+        // ★ 2026-12-10：{menu} 结果里嵌着内层 include 的抽屉控件；那些属于内层框，
+        //   ⛔不能被外层 menu 一起收走，否则外层 apply 会把整排 menu chip 覆写掉。
+        if (c !== box && typeof c.closest === 'function') {
+          const owner = c.closest('.gp-include-box');
+          if (owner && owner !== box) return;
+        }
         out[key] = c.type === 'checkbox' ? !!c.checked : String(c.value == null ? '' : c.value);
       });
       return out;
@@ -4947,6 +5000,9 @@
         const foldCb = box.querySelector ? box.querySelector('.gp-include-fold-cb') : null;
         if (foldCb) foldCb.checked = p.folded === true;
       }
+      // ★ 2026-12-10：menu 框是容器，不是 include/list/pmenu 之一；通用参数只到这里为止。
+      //   ⛔否则 includeName / pattern 会落进外层，把 .gp-menu-chips 整排覆写掉（翻页后菜单项消失真因）。
+      if (box.classList && box.classList.contains('gp-menu-box')) return;
       if ('includeName' in p && box.classList && box.classList.contains('gp-include-box')) {
         const nameCtrl = tlGpDrawerCtrl(box, 'includeName');
         const chosen = String(p.includeName == null ? '' : p.includeName);
@@ -5070,7 +5126,8 @@
       const hasBreakdown = TL_BREAKDOWN_RE_ANY.test(srcText);
       const hasLocate = TL_LOCATE_RE_ANY.test(srcText);
       const hasEnum = TL_ENUM_RE_ANY.test(srcText);
-      if (!hasList && !hasPmenu && !hasEnum && !hasTermList && !hasWhereuse && !hasWhereuseName && !hasWhereuseText && !hasBreakdown && !hasLocate && !/\{include\s+(?:name|TERM|picture)\s*=/i.test(srcText)) {
+      const hasMenu = tlScanMenuTokens(srcText).length > 0;
+      if (!hasList && !hasPmenu && !hasEnum && !hasMenu && !hasTermList && !hasWhereuse && !hasWhereuseName && !hasWhereuseText && !hasBreakdown && !hasLocate && !/\{include\s+(?:name|TERM|picture)\s*=/i.test(srcText)) {
         return renderMarkdown(tlRenderNameRefs(tlRenderTermDefs(tlRenderNoteMarkersLines(text))));
       }
       // ⚠️ 占位符必须是普通 ASCII：真实 renderMarkdown 的后处理会剥离 NUL(\u0000) 控制字符，
@@ -5079,6 +5136,15 @@
       let seq = 0;
       const ph = new Map();
       let prepared = text;
+      // 🆕 2026-12-10：{menu} 必须先于内层普通指令展开 —— 内层指令要作为「点选后才执行」的内容存在，
+      //   若让 include/whereuse/list 先把内层吃掉，菜单项就只剩空壳。
+      if (hasMenu) {
+        prepared = tlExpandGpMenus(prepared, (parsed, items, directive, showDirective, folded, srcLine) => {
+          const tok = '%%TLMENU_' + (seq++) + '_ZZ%%';
+          ph.set(tok, { parsed, items, directive, showDirective, folded, srcLine, isMenu: true });
+          return tok;
+        }, index, 0);
+      }
       if (hasList || (index && index.size) || hasPicture) {
         prepared = tlExpandGpIncludes(text, index, (raw, nm, showLabel, directive, showDirective, kind, folded, missing) => {
           const tok = '%%TLINC_' + (seq++) + '_ZZ%%';
@@ -5159,6 +5225,7 @@
           : v.isWhereuse ? tlGpWhereuseBoxHtml(v.term, v.hits, v.showCount, v.directive, v.folded, v.showDirective, v.boxNo)
           : v.isPmenu ? tlGpPmenuBoxHtml(v.items, v.directive, v.folded, v.pattern, v.kind, v.showDirective)
           : v.isEnum ? tlGpEnumBoxHtml(v.parsed, v.items, v.directive, v.showDirective, v.folded, v.srcLine)
+          : v.isMenu ? tlGpMenuBoxHtml(v.parsed, v.items, v.directive, v.showDirective, v.folded, v.srcLine, index)
           : v.isTermList ? tlGpTermListBoxHtml(v.list, v.showCount, v.directive, v.folded, v.pattern, v.showDirective, v.onlyFenced)
           : v.isList && v.kind === 'SCHEDULE' ? tlGpScheduleListBoxHtml(v.list, v.showCount, v.directive, v.folded, v.pattern, v.showDirective, v.onlySticky)
           : v.isList ? tlGpNameListBoxHtml(v.list, v.showCount, v.directive, v.folded, v.pattern, v.showDirective)
@@ -5182,12 +5249,20 @@
       const hasBreakdown = TL_BREAKDOWN_RE_ANY.test(String(line));
       const hasLocate = TL_LOCATE_RE_ANY.test(String(line));
       const hasEnum = TL_ENUM_RE_ANY.test(String(line));
-      if (!hasList && !hasPmenu && !hasEnum && !hasTermList && !hasWhereuse && !hasWhereuseName && !hasWhereuseText && !hasBreakdown && !hasLocate && !/\{include\s/.test(String(line))) {
+      const hasMenu = tlScanMenuTokens(line).length > 0;
+      if (!hasList && !hasPmenu && !hasEnum && !hasMenu && !hasTermList && !hasWhereuse && !hasWhereuseName && !hasWhereuseText && !hasBreakdown && !hasLocate && !/\{include\s/.test(String(line))) {
         return tlTaskLineHtml(line, uid, i, forceEditable, seqOpts);
       }
       let seq = 0;
       const ph = new Map();
       let prepared = line;
+      if (hasMenu) {
+        prepared = tlExpandGpMenus(prepared, (parsed, items, directive, showDirective, folded, srcLine) => {
+          const tok = '%%TLMENU_' + (seq++) + '_ZZ%%';
+          ph.set(tok, { parsed, items, directive, showDirective, folded, srcLine, isMenu: true });
+          return tok;
+        }, index, i);
+      }
       if ((index && index.size) || hasPicture) {
         prepared = tlExpandGpIncludes(line, index, (raw, nm, showLabel, directive, showDirective, kind, folded, missing) => {
           const tok = '%%TLINC_' + (seq++) + '_ZZ%%';
@@ -5268,6 +5343,7 @@
           : v.isWhereuse ? tlGpWhereuseBoxHtml(v.term, v.hits, v.showCount, v.directive, v.folded, v.showDirective, v.boxNo)
           : v.isPmenu ? tlGpPmenuBoxHtml(v.items, v.directive, v.folded, v.pattern, v.kind, v.showDirective)
           : v.isEnum ? tlGpEnumBoxHtml(v.parsed, v.items, v.directive, v.showDirective, v.folded, v.srcLine)
+          : v.isMenu ? tlGpMenuBoxHtml(v.parsed, v.items, v.directive, v.showDirective, v.folded, v.srcLine, index)
           : v.isTermList ? tlGpTermListBoxHtml(v.list, v.showCount, v.directive, v.folded, v.pattern, v.showDirective, v.onlyFenced)
           : v.isList && v.kind === 'SCHEDULE' ? tlGpScheduleListBoxHtml(v.list, v.showCount, v.directive, v.folded, v.pattern, v.showDirective, v.onlySticky)
           : v.isList ? tlGpNameListBoxHtml(v.list, v.showCount, v.directive, v.folded, v.pattern, v.showDirective)
@@ -5798,6 +5874,214 @@
     //   showDirective/folded 沿用全项目口径。
     const TL_ENUM_RE_ANY = /\{enum\b[^}]*\}/i;
     const TL_ENUM_RE_ONE = /\{enum\b[^}]*\}/gi;
+
+    // ========== 🆕 2026-12-10：{menu} 横式选单（点选项 → 执行该花刮号指令） ==========
+    // 写法：{menu "插入"={include NAME="..." ...} "查找"={whereuse NAME="..." ...} "清单"={list NAME ...} }
+    // ★ 内层是完整花刮号指令（含嵌套 }），⛔不可用 /\{menu[^}]*\}/ —— 会在内层第一个 } 截断。
+    //   这里用「引号感知 + 花括号配对」的扫描器找整颗 token，再逐项解析 标签=指令。
+    const TL_MENU_HEAD_RE = /\{\s*menu\b/i;
+    // 找 text 里所有顶层 {menu ...} token（跳过引号内的括号），返回 [{token,index,end}]
+    function tlScanMenuTokens(text) {
+      const s = String(text == null ? '' : text);
+      const out = [];
+      let from = 0;
+      for (;;) {
+        const m = TL_MENU_HEAD_RE.exec(s.slice(from));
+        if (!m) break;
+        const start = from + m.index;
+        let depth = 0, i = start, quote = '';
+        for (; i < s.length; i++) {
+          const c = s[i];
+          if (quote) { if (c === quote) quote = ''; continue; }
+          if (c === '"' || c === "'" || c === '\u201C' || c === '\u2018') {
+            quote = (c === '\u201C') ? '\u201D' : (c === '\u2018') ? '\u2019' : c;
+            continue;
+          }
+          if (c === '{') depth++;
+          else if (c === '}') { depth--; if (depth === 0) { i++; break; } }
+        }
+        if (i <= start) break;
+        out.push({ token: s.slice(start, i), index: start, end: i });
+        from = i;
+      }
+      return out;
+    }
+    // 解析单颗 {menu ...}：items=[{label, quote, directive}] + showDirective/folded
+    function tlParseMenuToken(token) {
+      const s = String(token == null ? '' : token).trim();
+      const open = s.indexOf('{');
+      const close = s.lastIndexOf('}');
+      const body = s.slice(open + 1, close < 0 ? s.length : close).replace(/^\s*menu\b/i, '');
+      const items = [];
+      let p = 0;
+      while (p < body.length) {
+        while (p < body.length && /[\s,]/.test(body[p])) p++;
+        if (p >= body.length) break;
+        let label = '', quote = '';
+        const c = body[p];
+        if (c === '"' || c === "'" || c === '\u201C' || c === '\u2018') {
+          const closeCh = (c === '\u201C') ? '\u201D' : (c === '\u2018') ? '\u2019' : c;
+          const qStart = p++;
+          const lStart = p;
+          while (p < body.length && body[p] !== closeCh) p++;
+          label = body.slice(lStart, p).trim();
+          if (p < body.length) p++;                       // 吃掉右引号
+          quote = body.slice(qStart, p);
+        } else if (c === '{') {                            // 也接受 {插入}={...}（花刮号包标签）
+          const qStart = p;
+          const end = body.indexOf('}', p + 1);
+          if (end < 0) break;
+          label = body.slice(p + 1, end).trim();
+          p = end + 1;
+          quote = body.slice(qStart, p);
+        }
+        while (p < body.length && /\s/.test(body[p])) p++;
+        if (body[p] !== '=') break;                        // 标签后必须接 ={指令}
+        p++;
+        while (p < body.length && /\s/.test(body[p])) p++;
+        if (body[p] !== '{') break;
+        const dStart = p;
+        let depth = 0, dq = '';
+        for (; p < body.length; p++) {
+          const ch = body[p];
+          if (dq) { if (ch === dq) dq = ''; continue; }
+          if (ch === '"' || ch === "'" || ch === '\u201C' || ch === '\u2018') {
+            dq = (ch === '\u201C') ? '\u201D' : (ch === '\u2018') ? '\u2019' : ch;
+            continue;
+          }
+          if (ch === '{') depth++;
+          else if (ch === '}') { depth--; if (depth === 0) { p++; break; } }
+        }
+        const directive = body.slice(dStart, p);
+        if (label && directive) items.push({ label: label, quote: quote || ('"' + label + '"'), directive: directive, kind: 'MENU' });
+      }
+      const tail = body.slice(p);
+      const readBool = (key, dflt) => {
+        const mm = tail.match(new RegExp('(?:^|[\\s,])' + key + '\\s*=\\s*(true|false|1|0|yes|no)', 'i'));
+        if (!mm) return dflt;
+        return /^(true|1|yes)$/i.test(mm[1]);
+      };
+      return { items: items, showDirective: readBool('showDirective', true), folded: readBool('folded', false) };
+    }
+
+    // 展开 {menu}：整颗 token 换成占位符；每一项的内层指令用同一条 tlRenderWithIncludes 就地展开，
+    //   ★ 结果 HTML 存进 items[].html → 生成 chip 的 data-content，便利贴窗只收 HTML（D-free）也能完整显示。
+    function tlExpandGpMenus(text, renderInsert, index, baseLine) {
+      const tokens = tlScanMenuTokens(text);
+      if (!tokens.length) return text;
+      const base = Number.isFinite(+baseLine) ? +baseLine : 0;
+      let out = String(text);
+      // 从后往前替换，避免 offset 漂移
+      for (let k = tokens.length - 1; k >= 0; k--) {
+        const t = tokens[k];
+        const parsed = tlParseMenuToken(t.token);
+        const items = (parsed.items || []).map((it) => {
+          let html = '';
+          try { html = tlRenderWithIncludes(it.directive, index); } catch (_) {
+            html = '<div class="gp-include-missing">无法展开此指令：' + tlEscapeHtml(it.directive) + '</div>';
+          }
+          return { kind: 'MENU', name: it.label, quote: it.quote, directive: it.directive, html: html, hasNav: false };
+        });
+        const srcLine = base + out.slice(0, t.index).split('\n').length - 1;
+        const box = renderInsert(parsed, items, t.token, parsed.showDirective !== false, parsed.folded, srcLine);
+        out = out.slice(0, t.index) + box + out.slice(t.end);
+      }
+      return out;
+    }
+    // ★★ 2026-12-10 真正根因：{menu} 常跨行写在 checkbox 子事件里，而 tlRenderNotes 是按「块」渲染的
+    //   （task 只拿 lines[b.start]，后续行是 para）。若在块内展开，第一块只有 `{menu "插入"=`，扫不到整颗 token，
+    //   内层指令就被下一块各自渲染掉。改为「分块前先保护整颗 token」：占位符保留原 token 的换行数，
+    //   行号/分块结构不变；渲染完成后再统一注入 menu 框。
+    function tlProtectMenuTokensForNotes(raw, index) {
+      const src = String(raw == null ? '' : raw);
+      const tokens = tlScanMenuTokens(src);
+      if (!tokens.length) return { text: src, boxes: [] };
+      const boxes = [];
+      let out = '', pos = 0;
+      tokens.forEach((t, n) => {
+        out += src.slice(pos, t.index);
+        const parsed = tlParseMenuToken(t.token);
+        const items = (parsed.items || []).map((it) => {
+          let html = '';
+          try { html = tlRenderWithIncludes(it.directive, index); } catch (_) {
+            html = '<div class="gp-include-missing">无法展开此指令：' + tlEscapeHtml(it.directive) + '</div>';
+          }
+          return { kind: 'MENU', name: it.label, quote: it.quote, directive: it.directive, html: html, hasNav: false };
+        });
+        const srcLine = src.slice(0, t.index).split('\n').length - 1;
+        boxes.push(tlGpMenuBoxHtml(parsed, items, t.token, parsed.showDirective !== false, parsed.folded, srcLine, index));
+        const newlines = (t.token.match(/\n/g) || []).length;
+        out += '%%TLMENUPROT_' + n + '_ZZ%%' + (newlines ? '\n'.repeat(newlines) : '');
+        pos = t.end;
+      });
+      out += src.slice(pos);
+      return { text: out, boxes: boxes };
+    }
+    // 🆕 2026-12-10：menu 属性抽屉里的「菜单项编辑器」——列表＋行内改标签＋开子窗体改指令＋删除＋加入。
+    function tlGpMenuItemsEditorHtml(specs) {
+      const arr = Array.isArray(specs) ? specs : [];
+      const rows = arr.map((it, i) => {
+        const label = String((it && it.label) || '');
+        const dir = String((it && it.directive) || '');
+        const oneLine = dir.replace(/\s+/g, ' ').trim();
+        return '<li class="gp-menu-item-row" data-gp-menu-idx="' + i + '">' +
+          '<input type="text" class="gp-menu-item-label" data-gp-menu-label="' + i + '" value="' + tlEscapeHtml(label) + '" placeholder="菜单项标签" spellcheck="false" autocomplete="off">' +
+          '<code class="gp-menu-item-dir" title="' + tlEscapeHtml(dir) + '">' + tlEscapeHtml(oneLine.length > 46 ? oneLine.slice(0, 46) + '…' : oneLine) + '</code>' +
+          '<button type="button" class="gp-menu-item-edit" data-gp-menu-edit="' + i + '" title="在子窗体编辑此指令">✎ 指令</button>' +
+          '<button type="button" class="gp-menu-item-del" data-gp-menu-del="' + i + '" title="删除此项目">✕</button></li>';
+      }).join('');
+      return '<div class="gp-menu-items-editor" data-gp-menu-editor="1">' +
+        '<ul class="gp-menu-item-list">' + (rows || '<li class="gp-menu-item-empty">（还没有菜单项：在下方填标签与指令后按「＋加入」）</li>') + '</ul>' +
+        '<div class="gp-menu-item-add">' +
+          '<input type="text" class="gp-menu-add-label" placeholder="菜单项标签" spellcheck="false" autocomplete="off">' +
+          '<input type="text" class="gp-menu-add-dir" placeholder="指令原文（如 {list NAME }），也可加入后在列表里点「✎ 指令」" spellcheck="false" autocomplete="off">' +
+          '<button type="button" class="gp-menu-add-btn">＋ 加入</button>' +
+        '</div></div>';
+    }
+    // 从 box 的 data-gp-menu-items 重建整颗 {menu ...} 原文（编辑后写回用）。
+    function tlGpMenuBuildDirective(box, showDir, folded) {
+      let specs = [];
+      try { specs = JSON.parse(String(box.getAttribute('data-gp-menu-items') || '[]')); } catch (_) { specs = []; }
+      const parts = (Array.isArray(specs) ? specs : []).map((it) => {
+        const label = String((it && it.label) || '');
+        const quote = String((it && it.quote) || ('"' + label + '"'));
+        const dir = String((it && it.directive) || '');
+        return quote + '=' + dir;
+      });
+      return '{menu ' + parts.join(' ') +
+        ' showDirective=' + (showDir ? 'true' : 'false') +
+        ' folded=' + (folded ? 'true' : 'false') + ' }';
+    }
+    // menu 结果框：横式 chips（复用 .gp-enum-chips.is-menu CSS），每项带 data-menu-idx + data-menu-directive。
+    function tlGpMenuBoxHtml(parsed, items, directive, showDirective, folded, srcLine, index) {
+      const arr = Array.isArray(items) ? items : [];
+      const showDir = showDirective !== false;
+      const spec = JSON.stringify(arr.map((it) => ({ label: it.name, quote: it.quote, directive: it.directive })))
+        .replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+      const badge = '<span class="gp-include-badge is-name" title="选单项再执行指令">{ }</span>';
+      const foldAttr = folded === true ? ' checked data-gp-fold-default="1"'
+        : folded === false ? ' data-gp-fold-default="0"' : '';
+      const fold = '<label class="gp-include-fold" title="折叠/展开内容"><input type="checkbox" class="gp-include-fold-cb"' + foldAttr + '><span class="gp-include-fold-ico">\u25BE</span></label>';
+      const legend = '<legend class="gp-include-label">' + fold + badge + '选单指令 <span class="gp-name-list-total">' + arr.length + '</span></legend>';
+      const dirHtml = '<div class="gp-include-directive"' + (showDir ? '' : ' hidden') + '>' + tlEscapeHtml(directive || '') + '</div>' + tlGpExecDirectiveHtml(showDir);
+      const chips = arr.map((it, i) => '<button type="button" class="gp-menu-chip" data-menu-idx="' + i + '"' +
+        ' data-menu-directive="' + tlEscapeHtml(it.directive || '') + '"' +
+        ' data-content="' + tlEscapeHtml(it.html || '') + '">' + tlEscapeHtml(it.name || '') + '</button>').join('');
+      const filterBar = '<div class="gp-list-filter-bar">' +
+        tlGpTempToggle('showDirective', '显示指令', showDir, '临时切换 showDirective') +
+        tlGpTempToggle('folded', '折叠', !!folded, '临时切换 folded（与折叠箭头同步）') +
+        '<span class="gp-list-filter-count">' + arr.length + ' 项</span></div>' +
+        tlGpMenuItemsEditorHtml(arr.map((it) => ({ label: it.name, quote: it.quote, directive: it.directive })));
+      // ★ 加 gp-pmenu-box：主进程 applyPmenuSelectToHtml / 便利贴 noteRestorePmenuSelection 的 ordinal 口径都按它数。
+      //   data-gp-menu-key 供 tl/cal 模块级「本次运行内保持」记忆使用（重启即清）。
+      return '<fieldset class="gp-include-box gp-pmenu-box gp-menu-box" data-gp-menu="1" data-gp-menu-items="' + spec + '"' +
+        ' data-gp-menu-key="' + tlEscapeHtml(String(directive || '')) + '"' +
+        (Number.isFinite(+srcLine) ? ' data-gp-src-line="' + (+srcLine) + '"' : '') + '>' + legend + dirHtml +
+        tlGpDrawerHtml(filterBar) +
+        '<div class="gp-include-body"><div class="gp-enum-chips is-menu gp-menu-chips">' + chips + '</div>' +
+        '<div class="gp-menu-content"></div></div></fieldset>';
+    }
+
     function tlParseEnumToken(token) {
       const s = String(token == null ? '' : token);
       const items = [];
@@ -6313,6 +6597,193 @@
       });
     }
     tlGpEnumInstall();
+    // 🆕 2026-12-10：{menu} 属性抽屉的菜单项编辑器——读取真值/写回/重建框。
+    // 标签加引号（与 marker-quick-insert-main.js 的 tlMkDirectiveQuote 同口径，避免跨脚本依赖）。
+    function tlMenuQuote(v) {
+      const s = String(v == null ? '' : v);
+      if (s.indexOf('"') >= 0 && s.indexOf("'") < 0) return "'" + s + "'";
+      if (s.indexOf('"') >= 0 && s.indexOf("'") >= 0) return '\u201C' + s + '\u201D';
+      return '"' + s + '"';
+    }
+    function tlGpMenuReadSpecs(box) {
+      let specs = [];
+      try { specs = JSON.parse(String(box.getAttribute('data-gp-menu-items') || '[]')); } catch (_) { specs = []; }
+      return Array.isArray(specs) ? specs : [];
+    }
+    // ★ 2026-12-10：翻页/重绘后若 chip 意外缺失，用真值 data-gp-menu-items 重建，保证菜单项可点选。
+    function tlGpMenuEnsureChips(box) {
+      if (!box || !box.querySelector) return 0;
+      const wrap = box.querySelector('.gp-menu-chips');
+      if (!wrap) return 0;
+      const have = wrap.querySelectorAll ? wrap.querySelectorAll('.gp-menu-chip').length : 0;
+      if (have > 0) return have;
+      const specs = tlGpMenuReadSpecs(box);
+      if (!specs.length) return 0;
+      specs.forEach((it, i) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'gp-menu-chip';
+        b.setAttribute('data-menu-idx', String(i));
+        b.setAttribute('data-menu-directive', String((it && it.directive) || ''));
+        b.setAttribute('data-content', '');
+        b.textContent = String((it && it.label) || '');
+        wrap.appendChild(b);
+      });
+      return specs.length;
+    }
+    function tlGpMenuRerender(box, specs) {
+      if (!box) return;
+      box.setAttribute('data-gp-menu-items', JSON.stringify(specs));
+      box.setAttribute('data-gp-menu-dirty', '1');
+      const editor = box.querySelector ? box.querySelector('.gp-menu-items-editor') : null;
+      if (editor && editor.outerHTML !== undefined) editor.outerHTML = tlGpMenuItemsEditorHtml(specs);
+      const chipsWrap = box.querySelector ? box.querySelector('.gp-menu-chips') : null;
+      if (chipsWrap) {
+        chipsWrap.textContent = '';
+        specs.forEach((it, i) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'gp-menu-chip';
+          b.setAttribute('data-menu-idx', String(i));
+          b.setAttribute('data-menu-directive', String((it && it.directive) || ''));
+          b.setAttribute('data-content', '');
+          b.textContent = String((it && it.label) || '');
+          chipsWrap.appendChild(b);
+        });
+      }
+      const total = box.querySelector ? box.querySelector('.gp-name-list-total') : null;
+      if (total) total.textContent = String(specs.length);
+      const cnt = box.querySelector ? box.querySelector('.gp-menu-items-editor .gp-list-filter-count, .gp-list-filter-count') : null;
+      if (cnt) cnt.textContent = specs.length + ' 项';
+      // 抽屉「当前执行」与灰框同步为新指令（走 dirty 分支的真实重建，读到抽屉当前控件值）
+      let built = '';
+      try { built = String(tlGpDrawerBuildDirective(box) || ''); } catch (_) { built = ''; }
+      const dirEl = box.querySelector ? box.querySelector('.gp-include-directive') : null;
+      if (dirEl && built) dirEl.textContent = built;
+      const exec = box.querySelector ? box.querySelector('.gp-exec-directive-code') : null;
+      if (exec && built) exec.textContent = built;
+      if (built) box.setAttribute('data-gp-menu-key', built);
+      box.removeAttribute('data-gp-menu-restored');
+    }
+    // 🆕 2026-12-10：{menu} 点选 —— 把该菜单项预展开的结果 HTML 显示在同一框内（不关框、可切换）。
+    //   ★ 与 enum 的委托分开绑（__tlMenuBound），避免两套 click 互相抢跑。
+    function tlGpMenuInstall() {
+      if (typeof window !== 'undefined' && window.__tlMenuBound) return;
+      if (typeof window !== 'undefined') window.__tlMenuBound = true;
+      if (typeof document === 'undefined' || !document.addEventListener) return;
+      // 🆕 与 enum 同口径：本次运行内记住选择，重启进程才清（key＝指令原文，重复同指令共用选中项）。
+      const memory = new Map();
+      const keyOf = (box) => String((box && box.getAttribute && box.getAttribute('data-gp-menu-key')) || '');
+      const apply = (box, chip, opts) => {
+        if (!box || !chip) return;
+        const restore = !!(opts && opts.restore);
+        const chipsAll = box.querySelectorAll ? box.querySelectorAll('.gp-menu-chip') : [];
+        Array.prototype.forEach.call(chipsAll, (c) => {
+          if (c.classList) c.classList.remove('is-selected');
+          if (c.removeAttribute) c.removeAttribute('data-gp-menu-selected');
+        });
+        if (chip.classList) chip.classList.add('is-selected');
+        chip.setAttribute('data-gp-menu-selected', '1');
+        const out = box.querySelector ? box.querySelector('.gp-menu-content') : null;
+        if (out) out.innerHTML = String(chip.getAttribute('data-content') || '');
+        if (restore) box.setAttribute('data-gp-menu-restored', '1');
+        else {
+          const idx = chip.getAttribute('data-menu-idx');
+          if (idx != null) memory.set(keyOf(box), String(idx));
+        }
+      };
+      if (typeof window !== 'undefined') window.gpMenuApplySelection = apply;
+      const restoreAll = (root) => {
+        const scope = root && root.querySelectorAll ? root : document;
+        const boxes = scope.querySelectorAll ? scope.querySelectorAll('.gp-menu-box') : [];
+        Array.prototype.forEach.call(boxes, (box) => {
+          if (box.getAttribute && box.getAttribute('data-gp-menu-restored') === '1') return;
+          // ★ 翻页/重绘后 chip 若缺失先按真值重建，保证菜单项可见可选。
+          tlGpMenuEnsureChips(box);
+          const want = memory.get(keyOf(box));
+          if (!want) return;
+          const chips = box.querySelectorAll ? box.querySelectorAll('.gp-menu-chip') : [];
+          let pick = null;
+          Array.prototype.forEach.call(chips, (c) => {
+            if (!pick && String(c.getAttribute('data-menu-idx') || '') === want) pick = c;
+          });
+          if (pick) apply(box, pick, { restore: true });
+        });
+      };
+      document.addEventListener('click', (e) => {
+        const t = e.target && e.target.closest ? e.target : null;
+        if (!t) return;
+        // ① 菜单项编辑器按钮（删除/加入/改指令）——必须在 chip 之前处理（编辑器在抽屉里，不是 chip）。
+        const boxEdit = t.closest('.gp-menu-box');
+        if (boxEdit) {
+          const del = t.closest('.gp-menu-item-del');
+          if (del) {
+            e.preventDefault(); e.stopPropagation();
+            const idx = parseInt(del.getAttribute('data-gp-menu-del'), 10);
+            const specs = tlGpMenuReadSpecs(boxEdit);
+            if (Number.isInteger(idx) && idx >= 0 && idx < specs.length) { specs.splice(idx, 1); tlGpMenuRerender(boxEdit, specs); }
+            return;
+          }
+          const add = t.closest('.gp-menu-add-btn');
+          if (add) {
+            e.preventDefault(); e.stopPropagation();
+            const wrap = add.closest('.gp-menu-item-add');
+            const label = String((wrap && wrap.querySelector('.gp-menu-add-label') && wrap.querySelector('.gp-menu-add-label').value) || '').trim();
+            const dir = String((wrap && wrap.querySelector('.gp-menu-add-dir') && wrap.querySelector('.gp-menu-add-dir').value) || '').trim();
+            if (!label) { if (typeof showToast === 'function') showToast('请先填菜单项标签', 'danger'); return; }
+            const specs = tlGpMenuReadSpecs(boxEdit);
+            specs.push({ label: label, quote: tlMenuQuote(label), directive: dir });
+            tlGpMenuRerender(boxEdit, specs);
+            return;
+          }
+          const edit = t.closest('.gp-menu-item-edit');
+          if (edit) {
+            e.preventDefault(); e.stopPropagation();
+            const idx = parseInt(edit.getAttribute('data-gp-menu-edit'), 10);
+            const specs = tlGpMenuReadSpecs(boxEdit);
+            if (!Number.isInteger(idx) || idx < 0 || idx >= specs.length) return;
+            const orig = String(specs[idx].directive || '');
+            if (typeof window.tlMkEditDirective !== 'function') {
+              if (typeof showToast === 'function') showToast('指令编辑子窗体未就绪', 'danger');
+              return;
+            }
+            // 借快捷插字表单编辑：确认后把新指令回填到这一项，标签/quote 不变。
+            window.tlMkEditDirective(orig, (newDir) => {
+              const live = tlGpMenuReadSpecs(boxEdit);
+              if (Number.isInteger(idx) && idx < live.length) {
+                live[idx].directive = String(newDir || '').trim();
+                tlGpMenuRerender(boxEdit, live);
+              }
+            });
+            return;
+          }
+        }
+        const chip = t.closest('.gp-menu-chip');
+        if (!chip) return;
+        const box = chip.closest ? chip.closest('.gp-menu-box') : null;
+        if (!box) return;
+        e.preventDefault(); e.stopPropagation();
+        apply(box, chip);
+      });
+      // 行内改标签：change 时回填到 specs 并重建（chip 文字同步）。
+      document.addEventListener('change', (e) => {
+        const el = e.target && e.target.classList && e.target.classList.contains('gp-menu-item-label') ? e.target : null;
+        if (!el) return;
+        const box = el.closest ? el.closest('.gp-menu-box') : null;
+        if (!box) return;
+        const idx = parseInt(el.getAttribute('data-gp-menu-label'), 10);
+        const specs = tlGpMenuReadSpecs(box);
+        if (!Number.isInteger(idx) || idx < 0 || idx >= specs.length) return;
+        specs[idx].label = String(el.value || '').trim();
+        specs[idx].quote = tlMenuQuote(specs[idx].label);
+        tlGpMenuRerender(box, specs);
+      });
+      if (typeof MutationObserver !== 'undefined' && document.body) {
+        new MutationObserver(() => restoreAll(document)).observe(document.body, { childList: true, subtree: true });
+      }
+      restoreAll(document);
+    }
+    tlGpMenuInstall();
     function tlExpandGpEnums(text, renderInsert, baseLine) {
       const src = String(text == null ? '' : text);
       if (!TL_ENUM_RE_ANY.test(src)) return src;
@@ -8072,11 +8543,28 @@
       }
       return best;
     }
+    // ★★ 2026-12-10：{menu} 结果框内的引用 → 来源行＝父阶 {menu} 指令行。
+    //   ⛔ 内层指令由 tlRenderWithIncludes(it.directive, index) 单独预渲染（未传 baseLine），
+    //     里面的 {NAME=…} 写的是「内层局部行号 0」，直接当来源会退回第 1 行。
+    //   menu 框自身已写 data-gp-src-line（父阶 0-based 全文行），与 list/whereuse 同口径直接读它。
+    function tlLocateFromMenuRef(ref) {
+      const box = ref && ref.closest ? ref.closest('.gp-menu-box') : null;
+      if (!box) return null;
+      const card = ref && ref.closest ? (ref.closest('.ev-item[data-uid]') || ref.closest('[data-uid]')) : null;
+      const src = box.getAttribute('data-gp-src-line');
+      if (src == null || !/^\d+$/.test(String(src))) return null;
+      let ev = null;
+      try { ev = tlLocateEventsOfCard(card); } catch (e) { ev = null; }
+      return ev ? tlLocateFieldsOf(ev, +src) : null;
+    }
     // ★ 一般引用（名称/TERM/胶囊）：来源取被点引用所在的小事件/区块（用户先前实测口径）。
     function tlLocateFromRef(ref) {
       const card = ref && ref.closest ? (ref.closest('.ev-item[data-uid]') || ref.closest('[data-uid]')) : null;
       let ev = null;
       try { ev = tlLocateEventsOfCard(card); } catch (e) { ev = null; }
+      // ★ {menu} 结果内的引用优先记父阶 menu 指令行（早于 list 胶囊分支，避免内层 list 框抢先）。
+      const menuHit = tlLocateFromMenuRef(ref);
+      if (menuHit) return menuHit;
       // ★ 结果框里的名称胶囊：先按「哪个指令行渲染出这个框」取来源（实测 104，不是围栏101）。
       const listHit = tlLocateFromListNameRef(ref);
       if (listHit) return listHit;
@@ -9403,7 +9891,7 @@
       //   ⚠️ 绝不可按参数值/属性文字找：同一份备注里常有两条同名指令（不同行），
       //   从头遍历 data-gp-include 会先命中前面那行，用户实测第13行错跳到第5行。
       //   占位符按原文顺序注入 → DOM 里 box 顺序 === 原文指令出现顺序，故可用序号精确定位。
-      const dirRe = new RegExp('\\x7b(?:include|whereuse|list|pmenu|locate|enum|breakdown)\\b[^\\x7d]*\\x7d', 'gi');
+      const dirRe = new RegExp('\\x7b(?:include|whereuse|list|pmenu|locate|enum|breakdown|menu)\\b[^\\x7d]*\\x7d', 'gi');
       const own = raw.match(dirRe);
       if (!own || !own.length) return null;
       let scope = row, start = 0, span = Infinity;
@@ -11833,7 +12321,14 @@
       if (!on && typeof tlToggleAllDay === 'function') tlToggleAllDay();
     }
 
-    function tlOpenEventForm(uid, defaultDate, pre) {
+    async function tlOpenEventForm(uid, defaultDate, pre) {
+      if (window.__todoStickyOnly && typeof window.tlEnsureTodoBoardInitialized === 'function') {
+        try {
+          await window.tlEnsureTodoBoardInitialized();
+        } catch (error) {
+          console.error('[TodoList] 开启行程表单前加载关联 Todo 失败:', error);
+        }
+      }
       tlHideTip();
       // 🆕 每次开窗体都重置来源（含 early return 路径），避免上一张便利贴窗体的标记残留到下一张主画面窗体。
       tlEvFormFromNote = !!(pre && pre.fromNote);

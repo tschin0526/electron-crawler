@@ -868,6 +868,18 @@
     /* 🆕 2026-12-09：选中的胶囊用粗一点的边框线描边，与未选中项目区别开（class 与 data 标记都认）。 */
     .gp-enum-chip.is-selected,
     .gp-enum-chip[data-gp-enum-selected="1"] { border-width: 2px; border-color: rgba(212,175,55,1); }
+    /* 🆕 2026-12-10：{menu} 选单胶囊（独立 class，避免被 enum 的点击委托抢跑）。 */
+    .gp-enum-chips.is-menu .gp-menu-chip { flex: 0 0 auto; white-space: nowrap; }
+    .gp-menu-chip {
+      font: inherit; font-size: .85em; padding: .3em .65em; white-space: nowrap;
+      border: 1px solid rgba(212,175,55,.55); border-radius: 999px;
+      background-color: rgba(212,175,55,.08); color: var(--ev-text, #333); cursor: pointer;
+    }
+    .gp-menu-chip:hover { background-color: rgba(212,175,55,.18); }
+    .gp-menu-chip.is-selected,
+    .gp-menu-chip[data-gp-menu-selected="1"] { border-width: 2px; border-color: rgba(212,175,55,1); }
+    .gp-menu-content { border-top: 1px dashed rgba(212,175,55,.45); padding-top: .5em; }
+    .gp-menu-content:empty { display: none; }
     .gp-enum-box .gp-list-filter-bar { display: flex; align-items: center; gap: .4em; flex-wrap: wrap; }
     .gp-enum-box .gp-list-filter-bar .gp-temp-name { display: inline-flex; align-items: center; gap: .25em; font-size: .85em; white-space: nowrap; }
     .gp-enum-box .gp-list-filter-bar select {
@@ -954,6 +966,22 @@
     .gp-enum-item-add .gp-enum-add-btn { grid-area: add; padding: .2em .6em; border: 1px solid #D4AF37; border-radius: 6px; background: rgba(212,175,55,.16); color: #9a7b12; font: inherit; font-size: .85em; cursor: pointer; white-space: nowrap; }
     .gp-enum-item-add .gp-enum-add-btn:hover { background: rgba(212,175,55,.34); }
     .gp-enum-item-add input:disabled { opacity: .45; cursor: not-allowed; }
+    /* 🆕 2026-12-10：{menu} 抽屉「菜单项编辑器」（与主窗同口径） */
+    .gp-menu-box .gp-param-drawer-panel { min-width: 22em; max-width: 34em; }
+    .gp-menu-items-editor { display: flex; flex-direction: column; gap: .35em; margin-top: .45em; padding: .4em; border: 1px dashed var(--gp-border, rgba(212,175,55,.55)); border-radius: 7px; }
+    .gp-menu-item-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .2em; max-height: 11em; overflow-y: auto; }
+    .gp-menu-item-row { display: grid; grid-template-columns: minmax(4em, 7em) minmax(0, 1fr) auto auto; gap: .25em .35em; align-items: center; padding: .18em .35em; border: 1px solid rgba(212,175,55,.45); border-radius: 5px; background: rgba(212,175,55,.08); }
+    .gp-menu-item-label { min-width: 0; width: 100%; font-size: .85em; padding: .1em .3em; }
+    .gp-menu-item-dir { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .76em; opacity: .8; }
+    .gp-menu-item-empty { padding: .15em .2em; font-size: .8em; opacity: .7; }
+    .gp-menu-item-edit { padding: .18em .4em; border: 1px solid #D4AF37; border-radius: 5px; background: rgba(212,175,55,.16); color: #9a7b12; font: inherit; font-size: .78em; cursor: pointer; white-space: nowrap; }
+    .gp-menu-item-edit:hover { background: rgba(212,175,55,.34); }
+    .gp-menu-item-del { width: 1.4em; height: 1.4em; padding: 0; border: 1px solid rgba(220,38,38,.45); border-radius: 4px; background: rgba(220,38,38,.08); color: #b91c1c; font-size: .78em; line-height: 1; cursor: pointer; }
+    .gp-menu-item-del:hover { background: rgba(220,38,38,.22); }
+    .gp-menu-item-add { display: grid; grid-template-columns: minmax(4em, 7em) minmax(0, 1fr) auto; gap: .25em .3em; align-items: center; }
+    .gp-menu-item-add input { min-width: 0; width: 100%; font-size: .85em; }
+    .gp-menu-add-btn { padding: .2em .6em; border: 1px solid #D4AF37; border-radius: 6px; background: rgba(212,175,55,.16); color: #9a7b12; font: inherit; font-size: .85em; cursor: pointer; white-space: nowrap; }
+    .gp-menu-add-btn:hover { background: rgba(212,175,55,.34); }
     .nm-enum-hidden { display: none !important; }
     .gp-include-label-text[hidden], .gp-include-directive[hidden], .gp-exec-directive[hidden],
     .gp-name-list-count[hidden], .gp-name-list-total[hidden] { display: none; }

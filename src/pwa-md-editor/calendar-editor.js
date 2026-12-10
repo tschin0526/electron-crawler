@@ -1663,6 +1663,12 @@ function calGpDrawerBuildDirective(box) {
       'showDirective=' + (b('showDirective') ? 'true' : 'false'),
       'folded=' + (b('folded') ? 'true' : 'false')].join(' ') + '}';
   }
+  if (box.classList.contains('gp-menu-box')) {
+    // ★ {menu} 必须排在 pmenu 之前（三端同口径）：否则「当前执行」被拼成假的 {pmenu NAME ...}。
+    const dirEl = box.querySelector ? box.querySelector('.gp-include-directive') : null;
+    const raw = dirEl ? String(dirEl.textContent || '') : String(box.getAttribute('data-gp-menu-key') || '');
+    return raw.trim();
+  }
   if (box.classList.contains('gp-pmenu-box')) {
     const kind = String(box.getAttribute('data-gp-pmenu-kind') || 'NAME').toUpperCase();
     const parts = [pattern ? '{pmenu ' + kind + '=' + q(pattern) : '{pmenu ' + kind];
@@ -1849,6 +1855,30 @@ function calGpDirectiveMatchList(text) {
   const out = [];
   let m;
   while ((m = re.exec(source))) out.push({ text: m[0], index: m.index });
+  // ★ {menu} 内层含完整花刮号指令，必须按配对扫描整颗 token（⛔[^\}]* 会截断）。
+  //   这里内联扫描（⛔不直接调 calScanMenuTokens）：写回验证脚本会单独抽取本函数实跑。
+  const headRe = /\{\s*menu\b/i;
+  let from = 0;
+  for (;;) {
+    const hm = headRe.exec(source.slice(from));
+    if (!hm) break;
+    const start = from + hm.index;
+    let depth = 0, i = start, quote = '';
+    for (; i < source.length; i++) {
+      const c = source[i];
+      if (quote) { if (c === quote) quote = ''; continue; }
+      if (c === '"' || c === "'" || c === '\u201C' || c === '\u2018') {
+        quote = (c === '\u201C') ? '\u201D' : (c === '\u2018') ? '\u2019' : c;
+        continue;
+      }
+      if (c === '{') depth++;
+      else if (c === '}') { depth--; if (depth === 0) { i++; break; } }
+    }
+    if (i <= start) break;
+    out.push({ text: source.slice(start, i), index: start });
+    from = i;
+  }
+  out.sort((a, b) => a.index - b.index);
   return out;
 }
 function calGpDirectiveReplaceInNotes(text, oldDir, newDir, ordinals) {
@@ -2298,7 +2328,8 @@ function calRenderWithIncludes(text, index, baseLine) {
   const hasBreakdown = CAL_BREAKDOWN_RE_ANY.test(srcText);
   const hasLocate = CAL_LOCATE_RE_ANY.test(srcText);
   const hasEnum = CAL_ENUM_RE_ANY.test(srcText);
-  if (!hasList && !hasPmenu && !hasEnum && !hasTermList && !hasWhereuse && !hasWhereuseName && !hasWhereuseText && !hasBreakdown && !hasLocate && !/\{include\s+(?:name|TERM)\s*=/i.test(srcText)) {
+  const hasMenu = calScanMenuTokens(srcText).length > 0;
+  if (!hasList && !hasPmenu && !hasEnum && !hasMenu && !hasTermList && !hasWhereuse && !hasWhereuseName && !hasWhereuseText && !hasBreakdown && !hasLocate && !/\{include\s+(?:name|TERM)\s*=/i.test(srcText)) {
     return renderMarkdown(calRenderNameRefs(
       calRenderTermDefs(calRenderNoteMarkersLines(text), locateBaseLine), locateBaseLine));
   }
@@ -2306,8 +2337,16 @@ function calRenderWithIncludes(text, index, baseLine) {
   let seq = 0;
   const ph = new Map();
   let prepared = text;
+  // 🆕 {menu} 先展开，内层指令留作点选后的内容。
+  if (hasMenu) {
+    prepared = calExpandGpMenus(prepared, (parsed, items, directive, showDirective, folded, srcLine) => {
+      const tok = '%%TLMENU_' + (seq++) + '_ZZ%%';
+      ph.set(tok, { parsed, items, directive, showDirective, folded, srcLine, isMenu: true });
+      return tok;
+    }, index, locateBaseLine);
+  }
   if (true) {
-    prepared = calExpandGpIncludes(text, index, (raw, nm, showLabel, directive, showDirective, folded, missing) => {
+    prepared = calExpandGpIncludes(prepared, index, (raw, nm, showLabel, directive, showDirective, folded, missing) => {
           const tok = '%%TLINC_' + (seq++) + '_ZZ%%';
           ph.set(tok, { raw, nm, showLabel, directive, showDirective, folded, missing });
       return tok;
@@ -2387,6 +2426,7 @@ function calRenderWithIncludes(text, index, baseLine) {
       : v.isWhereuse ? calGpWhereuseBoxHtml(v.term, v.hits, v.showCount, v.directive, v.folded, v.showDirective, v.boxNo, undefined, v.srcLine)
       : v.isPmenu ? calGpPmenuBoxHtml(v.items, v.directive, v.folded, v.pattern, v.kind, undefined, v.showDirective)
       : v.isEnum ? calGpEnumBoxHtml(v.parsed, v.items, v.directive, v.showDirective, v.folded, v.srcLine)
+      : v.isMenu ? calGpMenuBoxHtml(v.parsed, v.items, v.directive, v.showDirective, v.folded, v.srcLine)
       : v.isTermList ? calGpTermListBoxHtml(v.list, v.showCount, v.directive, v.folded, v.pattern, v.showDirective, v.onlyFenced)
       : v.isList && v.kind === 'SCHEDULE' ? calGpScheduleListBoxHtml(v.list, v.showCount, v.directive, v.folded, v.pattern, v.showDirective, v.onlySticky, v.srcLine)
       : v.isList ? calGpNameListBoxHtml(v.list, v.showCount, v.directive, v.folded, v.pattern, v.showDirective, v.srcLine)
@@ -2406,14 +2446,22 @@ function calTaskLineWithIncludes(line, index, uid, i, canEdit, opts) {
   const hasBreakdown = CAL_BREAKDOWN_RE_ANY.test(String(line));
   const hasLocate = CAL_LOCATE_RE_ANY.test(String(line));
   const hasEnum = CAL_ENUM_RE_ANY.test(String(line));
-  if (!hasList && !hasPmenu && !hasEnum && !hasTermList && !hasWhereuse && !hasWhereuseName && !hasBreakdown && !hasLocate && !/\{include\s/.test(String(line))) {
+  const hasMenu = calScanMenuTokens(line).length > 0;
+  if (!hasList && !hasPmenu && !hasEnum && !hasMenu && !hasTermList && !hasWhereuse && !hasWhereuseName && !hasBreakdown && !hasLocate && !/\{include\s/.test(String(line))) {
     return calNoteCheckLineHtml(line, uid, i, canEdit, opts);
   }
   let seq = 0;
   const ph = new Map();
   let prepared = line;
+  if (hasMenu) {
+    prepared = calExpandGpMenus(prepared, (parsed, items, directive, showDirective, folded, srcLine) => {
+      const tok = '%%TLMENU_' + (seq++) + '_ZZ%%';
+      ph.set(tok, { parsed, items, directive, showDirective, folded, srcLine, isMenu: true });
+      return tok;
+    }, index, i);
+  }
   if (true) {
-    prepared = calExpandGpIncludes(line, index, (raw, nm, showLabel, directive, showDirective, folded, missing) => {
+    prepared = calExpandGpIncludes(prepared, index, (raw, nm, showLabel, directive, showDirective, folded, missing) => {
           const tok = '%%TLINC_' + (seq++) + '_ZZ%%';
           ph.set(tok, { raw, nm, showLabel, directive, showDirective, folded, missing });
       return tok;
@@ -2483,6 +2531,7 @@ function calTaskLineWithIncludes(line, index, uid, i, canEdit, opts) {
       : v.isWhereuse ? calGpWhereuseBoxHtml(v.term, v.hits, v.showCount, v.directive, v.folded, v.showDirective, v.boxNo, undefined, v.srcLine)
       : v.isPmenu ? calGpPmenuBoxHtml(v.items, v.directive, v.folded, v.pattern, v.kind, undefined, v.showDirective)
       : v.isEnum ? calGpEnumBoxHtml(v.parsed, v.items, v.directive, v.showDirective, v.folded, v.srcLine)
+      : v.isMenu ? calGpMenuBoxHtml(v.parsed, v.items, v.directive, v.showDirective, v.folded, v.srcLine)
       : v.isTermList ? calGpTermListBoxHtml(v.list, v.showCount, v.directive, v.folded, v.pattern, v.showDirective, v.onlyFenced)
       : v.isList ? calGpNameListBoxHtml(v.list, v.showCount, v.directive, v.folded, v.pattern, v.showDirective, v.srcLine)
       : calGpIncludeBoxHtml(v.raw, v.nm, v.showLabel, v.directive, v.showDirective, v.folded, index, v.missing);
@@ -3036,6 +3085,160 @@ calGpPmenuInstall();
 // ========== 🆕 2026-12-04：{enum TERM="X",NAME="Y" …} 主动列举选单（LITE，与桌面/VIEW 同口径） ==========
 //   与 pmenu 共用候选池/结果框/委托；差别：enum 按指令主动列举，保持出现顺序。
 //   参数：layout=vertical|horizontal（默认 vertical）；action=show|jump（默认 show）。
+// ========== 🆕 2026-12-10：{menu} 横式选单（LITE，与桌面/VIEW 同口径） ==========
+const CAL_MENU_HEAD_RE = /\{\s*menu\b/i;
+function calMenuEsc(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+function calScanMenuTokens(text) {
+  const s = String(text == null ? '' : text);
+  const out = [];
+  let from = 0;
+  for (;;) {
+    const m = CAL_MENU_HEAD_RE.exec(s.slice(from));
+    if (!m) break;
+    const start = from + m.index;
+    let depth = 0, i = start, quote = '';
+    for (; i < s.length; i++) {
+      const c = s[i];
+      if (quote) { if (c === quote) quote = ''; continue; }
+      if (c === '"' || c === "'" || c === '\u201C' || c === '\u2018') {
+        quote = (c === '\u201C') ? '\u201D' : (c === '\u2018') ? '\u2019' : c;
+        continue;
+      }
+      if (c === '{') depth++;
+      else if (c === '}') { depth--; if (depth === 0) { i++; break; } }
+    }
+    if (i <= start) break;
+    out.push({ token: s.slice(start, i), index: start, end: i });
+    from = i;
+  }
+  return out;
+}
+function calParseMenuToken(token) {
+  const s = String(token == null ? '' : token).trim();
+  const open = s.indexOf('{');
+  const close = s.lastIndexOf('}');
+  const body = s.slice(open + 1, close < 0 ? s.length : close).replace(/^\s*menu\b/i, '');
+  const items = [];
+  let p = 0;
+  while (p < body.length) {
+    while (p < body.length && /[\s,]/.test(body[p])) p++;
+    if (p >= body.length) break;
+    let label = '', quote = '';
+    const c = body[p];
+    if (c === '"' || c === "'" || c === '\u201C' || c === '\u2018') {
+      const closeCh = (c === '\u201C') ? '\u201D' : (c === '\u2018') ? '\u2019' : c;
+      const qStart = p++;
+      const lStart = p;
+      while (p < body.length && body[p] !== closeCh) p++;
+      label = body.slice(lStart, p).trim();
+      if (p < body.length) p++;
+      quote = body.slice(qStart, p);
+    } else if (c === '{') {
+      const qStart = p;
+      const end = body.indexOf('}', p + 1);
+      if (end < 0) break;
+      label = body.slice(p + 1, end).trim();
+      p = end + 1;
+      quote = body.slice(qStart, p);
+    }
+    while (p < body.length && /\s/.test(body[p])) p++;
+    if (body[p] !== '=') break;
+    p++;
+    while (p < body.length && /\s/.test(body[p])) p++;
+    if (body[p] !== '{') break;
+    const dStart = p;
+    let depth = 0, dq = '';
+    for (; p < body.length; p++) {
+      const ch = body[p];
+      if (dq) { if (ch === dq) dq = ''; continue; }
+      if (ch === '"' || ch === "'" || ch === '\u201C' || ch === '\u2018') {
+        dq = (ch === '\u201C') ? '\u201D' : (ch === '\u2018') ? '\u2019' : ch;
+        continue;
+      }
+      if (ch === '{') depth++;
+      else if (ch === '}') { depth--; if (depth === 0) { p++; break; } }
+    }
+    const directive = body.slice(dStart, p);
+    if (label && directive) items.push({ label: label, quote: quote || ('"' + label + '"'), directive: directive, kind: 'MENU' });
+  }
+  const tail = body.slice(p);
+  const readBool = (key, dflt) => {
+    const mm = tail.match(new RegExp('(?:^|[\\s,])' + key + '\\s*=\\s*(true|false|1|0|yes|no)', 'i'));
+    if (!mm) return dflt;
+    return /^(true|1|yes)$/i.test(mm[1]);
+  };
+  return { items: items, showDirective: readBool('showDirective', true), folded: readBool('folded', false) };
+}
+function calExpandGpMenus(text, renderInsert, index, baseLine) {
+  const tokens = calScanMenuTokens(text);
+  if (!tokens.length) return text;
+  const base = Number.isFinite(+baseLine) ? +baseLine : 0;
+  let out = String(text);
+  for (let k = tokens.length - 1; k >= 0; k--) {
+    const t = tokens[k];
+    const parsed = calParseMenuToken(t.token);
+    const items = (parsed.items || []).map((it) => {
+      let html = '';
+      try { html = calRenderWithIncludes(it.directive, index, base); } catch (_) {
+        html = '<div class="gp-include-missing">无法展开此指令：' + calMenuEsc(it.directive) + '</div>';
+      }
+      return { kind: 'MENU', name: it.label, quote: it.quote, directive: it.directive, html: html, hasNav: false };
+    });
+    const srcLine = base + out.slice(0, t.index).split('\n').length - 1;
+    const box = renderInsert(parsed, items, t.token, parsed.showDirective !== false, parsed.folded, srcLine);
+    out = out.slice(0, t.index) + box + out.slice(t.end);
+  }
+  return out;
+}
+// ★ 跨行 {menu} 必须在 calSplitMdBlocks 之前先保护成占位符（保行数），否则 task 行只拿到半颗 token。
+function calProtectMenuTokensForNotes(raw, index) {
+  const src = String(raw == null ? '' : raw);
+  const tokens = calScanMenuTokens(src);
+  if (!tokens.length) return { text: src, boxes: [] };
+  const boxes = [];
+  let out = '', pos = 0;
+  tokens.forEach((t, n) => {
+    out += src.slice(pos, t.index);
+    const parsed = calParseMenuToken(t.token);
+    const items = (parsed.items || []).map((it) => {
+      let html = '';
+      try { html = calRenderWithIncludes(it.directive, index, 0); } catch (_) {
+        html = '<div class="gp-include-missing">无法展开此指令：' + calMenuEsc(it.directive) + '</div>';
+      }
+      return { kind: 'MENU', name: it.label, quote: it.quote, directive: it.directive, html: html, hasNav: false };
+    });
+    const srcLine = src.slice(0, t.index).split('\n').length - 1;
+    boxes.push(calGpMenuBoxHtml(parsed, items, t.token, parsed.showDirective !== false, parsed.folded, srcLine));
+    const newlines = (t.token.match(/\n/g) || []).length;
+    out += '%%CALMENUPROT_' + n + '_ZZ%%' + (newlines ? '\n'.repeat(newlines) : '');
+    pos = t.end;
+  });
+  out += src.slice(pos);
+  return { text: out, boxes: boxes };
+}
+function calGpMenuBoxHtml(parsed, items, directive, showDirective, folded, srcLine) {
+  const arr = Array.isArray(items) ? items : [];
+  const showDir = showDirective !== false;
+  const spec = calMenuEsc(JSON.stringify(arr.map((it) => ({ label: it.name, quote: it.quote, directive: it.directive }))));
+  const badge = '<span class="gp-include-badge is-name" title="选单项再执行指令"><span class="gp-brace-mark">{ }</span></span>';
+  const foldAttr = folded === true ? ' checked data-gp-fold-default="1"'
+    : folded === false ? ' data-gp-fold-default="0"' : '';
+  const fold = '<label class="gp-include-fold" title="折叠/展开内容"><input type="checkbox" class="gp-include-fold-cb"' + foldAttr + '><span class="gp-include-fold-ico">\u25BE</span></label>';
+  const legend = '<legend class="gp-include-label">' + fold + badge + '选单指令 <span class="gp-name-list-total">' + arr.length + '</span></legend>';
+  const dirHtml = '<div class="gp-include-directive"' + (showDir ? '' : ' hidden') + '>' + calMenuEsc(directive || '') + '</div>' + calGpExecDirectiveHtml(showDir);
+  const chips = arr.map((it, i) => '<button type="button" class="gp-menu-chip" data-menu-idx="' + i + '"' +
+    ' data-menu-directive="' + calMenuEsc(it.directive || '') + '"' +
+    ' data-content="' + calMenuEsc(it.html || '') + '">' + calMenuEsc(it.name || '') + '</button>').join('');
+  return '<fieldset class="gp-include-box gp-pmenu-box gp-menu-box" data-gp-menu="1" data-gp-menu-items="' + spec + '"' +
+    ' data-gp-menu-key="' + calMenuEsc(directive || '') + '"' +
+    (Number.isFinite(+srcLine) ? ' data-gp-src-line="' + (+srcLine) + '"' : '') + '>' + legend + dirHtml +
+    '<div class="gp-include-body"><div class="gp-enum-chips is-menu gp-menu-chips">' + chips + '</div>' +
+    '<div class="gp-menu-content"></div></div></fieldset>';
+}
 const CAL_ENUM_RE_ANY = /\{enum\b[^}]*\}/i;
 const CAL_ENUM_RE_ONE = /\{enum\b[^}]*\}/gi;
 function calParseEnumToken(token) {
@@ -3570,6 +3773,61 @@ function calGpEnumInstall() {
   }
 }
 calGpEnumInstall();
+// 🆕 {menu} 点选与「本次运行内保持」记忆（重启页面/进程才清）。
+function calGpMenuInstall() {
+  if (typeof window !== 'undefined' && window.__calMenuBound) return;
+  if (typeof window !== 'undefined') window.__calMenuBound = true;
+  if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
+  const memory = new Map();
+  const keyOf = (box) => String((box && box.getAttribute && box.getAttribute('data-gp-menu-key')) || '');
+  const apply = (box, chip, opts) => {
+    if (!box || !chip) return;
+    const restore = !!(opts && opts.restore);
+    const chipsAll = box.querySelectorAll ? box.querySelectorAll('.gp-menu-chip') : [];
+    Array.prototype.forEach.call(chipsAll, (c) => {
+      if (c.classList) c.classList.remove('is-selected');
+      if (c.removeAttribute) c.removeAttribute('data-gp-menu-selected');
+    });
+    if (chip.classList) chip.classList.add('is-selected');
+    chip.setAttribute('data-gp-menu-selected', '1');
+    const out = box.querySelector ? box.querySelector('.gp-menu-content') : null;
+    if (out) out.innerHTML = String(chip.getAttribute('data-content') || '');
+    if (restore) box.setAttribute('data-gp-menu-restored', '1');
+    else {
+      const idx = chip.getAttribute('data-menu-idx');
+      if (idx != null) memory.set(keyOf(box), String(idx));
+    }
+  };
+  if (typeof window !== 'undefined') window.gpMenuApplySelection = apply;
+  const restoreAll = (root) => {
+    const scope = root && root.querySelectorAll ? root : document;
+    const boxes = scope.querySelectorAll ? scope.querySelectorAll('.gp-menu-box') : [];
+    Array.prototype.forEach.call(boxes, (box) => {
+      if (box.getAttribute && box.getAttribute('data-gp-menu-restored') === '1') return;
+      const want = memory.get(keyOf(box));
+      if (!want) return;
+      const chips = box.querySelectorAll ? box.querySelectorAll('.gp-menu-chip') : [];
+      let pick = null;
+      Array.prototype.forEach.call(chips, (c) => {
+        if (!pick && String(c.getAttribute('data-menu-idx') || '') === want) pick = c;
+      });
+      if (pick) apply(box, pick, { restore: true });
+    });
+  };
+  document.addEventListener('click', (e) => {
+    const chip = e.target && e.target.closest && e.target.closest('.gp-menu-chip');
+    if (!chip) return;
+    const box = chip.closest ? chip.closest('.gp-menu-box') : null;
+    if (!box) return;
+    e.preventDefault(); e.stopPropagation();
+    apply(box, chip);
+  });
+  if (typeof MutationObserver !== 'undefined' && document.body) {
+    new MutationObserver(() => restoreAll(document)).observe(document.body, { childList: true, subtree: true });
+  }
+  restoreAll(document);
+}
+calGpMenuInstall();
 function calExpandGpEnums(text, renderInsert, baseLine) {
   const src = String(text == null ? '' : text);
   if (!CAL_ENUM_RE_ANY.test(src)) return src;
@@ -4671,6 +4929,15 @@ function calRenderNotes(notes, uid, forceEditable) {
   const raw = String(notes).replace(/\r\n/g, '\n');
   // 🆕 2026-11-16：整份 notes 只建一次 {include} 索引，无语法时不扫描。
   const gpIncludeIndex = /\{include\s+(?:name|TERM)\s*=/i.test(raw) ? calCollectGpIncludeIndex() : null;
+  const menuProtection = calProtectMenuTokensForNotes(raw, gpIncludeIndex);
+  const renderRaw = menuProtection.text;
+  const injectMenus = (html) => {
+    let out = String(html == null ? '' : html);
+    menuProtection.boxes.forEach((box, n) => {
+      out = out.split('%%CALMENUPROT_' + n + '_ZZ%%').join(box);
+    });
+    return out;
+  };
   if (!calNotesCanEdit(uid, forceEditable)) {
     // ★ 2026-12-01：项次必须与便利贴 canEdit 分支一致——便利贴对每个 calSplitMdBlocks
     //   单元都给一颗圆点（task 行内 ✎ / 其它单元外层 ✎）。旧 ro 分支只包 gp+hr，
@@ -4679,13 +4946,13 @@ function calRenderNotes(notes, uid, forceEditable) {
     //   roDot 仍走既有 calOpenEditBlockDialog / calOpenEditNoteCheckDialog → calNotesRoLocked 守门。
     const roDot = !!(uid && (state.calEvents || []).some((x) => x && x.uid === uid && x.ro));
     // ★ 编号由 JS 按 block 序号写进 counter-set，CSS 只负责显示（避免隐藏/重置让编号跳到 24）。
-    const allBlocks = calSplitMdBlocks(raw);
+    const allBlocks = calSplitMdBlocks(renderRaw);
     const seqByLine = new Map();
     allBlocks.forEach((b, idx) => { seqByLine.set(b.start, idx + 1); });
-    const display = calNotesWithChecks(calStripGpMarkers(raw), uid, false, roDot ? { roDot: true, seqByLine: seqByLine } : undefined);
+    const display = calNotesWithChecks(calStripGpMarkers(renderRaw), uid, false, roDot ? { roDot: true, seqByLine: seqByLine } : undefined);
     const renderChunk = (s, base) => calRenderWithIncludes(s, gpIncludeIndex, base);
     const wrapBlocks = roDot ? allBlocks : allBlocks.filter((b) => b.type === 'gp' || b.type === 'hr');
-    if (!wrapBlocks.length) return renderChunk(display);
+    if (!wrapBlocks.length) return injectMenus(renderChunk(display, 0));
     const dLines = display.split('\n');
     let out = '', cursor = 0;
     wrapBlocks.forEach((b) => {
@@ -4720,11 +4987,11 @@ function calRenderNotes(notes, uid, forceEditable) {
       cursor = b.end + 1;
     });
     if (cursor < dLines.length) out += renderChunk(dLines.slice(cursor).join('\n'), cursor);
-    return out;
+    return injectMenus(out);
   }
-  const lines = raw.split('\n');
+  const lines = renderRaw.split('\n');
   let out = '';
-  const allEditBlocks = calSplitMdBlocks(raw);
+  const allEditBlocks = calSplitMdBlocks(renderRaw);
   // ★ 可编辑分支（便利贴走这里）也要写实体项次。
   const editSeqByLine = new Map();
   allEditBlocks.forEach((b, idx) => { editSeqByLine.set(b.start, idx + 1); });
@@ -4767,7 +5034,7 @@ function calRenderNotes(notes, uid, forceEditable) {
       '\',' + b.start + ',' + b.end + ',\'' + b.type + '\')">' + seqText + '✎</button>' +
       calRenderWithIncludes(prepared, gpIncludeIndex, b.start) + '</div>';
   });
-  return out;
+  return injectMenus(out);
 }
 // 最小 MD 表達單元切分（與桌面 tlSplitMdBlocks 同演算法）：回傳 [{start,end,type}]（行索引含頭尾，end 不是開區間）。
 //   code 代碼圍欄整塊原子 / table 表格 / heading 標題 / hr 分隔線 / quote 引用 / task 勾選行（逐行）/
@@ -8844,7 +9111,7 @@ function calGpBoxAnchorForLine(root, line, lines) {
     }
     return hit ? (hit.closest('.md-unit') || hit) : null;
   }
-  const dirRe = new RegExp('\\x7b(?:include|whereuse|list|pmenu|locate|enum|breakdown)\\b[^\\x7d]*\\x7d', 'gi');
+  const dirRe = new RegExp('\\x7b(?:include|whereuse|list|pmenu|locate|enum|breakdown|menu)\\b[^\\x7d]*\\x7d', 'gi');
   const own = raw.match(dirRe);
   if (!own || !own.length) return null;
   let scope = root, start = 0, span = Infinity;

@@ -959,7 +959,11 @@
 //       只改 CSS → 资源查询戳刷为 enum-menu-scrollbar-20261209，APP_VERSION/manifest 1.10.221→1.10.222。
 // v411：滚动条再细（视觉约 3px）：命中区 .6em ＋ thumb 上下各 .17em 透明 border ＋ background-clip: content-box。
 //       资源查询戳刷为 enum-menu-scrollbar2-20261209，APP_VERSION/manifest 1.10.222→1.10.223。
-const CACHE_NAME = 'md-editor-lite-v411';
+// v412：新增 {menu} 横式选单指令（嵌套花刮号解析、三端渲染、点选框内替换、便利贴选择记忆）。
+//       资源查询戳刷为 menu-directive-20261210，APP_VERSION/manifest 1.10.223→1.10.224。
+// v413：跨行 {menu} 在分块前先保护整颗 token（桌面主窗与 LITE 同修），避免内层指令被拆成独立块直接渲染。
+//       资源查询戳刷为 menu-directive-crossline-20261210，APP_VERSION/manifest 1.10.224→1.10.225。
+const CACHE_NAME = 'md-editor-lite-v414';
 const ASSETS = [
   './',
   './index.html',
@@ -973,7 +977,7 @@ const ASSETS = [
   './marker-quick-insert-lite.js',
   './sticky-settings.js',
   './sticky-notes.js',
-  '/marker-quick-insert-main.js?v=enum-items-editor-20261209',
+  '/marker-quick-insert-main.js?v=menu-directive-crossline-20261210',
   './manifest.json',
   './icon.svg',
   './icon-180.png',

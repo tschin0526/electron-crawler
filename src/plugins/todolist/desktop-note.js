@@ -5146,8 +5146,23 @@ function noteRestorePmenuSelection() {
   Array.prototype.forEach.call(boxes, (box) => {
     const sel = box.querySelector ? box.querySelector('.gp-pmenu-select') : null;
     const chip = box.querySelector ? box.querySelector('.gp-enum-chip[data-gp-enum-selected="1"]') : null;
+    const menuChip = box.querySelector ? box.querySelector('.gp-menu-chip[data-gp-menu-selected="1"]') : null;
     const out = box.querySelector ? box.querySelector('.gp-pmenu-content') : null;
     const navBtn = box.querySelector ? box.querySelector('.gp-pmenu-nav-btn') : null;
+    // 🆕 {menu}：主进程已把选中 chip 标进 HTML，交 VIEW 引擎静默回填框内结果。
+    if (box.classList && box.classList.contains('gp-menu-box')) {
+      // ★ 2026-12-10：翻页回来若 chip 整排缺失（结果内容覆盖菜单项），先用真值 data-gp-menu-items 重建，
+      //   保证菜单项永远可点选；重建后重取选中标记（主进程注入的标记落在原 chip 上，缺失时只能重建未选态）。
+      let liveMenuChip = menuChip;
+      if (!box.querySelector('.gp-menu-chip') && typeof window !== 'undefined' && typeof window.gpMenuEnsureChips === 'function') {
+        try { window.gpMenuEnsureChips(box); } catch (_) { /* 重建失败维持原状 */ }
+        liveMenuChip = box.querySelector('.gp-menu-chip[data-gp-menu-selected="1"]');
+      }
+      if (liveMenuChip && typeof window !== 'undefined' && typeof window.gpMenuApplySelection === 'function') {
+        try { window.gpMenuApplySelection(box, liveMenuChip, { restore: true }); } catch (_) { /* 回填失败维持未选态 */ }
+      }
+      return;
+    }
     // 🆕 enum 框：选中的 option 或 chip 都交给 VIEW 引擎回填（内容＋定位钮＋gp-locate-go 一次到位）。
     if (box.classList && box.classList.contains('gp-enum-box')) {
       let ref = chip;
@@ -5225,6 +5240,16 @@ function noteInitIncludeFoldDelegate() {
       const cidx = chip.getAttribute('data-enum-idx');
       if (cord >= 0 && cidx != null) {
         ipcRenderer.invoke('pmenu-select-set', { key: KEY, idx: IDX, ord: cord, index: String(cidx) }).catch(() => {});
+      }
+    }
+    // 🆕 2026-12-10：{menu} chip 也是 click，选择必须写进主进程内存（翻页/重绘后不初始化）。
+    const menuChip = target.closest('.gp-menu-chip');
+    if (menuChip) {
+      const mbox = menuChip.closest('.gp-pmenu-box');
+      const mord = mbox ? Array.prototype.indexOf.call(body.querySelectorAll('.gp-pmenu-box'), mbox) : -1;
+      const midx = menuChip.getAttribute('data-menu-idx');
+      if (mord >= 0 && midx != null) {
+        ipcRenderer.invoke('pmenu-select-set', { key: KEY, idx: IDX, ord: mord, index: String(midx) }).catch(() => {});
       }
     }
   });
@@ -7040,8 +7065,28 @@ function noteSrcLineOfNameRef(ref, ev) {
   return best;
 }
 // ★ 一般引用（名称/TERM/胶囊）：来源取被点引用所在的小事件/区块（用户先前实测口径）。
+// ★★ 2026-12-10：{menu} 结果框内的引用 → 来源行＝父阶 {menu} 指令行。
+//   ⛔ 便利贴的 menu 框 data-gp-src-line 是「块内相对行号」（gpExpandGpMenus 传 baseLine=0），
+//     不能直接当全文行号；改用 noteGpBoxAnchorForLine 反查原文 {menu ...} 行（与 whereuse/list 同口径）。
+//   内层 {NAME=…} 的局部行号 0 会误记成第 1 行，就是用户回报的根因。
+function noteLocateFromMenuRef(ref) {
+  const box = ref && ref.closest ? ref.closest('.gp-menu-box') : null;
+  if (!box) return null;
+  const body = document.getElementById('body');
+  const ev = (typeof sourceEvent === 'function') ? sourceEvent(KEY) : null;
+  if (!body || !ev || typeof noteGpBoxAnchorForLine !== 'function') return null;
+  const lines = String(ev.notes || '').replace(/\r\n/g, '\n').split('\n');
+  for (let i = 0; i < lines.length; i += 1) {
+    if (!/\{\s*menu\b/i.test(lines[i])) continue;
+    if (noteGpBoxAnchorForLine(body, i, lines) === box) return noteLocateFieldsOf(ev, i);
+  }
+  return null;
+}
 function noteLocateFromRef(ref) {
   const ev = (typeof sourceEvent === 'function') ? sourceEvent(KEY) : null;
+  // ★ {menu} 结果内的引用优先记父阶 menu 指令行（早于 list 胶囊分支，避免内层 list 框抢先）。
+  const menuHit = noteLocateFromMenuRef(ref);
+  if (menuHit) return menuHit;
   // ★ 结果框里的名称胶囊：先按「哪个指令行渲染出这个框」取来源（实测 104，不是围栏101）。
   const listHit = noteLocateFromListNameRef(ref);
   if (listHit) return listHit;
@@ -7288,7 +7333,7 @@ function noteGpBoxAnchorForLine(body, line, lines) {
   }
   // ★ 花刮号指令行：按「行号所属围栏 + 指令出现序号」定位结果框，⛔不按参数值/文字找。
   //   同一份备注里常有两条同名指令（不同行），从头遍历属性会先命中前面那行。
-  const dirRe = new RegExp('\\x7b(?:include|whereuse|list|pmenu|locate|enum|breakdown)\\b[^\\x7d]*\\x7d', 'gi');
+  const dirRe = new RegExp('\\x7b(?:include|whereuse|list|pmenu|locate|enum|breakdown|menu)\\b[^\\x7d]*\\x7d', 'gi');
   const own = raw.match(dirRe);
   if (!own || !own.length) return null;
   let scope = body, start = 0, span = Infinity;
@@ -9038,6 +9083,12 @@ function notifyQueueFromOrder() {
     if (!note || !note.notify || !isViewKey(note.key)) return;
     out.push({ index: i, seconds: notifySecondsOf(note) });
   });
+  // [NOTIFY-DIAG] 节点4：便利贴窗拿到的 flipOrder 与最终通知队列
+  console.log('[NOTIFY-DIAG] ④ notifyQueue flipOrder=' + flipOrder.length +
+    ' notify贴=' + flipOrder.filter(n => n && n.notify).length +
+    ' view贴=' + flipOrder.filter(n => n && isViewKey(n.key)).length +
+    ' → 队列=' + out.length +
+    ' keys=' + JSON.stringify(flipOrder.filter(n => n && n.notify).map(n => n.key)));
   return out;
 }
 function notifySetChrome(on) {
@@ -10036,6 +10087,24 @@ function noteMarkerDetectFromBracketSelection(raw) {
   });
   return { def: def, preset: preset };
 }
+// {menu} 内层还有完整花刮号指令，普通 /\{[^{}]*\}/ 会在第一颗内层 } 截断；单独做配对扫描。
+function noteMarkerScanMenuToken(text) {
+  const s = String(text == null ? '' : text);
+  const m = /\{\s*menu\b/i.exec(s);
+  if (!m) return '';
+  let depth = 0, i = m.index, quote = '';
+  for (; i < s.length; i++) {
+    const c = s[i];
+    if (quote) { if (c === quote) quote = ''; continue; }
+    if (c === '"' || c === "'" || c === '\u201C' || c === '\u2018') {
+      quote = (c === '\u201C') ? '\u201D' : (c === '\u2018') ? '\u2019' : c;
+      continue;
+    }
+    if (c === '{') depth++;
+    else if (c === '}') { depth--; if (depth === 0) return s.slice(m.index, i + 1); }
+  }
+  return '';
+}
 function noteMarkerDetectFromSelection(raw) {
   const text = String(raw == null ? '' : raw).trim();
   if (!text) return null;
@@ -10046,8 +10115,11 @@ function noteMarkerDetectFromSelection(raw) {
     breakdonw: 'breakdown', breawdown: 'breakdown', breardown: 'breakdown',
     enmu: 'enum'
   };
-  const headRe = '(include|name|whereuse|list|pmenu|gp|locate|breakdown|enum|' + Object.keys(headAlias).join('|') + ')';
-  const tokens = text.match(/\{[^{}]*\}/g) || [];
+  const headRe = '(include|name|whereuse|list|pmenu|gp|locate|breakdown|enum|menu|' + Object.keys(headAlias).join('|') + ')';
+  const tokens = [];
+  const menuToken = noteMarkerScanMenuToken(text);
+  if (menuToken) tokens.push(menuToken);
+  (text.match(/\{[^{}]*\}/g) || []).forEach((t) => { if (tokens.indexOf(t) < 0) tokens.push(t); });
   const token = tokens.find((t) => new RegExp('^\\{' + headRe + '\\b', 'i').test(t)) || tokens[0];
   if (!token) return noteMarkerDetectFromBracketSelection(text);
   const p = noteMarkerParseDirectiveAttrs(token);
@@ -10055,6 +10127,11 @@ function noteMarkerDetectFromSelection(raw) {
   const bool = (k) => Object.prototype.hasOwnProperty.call(p.attrs, k) ? String(p.attrs[k]) : '';
   const headRaw = p.head.toLowerCase();
   const head = headAlias[headRaw] || headRaw;
+  // 🆕 {menu}：内层指令原文整段带入表单；raw 字段保留 { } 与引号形态，不重写用户写法。
+  if (head === 'menu') {
+    const def = NOTE_MARKER_DEFS.find((d) => d.id === 'menu');
+    return def ? { def: def, preset: { raw: String(p.body || '').trim() } } : null;
+  }
   // ★ 2026-12-06：{NAME="X"} 是独立名称引用，不是 {include NAME=...}；主窗/VIEW 都要求 { 紧邻 NAME=。
   if (head === 'name') {
     let name = String(p.attrs.name || '').trim();
@@ -10764,6 +10841,17 @@ const NOTE_MARKER_DEFS = [
     }
   },
   {
+    id: 'menu', label: '🍱 {menu} 横式选单', forbid: '',
+    syntax: '{menu {插入}={include NAME="..." showDirective=true folded=false} “查找”={whereuse NAME="*花刮号*" showCount=false showDirective=true folded=false} }',
+    fields: [
+      { key: 'raw', label: '菜单项目（每行一项：标签={内层指令}）', type: 'textarea',
+        required: true, preserveWhitespace: true, rows: 6,
+        placeholder: '插入={include NAME="如何插入TERM详细说明的内容?" showLabel=true showDirective=true folded=false}\n查找={whereuse NAME="*花刮号*" showCount=false showDirective=true folded=false}\n清单={list NAME showCount=false showDirective=true folded=false}' }
+    ],
+    check: (v) => String(v.raw || '').trim() ? '' : '至少要写一个菜单项目',
+    build: (v) => '{menu ' + String(v.raw || '').trim().replace(/\s*\n\s*/g, ' ') + '}'
+  },
+  {
     id: 'codeblock', label: '🧑‍💻 Markdown 代码块', syntax: '```语言\\n代码内容\\n```',
     fields: [
       { key: 'code', label: '代码内容', type: 'textarea', required: true, preserveWhitespace: true, rows: 7,
@@ -10801,6 +10889,8 @@ const NOTE_MARKER_TAP_GAP = 400;      // 相邻两下 Shift 的最大间隔（ms
 const NOTE_MARKER_TAP_COUNT = 3;
 let noteMarkerTaps = [];
 let noteMarkerDef = null;
+// 🆕 2026-12-10：{menu} 属性编辑器借本表单改「菜单项指令」——有值时确认走回填回调，不插入光标。
+let noteMarkerDoneCb = null;
 // ★ 2026-12-06：快捷插字浮层可从两处叫出——小圆点弹窗 #addCheckInput、左下钮进入的全文编辑 #editArea。
 //   host 决定选区读取与插入目标；⛔不能写死 #addCheckInput，否则全文编辑会把标示插进看不见的弹窗。
 let noteMarkerHostEl = null;
@@ -10840,6 +10930,7 @@ function noteMarkerClose(refocus) {
   const ov = noteMarkerOv();
   if (ov) ov.classList.remove('show');
   noteMarkerDef = null;
+  noteMarkerDoneCb = null;
   noteMarkerResetTaps();
   noteMarkerEnumSyncers.length = 0;
   if (refocus) { const inp = noteMarkerInput(); if (inp) inp.focus(); }
@@ -11006,8 +11097,9 @@ function noteMarkerApplyPreset(def, preset) {
     }
   }
 }
-async function noteMarkerShowForm(def, preset, reference) {
+async function noteMarkerShowForm(def, preset, reference, onDone) {
   noteMarkerDef = def;
+  noteMarkerDoneCb = (typeof onDone === 'function') ? onDone : null;
   // 🆕 2026-12-09：原文头字（SCHEDULE/STICKY）只在「选区反查」时带入；菜单直接开表单一律回默认写法。
   noteMarkerHeadWord = (preset && preset.headWord) ? String(preset.headWord).toUpperCase() : '';
   const list = document.getElementById('noteMarkerList');
@@ -11510,6 +11602,13 @@ function noteMarkerDoInsert() {
   const r = noteMarkerReadValues(noteMarkerDef);
   if (!r.ok) { noteMarkerUpdatePreview(); return; }
   const text = noteMarkerDef.build(r.values);
+  // 🆕 {menu} 子窗体：确认后把组好的指令回填给调用方，不插入光标。
+  if (typeof noteMarkerDoneCb === 'function') {
+    const cb = noteMarkerDoneCb;
+    noteMarkerClose(false);
+    try { cb(text); } catch (e) { console.warn('[noteMk] 指令编辑回调失败:', e); }
+    return;
+  }
   const inserted = noteMarkerInsertAtCursor(text, noteMarkerDef.block, noteMarkerReplaceTarget);
   if (inserted !== true) {
     showStickyRefreshFeedback(inserted === 'stale'
@@ -11674,6 +11773,16 @@ function noteMarkerOnKeydown(e) {
   ov.addEventListener('pointerdown', (e) => e.stopPropagation());
   ov.addEventListener('dblclick', (e) => e.stopPropagation());
   ov.addEventListener('keydown', noteMarkerOnKeydown, true);
+  // 🆕 2026-12-10：{menu} 属性编辑器借本表单改单条指令——按指令原文反查 def+preset，确认走 onDone(text)。
+  window.noteMarkerEditDirective = function (raw, onDone) {
+    const hit = noteMarkerDetectFromSelection(raw);
+    if (!hit || !hit.def || typeof onDone !== 'function') return false;
+    const ov = noteMarkerOv();
+    if (ov) ov.classList.add('show');
+    noteMarkerReplaceTarget = null;
+    noteMarkerShowForm(hit.def, hit.preset, null, onDone);
+    return true;
+  };
 })();
 
 init();

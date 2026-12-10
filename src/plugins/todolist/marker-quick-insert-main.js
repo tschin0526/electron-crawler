@@ -229,6 +229,24 @@ function tlMkDetectFromBracketSelection(raw) {
   });
   return { def: def, preset: preset };
 }
+// {menu} 内层还有完整花刮号指令，普通 /\{[^{}]*\}/ 会在第一颗内层 } 截断；单独做配对扫描。
+function tlMkScanMenuToken(text) {
+  const s = String(text == null ? '' : text);
+  const m = /\{\s*menu\b/i.exec(s);
+  if (!m) return '';
+  let depth = 0, i = m.index, quote = '';
+  for (; i < s.length; i++) {
+    const c = s[i];
+    if (quote) { if (c === quote) quote = ''; continue; }
+    if (c === '"' || c === "'" || c === '\u201C' || c === '\u2018') {
+      quote = (c === '\u201C') ? '\u201D' : (c === '\u2018') ? '\u2019' : c;
+      continue;
+    }
+    if (c === '{') depth++;
+    else if (c === '}') { depth--; if (depth === 0) return s.slice(m.index, i + 1); }
+  }
+  return '';
+}
 function tlMkDetectFromSelection(raw) {
   const text = String(raw == null ? '' : raw).trim();
   if (!text) return null;
@@ -239,8 +257,11 @@ function tlMkDetectFromSelection(raw) {
     breakdonw: 'breakdown', breawdown: 'breakdown', breardown: 'breakdown',
     enmu: 'enum'
   };
-  const headRe = '(include|name|whereuse|list|pmenu|gp|locate|breakdown|enum|' + Object.keys(headAlias).join('|') + ')';
-  const tokens = text.match(/\{[^{}]*\}/g) || [];
+  const headRe = '(include|name|whereuse|list|pmenu|gp|locate|breakdown|enum|menu|' + Object.keys(headAlias).join('|') + ')';
+  const tokens = [];
+  const menuToken = tlMkScanMenuToken(text);
+  if (menuToken) tokens.push(menuToken);
+  (text.match(/\{[^{}]*\}/g) || []).forEach((t) => { if (tokens.indexOf(t) < 0) tokens.push(t); });
   const token = tokens.find((t) => new RegExp('^\\{' + headRe + '\\b', 'i').test(t)) || tokens[0];
   if (!token) return tlMkDetectFromBracketSelection(text);
   const p = tlMkParseDirectiveAttrs(token);
@@ -248,6 +269,11 @@ function tlMkDetectFromSelection(raw) {
   const bool = (k) => Object.prototype.hasOwnProperty.call(p.attrs, k) ? String(p.attrs[k]) : '';
   const headRaw = p.head.toLowerCase();
   const head = headAlias[headRaw] || headRaw;
+  // 🆕 {menu}：内层指令原文整段带入表单；raw 字段保留 { } 与引号形态，不重写用户写法。
+  if (head === 'menu') {
+    const def = TL_MK_DEFS.find((d) => d.id === 'menu');
+    return def ? { def: def, preset: { raw: String(p.body || '').trim() } } : null;
+  }
   // ★ 2026-12-06：{NAME="X"} 是独立名称引用，不是 {include NAME=...}；主窗/VIEW 都要求 { 紧邻 NAME=。
   if (head === 'name') {
     let name = String(p.attrs.name || '').trim();
@@ -914,6 +940,17 @@ const TL_MK_DEFS = [
     }
   },
   {
+    id: 'menu', label: '🍱 {menu} 横式选单', forbid: '',
+    syntax: '{menu {插入}={include NAME="..." showDirective=true folded=false} “查找”={whereuse NAME="*花刮号*" showCount=false showDirective=true folded=false} }',
+    fields: [
+      { key: 'raw', label: '菜单项目（每行一项：标签={内层指令}）', type: 'textarea',
+        required: true, preserveWhitespace: true, rows: 6,
+        placeholder: '插入={include NAME="如何插入TERM详细说明的内容?" showLabel=true showDirective=true folded=false}\n查找={whereuse NAME="*花刮号*" showCount=false showDirective=true folded=false}\n清单={list NAME showCount=false showDirective=true folded=false}' }
+    ],
+    check: (v) => String(v.raw || '').trim() ? '' : '至少要写一个菜单项目',
+    build: (v) => '{menu ' + String(v.raw || '').trim().replace(/\s*\n\s*/g, ' ') + '}'
+  },
+  {
     id: 'codeblock', label: '🧑‍💻 Markdown 代码块', syntax: '```语言\\n代码内容\\n```',
     fields: [
       { key: 'code', label: '代码内容', type: 'textarea', required: true, preserveWhitespace: true, rows: 7,
@@ -951,6 +988,8 @@ const TL_MK_TAP_GAP = 400;      // 相邻两下 Shift 的最大间隔（ms）；
 const TL_MK_TAP_COUNT = 3;
 let tlMkTaps = [];
 let tlMkDef = null;
+// 🆕 2026-12-10：{menu} 属性编辑器借本表单改「菜单项指令」——有值时确认走回填回调，不插入光标。
+let tlMkDoneCb = null;
 // 主窗唯一宿主：日程编辑弹窗「备注」栏 #tlEvFNotes。host 决定选区读取与插入目标。
 let tlMkHostEl = null;
 // 无选区时从当前行列出的候选：点选后再开对应表单；⛔与 TL_MK_DEFS 清单混在一起会失去预填值。
@@ -994,6 +1033,7 @@ function tlMkInputDateTime(ts) {
 function tlMkClose(refocus) {
   tlMkSetOpen(false);
   tlMkDef = null;
+  tlMkDoneCb = null;
   tlMkResetTaps();
   tlMkEnumSyncers.length = 0;
   if (refocus) { const inp = tlMkInput(); if (inp) inp.focus(); }
@@ -1160,8 +1200,9 @@ function tlMkApplyPreset(def, preset) {
     }
   }
 }
-async function tlMkShowForm(def, preset, reference) {
+async function tlMkShowForm(def, preset, reference, onDone) {
   tlMkDef = def;
+  tlMkDoneCb = (typeof onDone === 'function') ? onDone : null;
   // 🆕 2026-12-09：原文头字（SCHEDULE/STICKY）只在「选区反查」时带入；菜单直接开表单一律回默认写法。
   tlMkHeadWord = (preset && preset.headWord) ? String(preset.headWord).toUpperCase() : '';
   const list = document.getElementById('tlMkList');
@@ -1566,6 +1607,13 @@ function tlMkDoInsert() {
   const r = tlMkReadValues(tlMkDef);
   if (!r.ok) { tlMkUpdatePreview(); return; }
   const text = tlMkDef.build(r.values);
+  // 🆕 {menu} 子窗体：确认后把组好的指令回填给调用方，不插入光标。
+  if (typeof tlMkDoneCb === 'function') {
+    const cb = tlMkDoneCb;
+    tlMkClose(false);
+    try { cb(text); } catch (e) { console.warn('[tlMk] 指令编辑回调失败:', e); }
+    return;
+  }
   const inserted = tlMkInsertAtCursor(text, tlMkDef.block, tlMkReplaceTarget);
   if (inserted !== true) {
     tlMkToast(inserted === 'stale'
@@ -1675,4 +1723,13 @@ window.tlMkOpenFor = tlMkOpenFor;
 // 日程编辑弹窗关闭时由 calendar-editor.js 调 tlMkClose(true)，避免浮层残留盖住下一次编辑。
 window.tlMkClose = tlMkClose;
 window.tlMkOpenList = tlMkOpenList;
+// 🆕 2026-12-10：{menu} 属性编辑器借本表单改单条指令——按指令原文反查 def+preset，确认走 onDone(text)。
+window.tlMkEditDirective = function (raw, onDone) {
+  const hit = tlMkDetectFromSelection(raw);
+  if (!hit || !hit.def || typeof onDone !== 'function') return false;
+  tlMkSetOpen(true);
+  tlMkReplaceTarget = null;
+  tlMkShowForm(hit.def, hit.preset, null, onDone);
+  return true;
+};
 

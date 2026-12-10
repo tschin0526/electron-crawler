@@ -13,6 +13,7 @@
 //    格式：主版本.次版本.修订-修改序号
 //    修改序号：每次功能修改+1
 // ============================================================
+console.log('[TIMING] main.js 入口（进程已启动，开始加载模块）');
 const APP_VERSION = '1.0.0-65';  // 🆕 alert 闹铃支持固定 HHmm 与围栏内的循环计划。
 
 console.log('╔══════════════════════════════════════════════════╗');
@@ -108,7 +109,9 @@ if (vsrApi && typeof vsrApi.reloadAndNotify === 'function') {
   windowsModule.setViewRulesReloader(vsrApi.reloadAndNotify);
 }
 
+console.log('[TIMING] main.js 所有 require 完成，app.whenReady 注册');
 app.whenReady().then(() => {
+  console.log('[TIMING] app ready，开始 createWindow');
   windowsModule.createWindow();
 
   // 注册全局快捷键：Shift+Command+F（卡片页签）
