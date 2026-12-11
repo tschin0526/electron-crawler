@@ -963,7 +963,47 @@
 //       资源查询戳刷为 menu-directive-20261210，APP_VERSION/manifest 1.10.223→1.10.224。
 // v413：跨行 {menu} 在分块前先保护整颗 token（桌面主窗与 LITE 同修），避免内层指令被拆成独立块直接渲染。
 //       资源查询戳刷为 menu-directive-crossline-20261210，APP_VERSION/manifest 1.10.224→1.10.225。
-const CACHE_NAME = 'md-editor-lite-v414';
+// v415（2026-12-11）：{menu} 外层 showDirective/folded 临时切换写入「当前指令」；原文初始化用 menu parser，
+//       不再抓内层同名参数。桌面/VIEW/LITE 三端同修；/vsr.js 共享引擎改动，bump 让手机重拉。
+//       APP_VERSION/manifest 1.10.226→1.10.227。
+// v416（2026-12-11）：所有会渲染结果框的花刮号指令新增 icon=🪴（折叠成图标，点击展开/收起）。
+//       三端渲染／属性抽屉／快捷插字同修；style.css 与共享引擎改动，bump 让手机重拉。
+//       APP_VERSION/manifest 1.10.227→1.10.228。
+// v417（2026-12-11）：折叠参数由 icon=🪴 改为 emoji=:herb:，原文只存短代码、显示转字符；
+//       复用既有 gemoji 标准表（herb → 🌿），新增可搜索的 emoji 网格选择器。
+//       APP_VERSION/manifest 1.10.228→1.10.229。
+// v418（2026-12-11）：emoji 折叠态改为本次执行内保持（模块级记忆，翻页重绘回填、重启清空）；
+//       同时折叠时隐藏结果框外框并加展开/关闭角标。五处资源戳同步刷新。
+//       APP_VERSION/manifest 1.10.229→1.10.230。
+// v419（2026-12-11）：新增 emojiOpen=true 存盘设定（抽屉勾选「重启后默认展开」），
+//       指令原文保存展开预设；本次执行的点击仍只覆盖临时状态。资源戳同步刷新。
+//       APP_VERSION/manifest 1.10.230→1.10.231。
+// v420（2026-12-11）：emoji 折叠钮改插到结果框 legend 首位，与标题同一行左上角；
+//       折叠时保留 legend 容器、只隐藏其余内容。资源戳同步刷新。
+//       APP_VERSION/manifest 1.10.231→1.10.232。
+// v421（2026-12-11）：属性抽屉 emoji 设定行加 flex-wrap，避免「重启后默认展开」勾选溢出面板。
+//       APP_VERSION/manifest 1.10.232→1.10.233。
+// v422（2026-12-11）：emoji 选择器去掉 300 条上限，渲染 gemoji 全表并显示结果条数。
+//       APP_VERSION/manifest 1.10.233→1.10.234。
+// v423（2026-12-11）：所有花刮号指令通用 Caption="..." 参数；显示在 emoji 后／无 emoji 时也显示。
+//       抽屉、快捷插字、结果框与跳转型胶囊全接线。资源戳同步刷新。
+//       APP_VERSION/manifest 1.10.234→1.10.235。
+// v424（2026-12-11）：Caption 输入栏在启动/翻页时同步原文值（同 emoji 口径），
+//       临时编辑用 data-gp-caption-touched 标记保护，原文初始化会清除该标记。资源戳同步刷新。
+//       APP_VERSION/manifest 1.10.235→1.10.236。
+// v425（2026-12-11）：emojiOpen 勾选框启动时同步原文参数（同 emoji/caption 口径），
+//       临时勾选打 data-gp-emoji-open-touched，原文初始化清除。资源戳同步刷新。
+//       APP_VERSION/manifest 1.10.236→1.10.237。
+// v426（2026-12-11）：修正 emoji 设定行 checkbox 被 7em 输入框宽度撑开的问题；
+//       「重启后默认展开」文案简化为「重启后展开」。资源戳同步刷新。
+//       APP_VERSION/manifest 1.10.237→1.10.238。
+// v427（2026-12-11）：hover emoji / Caption 时用 tooltip 显示「当前执行」的花刮号指令内容。
+//       抽屉临时改设定后 tooltip 同步更新。资源戳同步刷新。
+//       APP_VERSION/manifest 1.10.238→1.10.239。
+// v428（2026-12-11）：whereuse NAME/TERM/TEXT 读取改为「引号后接属性或 } 才收尾」，
+//       不再把 showCount/emoji/Caption 等尾参数吞进查询词造成当前指令重复。资源戳同步刷新。
+//       APP_VERSION/manifest 1.10.239→1.10.240。
+const CACHE_NAME = 'md-editor-lite-v428';
 const ASSETS = [
   './',
   './index.html',
@@ -973,11 +1013,12 @@ const ASSETS = [
   './app.js',
   './md-renderer.js',
   './md-table-grid.js',
-  './calendar-editor.js',
+  './calendar-editor.js?v=gp-whereuse-params-20261211',
+  '/vsr.js?v=gp-whereuse-params-20261211',
   './marker-quick-insert-lite.js',
   './sticky-settings.js',
   './sticky-notes.js',
-  '/marker-quick-insert-main.js?v=menu-directive-crossline-20261210',
+  '/marker-quick-insert-main.js?v=gp-whereuse-params-20261211',
   './manifest.json',
   './icon.svg',
   './icon-180.png',

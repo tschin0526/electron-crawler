@@ -4310,6 +4310,7 @@
           //   返回点三栏必须记录「被点链接那一行」（实测 107），不是整个围栏起始行（101）。
           //   便利贴正文 HTML 由这里产出，两端共用同一属性。
           return '<span class="gp-name-ref" data-gp-name-ref="' + tlEscapeHtml(nm) + '"' +
+            ' data-gp-caption-directive="' + tlEscapeHtml(m) + '"' +
             ' data-gp-src-line="' + lineIdx + '"' +
             ' title="跳转到围栏：' + tlEscapeHtml(nm) + '"><span class="gp-brace-mark">{ }</span> ' + tlEscapeHtml(nm) + '</span>';
         });
@@ -4440,6 +4441,11 @@
             '<button type="button" class="gp-param-drawer-close" title="收起">\u00D7</button></div>' +
           '<div class="gp-drawer-source-wrap"><span class="gp-drawer-source-label">文本中的指令</span><code class="gp-drawer-source-directive"></code></div>' +
           '<div class="gp-drawer-directive-wrap"><span class="gp-drawer-directive-label">当前指令</span><code class="gp-drawer-directive"></code></div>' +
+          '<div class="gp-emoji-fold-row"><label>折叠成 emoji（短代码）' +
+            '<input type="text" data-gp-temp-param="emoji" placeholder="如 :herb:；留空＝正常显示" spellcheck="false" autocomplete="off">' +
+            '<button type="button" class="gp-emoji-pick" data-gp-emoji-pick title="挑选 emoji">选 emoji</button></label>' +
+            '<label class="gp-emoji-open-label"><input type="checkbox" data-gp-temp-param="emojiOpen"> 重启后展开</label></div>' +
+          '<div class="gp-caption-row"><label>Caption<input type="text" data-gp-temp-param="caption" placeholder="显示在标题旁的说明文字（可留空）" spellcheck="false" autocomplete="off"></label></div>' +
           '<div class="gp-param-drawer-body">' + inner + '</div>' +
         '</div></div>';
     }
@@ -4452,11 +4458,186 @@
     function tlGpDrawerCtrl(box, key) {
       return box && box.querySelector ? box.querySelector('[data-gp-temp-param="' + key + '"]') : null;
     }
+    // ★ 2026-12-11：{menu} 结果里会嵌内层指令的抽屉控件；只读外层抽屉，
+    //   ⛔不可拿内层指令的同名 showDirective/folded 当外层参数。
+    function tlGpDrawerOwnCtrl(box, key) {
+      if (!box || !box.querySelector) return null;
+      const drawer = box.querySelector('.gp-param-drawer');
+      const scope = drawer || box;
+      return scope.querySelector ? scope.querySelector('[data-gp-temp-param="' + key + '"]') : null;
+    }
+    // ★ 2026-12-11：所有花刮号指令通用的「折叠成一个图标」参数。
+    //   只读最外层参数（花括号深度 0），因此 {menu} 内层指令的同名参数不会串到外层。
+    function tlGpEmojiRead(directive) {
+      const s = String(directive == null ? '' : directive);
+      let depth = 0, quote = '';
+      for (let i = 0; i < s.length; i++) {
+        const ch = s[i];
+        if (quote) { if (ch === quote) quote = ''; continue; }
+        if (ch === '"' || ch === "'" || ch === '“' || ch === '‘') {
+          quote = (ch === '“') ? '”' : (ch === '‘') ? '’' : ch; continue;
+        }
+        if (ch === '{') { depth++; continue; }
+        if (ch === '}') { depth = Math.max(0, depth - 1); continue; }
+        if (depth !== 1 || !/^emoji\s*=/i.test(s.slice(i))) continue;
+        const m = s.slice(i).match(/^emoji\s*=\s*(?:"([^"]*)"|'([^']*)'|“([^”]*)”|‘([^’]*)’|([^\s}]+))/i);
+        if (!m) continue;
+        const v = [m[1], m[2], m[3], m[4], m[5]].find((x) => x != null);
+        const raw = String(v == null ? '' : v).trim();
+        return (typeof GpEmojiShort !== 'undefined' && GpEmojiShort.shortOf)
+          ? GpEmojiShort.shortOf(raw) : raw.replace(/^:+|:+$/g, '');
+      }
+      return '';
+    }
+    // emojiOpen=true 是「存盘的预设展开状态」；省略＝折叠。临时点击不改原文。
+    function tlGpEmojiOpenRead(directive) {
+      const s = String(directive == null ? '' : directive);
+      let depth = 0, quote = '';
+      for (let i = 0; i < s.length; i++) {
+        const ch = s[i];
+        if (quote) { if (ch === quote) quote = ''; continue; }
+        if (ch === '"' || ch === "'" || ch === '“' || ch === '‘') {
+          quote = (ch === '“') ? '”' : (ch === '‘') ? '’' : ch; continue;
+        }
+        if (ch === '{') { depth++; continue; }
+        if (ch === '}') { depth = Math.max(0, depth - 1); continue; }
+        if (depth !== 1) continue;
+        const m = s.slice(i).match(/^emojiOpen\s*=\s*(?:"([^"]*)"|'([^']*)'|“([^”]*)”|‘([^’]*)’|([^\s}]+))/i);
+        if (!m) continue;
+        const v = [m[1], m[2], m[3], m[4], m[5]].find((x) => x != null);
+        return /^true$/i.test(String(v == null ? '' : v).trim());
+      }
+      return false;
+    }
+    function tlGpEmojiStrip(directive) {
+      const s = String(directive == null ? '' : directive);
+      let depth = 0, quote = '';
+      const ranges = [];
+      for (let i = 0; i < s.length; i++) {
+        const ch = s[i];
+        if (quote) { if (ch === quote) quote = ''; continue; }
+        if (ch === '"' || ch === "'" || ch === '“' || ch === '‘') {
+          quote = (ch === '“') ? '”' : (ch === '‘') ? '’' : ch; continue;
+        }
+        if (ch === '{') { depth++; continue; }
+        if (ch === '}') { depth = Math.max(0, depth - 1); continue; }
+        if (depth !== 1) continue;
+        const m = s.slice(i).match(/^emoji(?:Open)?\s*=\s*(?:"([^"]*)"|'([^']*)'|“([^”]*)”|‘([^’]*)’|([^\s}]+))/i);
+        if (m) { ranges.push([i, i + m[0].length]); i += m[0].length - 1; }
+      }
+      if (!ranges.length) return s;
+      let out = s;
+      for (let j = ranges.length - 1; j >= 0; j--) {
+        out = out.slice(0, ranges[j][0]) + ' ' + out.slice(ranges[j][1]);
+      }
+      return out.replace(/[ \t]{2,}/g, ' ').trim();
+    }
+    function tlGpEmojiAppend(directive, icon, open) {
+      const clean = tlGpEmojiStrip(directive);
+      const raw = String(icon == null ? '' : icon).trim();
+      if (!raw) return clean;
+      const short = (typeof GpEmojiShort !== 'undefined' && GpEmojiShort.shortOf)
+        ? GpEmojiShort.shortOf(raw) : raw.replace(/^:+|:+$/g, '');
+      if (!short) return clean;
+      return clean.replace(/\}\s*$/, ' emoji=' + short + (open ? ' emojiOpen=true' : '') + ' }');
+    }
+    // 🆕 2026-12-11：emoji 展开态是本次执行中的临时状态——翻页重绘要回填，重启才清。
+    //   key＝事件 uid ＋ 指令原文 ＋ 同指令序号（与 enum 选择记忆同语义，只存内存）。
+    const tlEmojiFoldMemory = new Map();
+    function tlEmojiFoldKey(box) {
+      if (!box || !box.querySelector) return '';
+      const dirEl = box.querySelector('.gp-include-directive');
+      const dir = tlGpDirectiveNorm(dirEl ? dirEl.textContent : '');
+      if (!dir) return '';
+      const card = box.closest ? (box.closest('[data-uid]') || box.closest('.ev-item')) : null;
+      const uid = (card && card.getAttribute && card.getAttribute('data-uid')) || '';
+      const root = card || (box.ownerDocument || document);
+      const boxes = root.querySelectorAll ? root.querySelectorAll('.gp-include-box') : [];
+      let ordinal = 0;
+      for (let i = 0; i < boxes.length; i++) {
+        if (boxes[i] === box) break;
+        const d = boxes[i].querySelector ? boxes[i].querySelector('.gp-include-directive') : null;
+        if (d && tlGpDirectiveNorm(d.textContent) === dir) ordinal++;
+      }
+      return uid + '\u0000' + dir + '\u0000' + ordinal;
+    }
+    function tlEmojiFoldRemember(box, expanded) {
+      const key = tlEmojiFoldKey(box);
+      if (!key) return;
+      tlEmojiFoldMemory.set(key, expanded ? 1 : 0);
+    }
+    function tlGpEmojiApplyFold(root) {
+      const scope = root && root.querySelectorAll ? root : (typeof document !== 'undefined' ? document : null);
+      if (!scope || !scope.querySelectorAll) return;
+      const boxes = [];
+      if (scope.classList && scope.classList.contains('gp-include-box')) boxes.push(scope);
+      Array.prototype.forEach.call(scope.querySelectorAll('.gp-include-box') || [], (b) => boxes.push(b));
+      Array.prototype.forEach.call(boxes, (box) => {
+        const dirEl = box.querySelector ? box.querySelector('.gp-include-directive') : null;
+        const text = dirEl ? String(dirEl.textContent || '')
+          : String(box.getAttribute && box.getAttribute('data-gp-menu-key') || '');
+        const ctrl = tlGpDrawerOwnCtrl(box, 'emoji');
+        // ★ 用户在抽屉里改过 emoji 栏时以临时值为准（含清空）；否则仍以原文为准，
+        //   否则翻页重渲染后原文里的 emoji 会读不到。
+        const touched = !!(ctrl && ctrl.getAttribute && ctrl.getAttribute('data-gp-emoji-touched') === '1');
+        const openCtrl = tlGpDrawerOwnCtrl(box, 'emojiOpen');
+        const openTouched = !!(openCtrl && openCtrl.getAttribute && openCtrl.getAttribute('data-gp-emoji-open-touched') === '1');
+        const savedOpen = tlGpEmojiOpenRead(text);
+        if (openCtrl && !openTouched && !!openCtrl.checked !== savedOpen) openCtrl.checked = savedOpen;
+        let short = tlGpEmojiRead(text);
+        if (touched) {
+          const raw = String(ctrl.value == null ? '' : ctrl.value).trim();
+          short = raw ? ((typeof GpEmojiShort !== 'undefined' && GpEmojiShort.shortOf)
+            ? GpEmojiShort.shortOf(raw) : raw.replace(/^:+|:+$/g, '')) : '';
+        }
+        const glyph = (typeof GpEmojiShort !== 'undefined' && GpEmojiShort.glyphOf)
+          ? GpEmojiShort.glyphOf(short) : short;
+        let btn = box.querySelector ? box.querySelector('.gp-emoji-fold-toggle') : null;
+        if (short) {
+          if (box.getAttribute('data-gp-emoji') !== short) box.setAttribute('data-gp-emoji', short);
+          if (!box.classList.contains('gp-emoji-fold-box')) box.classList.add('gp-emoji-fold-box');
+          if (!btn) {
+            btn = (box.ownerDocument || document).createElement('button');
+            btn.type = 'button';
+            btn.className = 'gp-emoji-fold-toggle';
+            btn.setAttribute('aria-label', '展开或折叠指令内容');
+            const legend = box.querySelector ? box.querySelector('.gp-include-label') : null;
+            if (legend) legend.insertBefore(btn, legend.firstChild);
+            else box.appendChild(btn);
+          }
+          if (btn.textContent !== glyph) btn.textContent = glyph;
+        } else {
+          if (box.hasAttribute && box.hasAttribute('data-gp-emoji')) box.removeAttribute('data-gp-emoji');
+          box.classList.remove('gp-emoji-fold-box');
+          box.classList.remove('is-emoji-expanded', 'is-icon-expanded');
+          if (btn && btn.parentNode) btn.parentNode.removeChild(btn);
+        }
+        // 存盘预设来自 emojiOpen=true；本次执行的点击临时覆盖它，重启后回到存盘值。
+        const foldKey = tlEmojiFoldKey(box);
+        let expanded = openTouched ? !!openCtrl.checked : savedOpen;
+        if (!openTouched && foldKey && tlEmojiFoldMemory.has(foldKey)) expanded = tlEmojiFoldMemory.get(foldKey) === 1;
+        if (short && expanded) box.classList.add('is-emoji-expanded');
+        else if (short) box.classList.remove('is-emoji-expanded');
+        if (ctrl && !touched && String(ctrl.value == null ? '' : ctrl.value) !== short) ctrl.value = short;
+      });
+      if (typeof GpCaption !== 'undefined' && GpCaption.apply) GpCaption.apply(scope);
+    }
     function tlGpDrawerBool(box, key) {
       const c = tlGpDrawerCtrl(box, key);
       return !!(c && c.checked);
     }
     function tlGpDrawerBuildDirective(box) {
+      const text = String(tlGpDrawerBuildDirectiveBase(box) || '');
+      const ctrl = tlGpDrawerOwnCtrl(box, 'emoji');
+      const icon = ctrl ? String(ctrl.value == null ? '' : ctrl.value).trim()
+        : String((box && box.getAttribute && box.getAttribute('data-gp-emoji')) || '');
+      const openCtrl = tlGpDrawerOwnCtrl(box, 'emojiOpen');
+      const withEmoji = tlGpEmojiAppend(text, icon, !!(openCtrl && openCtrl.checked));
+      const capCtrl = tlGpDrawerOwnCtrl(box, 'caption');
+      return (typeof GpCaption !== 'undefined' && GpCaption.append)
+        ? GpCaption.append(withEmoji, capCtrl ? capCtrl.value : '') : withEmoji;
+    }
+    function tlGpDrawerBuildDirectiveBase(box) {
       if (!box || !box.classList) return '';
       const q = tlGpDrawerQuote;
       const b = (k) => tlGpDrawerBool(box, k);
@@ -4511,22 +4692,29 @@
       if (box.classList.contains('gp-menu-box')) {
         // ★ menu 框复用 gp-pmenu-box（共用选择持久化/委托），⛔必须排在 pmenu 之前，
         //   否则「当前执行」与抽屉写回都会被 pmenu 分支截胡成假的 {pmenu NAME ...}。
-        //   🆕 编辑过菜单项（dirty）→ 从 data-gp-menu-items 重建整颗原文；否则返回原文保留用户写法。
-        if (box.getAttribute('data-gp-menu-dirty') === '1') {
-          let specs = [];
-          try { specs = JSON.parse(String(box.getAttribute('data-gp-menu-items') || '[]')); } catch (_) { specs = []; }
-          const parts = (Array.isArray(specs) ? specs : []).map((it) => {
-            const label = String((it && it.label) || '');
-            const quote = String((it && it.quote) || ('"' + label + '"'));
-            return quote + '=' + String((it && it.directive) || '');
-          });
-          return '{menu ' + parts.join(' ') +
-            ' showDirective=' + (b('showDirective') ? 'true' : 'false') +
-            ' folded=' + (b('folded') ? 'true' : 'false') + ' }';
-        }
+        // ★ 2026-12-11：showDirective/folded 是 menu 自己的临时参数，任何状态下都要反映到「当前指令」。
+        //   内层指令也带同名参数，⛔不可从整颗 box 随便 querySelector，也不改 .gp-include-directive 原文。
         const dirEl = box.querySelector('.gp-include-directive');
         const raw = dirEl ? String(dirEl.textContent || '') : String(box.getAttribute('data-gp-menu-key') || '');
-        return raw.trim();
+        let specs = [];
+        try { specs = JSON.parse(String(box.getAttribute('data-gp-menu-items') || '[]')); } catch (_) { specs = []; }
+        if (!Array.isArray(specs)) specs = [];
+        if (box.getAttribute('data-gp-menu-dirty') !== '1' && !specs.length) {
+          const parsed = tlParseMenuToken(raw);
+          specs = (parsed && Array.isArray(parsed.items) ? parsed.items : []).map((it) => ({
+            label: String((it && it.label) || ''),
+            quote: String((it && it.quote) || ('"' + String((it && it.label) || '') + '"')),
+            directive: String((it && it.directive) || '')
+          }));
+        }
+        const parts = specs.map((it) =>
+          String((it && it.quote) || ('"' + String((it && it.label) || '') + '"')) +
+          '=' + String((it && it.directive) || ''));
+        const sdCtrl = tlGpDrawerOwnCtrl(box, 'showDirective');
+        const fdCtrl = tlGpDrawerOwnCtrl(box, 'folded');
+        return '{menu' + (parts.length ? ' ' + parts.join(' ') : '') +
+          ' showDirective=' + (sdCtrl && sdCtrl.checked ? 'true' : 'false') +
+          ' folded=' + (fdCtrl && fdCtrl.checked ? 'true' : 'false') + ' }';
       }
       if (box.classList.contains('gp-pmenu-box')) {
         const kind = String(box.getAttribute('data-gp-pmenu-kind') || 'NAME').toUpperCase();
@@ -4575,10 +4763,27 @@
         if (isBool) c.checked = !!val;
         else c.value = String(val == null ? '' : val);
       };
+      const emojiCtrl = tlGpDrawerOwnCtrl(box, 'emoji');
+      if (emojiCtrl) {
+        emojiCtrl.value = tlGpEmojiRead(directive);
+        emojiCtrl.removeAttribute('data-gp-emoji-touched');
+      }
+      const emojiOpenCtrl = tlGpDrawerOwnCtrl(box, 'emojiOpen');
+      if (emojiOpenCtrl) {
+        emojiOpenCtrl.checked = tlGpEmojiOpenRead(directive);
+        emojiOpenCtrl.removeAttribute('data-gp-emoji-open-touched');
+      }
+      const captionCtrl = tlGpDrawerOwnCtrl(box, 'caption');
+      if (captionCtrl) {
+        captionCtrl.value = (typeof GpCaption !== 'undefined' && GpCaption.read)
+          ? GpCaption.read(directive) : '';
+        captionCtrl.removeAttribute('data-gp-caption-touched');
+      }
       const isWhere = box.classList.contains('gp-whereuse-box');
       const isBreakdown = box.classList.contains('gp-breakdown-box');
       const isPmenu = box.classList.contains('gp-pmenu-box');
       const isEnum = box.classList.contains('gp-enum-box');
+      const isMenu = box.classList.contains('gp-menu-box');
       const isList = box.classList.contains('gp-name-list-box');
       let whereQ = null;   // whereuse 查询词（清洗后）
       let enumParsed = null;
@@ -4588,6 +4793,27 @@
         setCtrl('action', enumParsed.action, false);
         setCtrl('showDirective', enumParsed.showDirective !== false, true);
         setCtrl('folded', enumParsed.folded, true);
+      } else if (isMenu) {
+        // ★ 2026-12-11：menu 同时带 gp-pmenu-box，必须先用 menu parser 读外层尾参数，
+        //   ⛔否则 isPmenu 分支会用 list parser 抓到内层指令的 showDirective=true。
+        const parsed = tlParseMenuToken(directive);
+        const specs = (parsed && Array.isArray(parsed.items) ? parsed.items : []).map((it) => ({
+          label: String((it && it.label) || ''),
+          quote: String((it && it.quote) || ('"' + String((it && it.label) || '') + '"')),
+          directive: String((it && it.directive) || '')
+        }));
+        const ownBool = (key, val) => {
+          const c = tlGpDrawerOwnCtrl(box, key);
+          if (c) c.checked = !!val;
+        };
+        ownBool('showDirective', parsed.showDirective !== false);
+        ownBool('folded', parsed.folded);
+        box.setAttribute('data-gp-menu-items', JSON.stringify(specs));
+        box.removeAttribute('data-gp-menu-dirty');
+        if (typeof tlGpMenuRerender === 'function') {
+          tlGpMenuRerender(box, specs, { dirty: false });
+          box.removeAttribute('data-gp-menu-dirty');
+        }
       } else if (isBreakdown) {
         const p = tlParseBreakdownToken(directive);
         setCtrl('term', p.term, false);
@@ -4812,6 +5038,7 @@
       }
       const exec = box.querySelector('.gp-exec-directive-code');
       if (exec) exec.textContent = text;
+      if (typeof GpCaption !== 'undefined' && GpCaption.tooltip) GpCaption.tooltip(box);
     }
     function tlGpDrawerConfirmTemp(box) {
       if (!box) return false;
@@ -4822,6 +5049,7 @@
     function tlGpDrawerHydrate(root) {
       const scope = root && root.querySelectorAll ? root : document;
       if (!scope || !scope.querySelectorAll) return;
+      tlGpEmojiApplyFold(scope);
       const boxes = Array.prototype.slice.call(scope.querySelectorAll('.gp-include-box') || []);
       const state = tlDrawerStateRead();
       boxes.forEach((box, ord) => {
@@ -4848,6 +5076,13 @@
       document.addEventListener('click', (ev) => {
         const t = ev.target;
         if (!t || !t.closest) return;
+        const foldBtn = t.closest('.gp-emoji-fold-toggle');
+        if (foldBtn) {
+          ev.preventDefault(); ev.stopPropagation();
+          const foldBox = foldBtn.closest('.gp-include-box');
+          if (foldBox) tlEmojiFoldRemember(foldBox, foldBox.classList.toggle('is-emoji-expanded'));
+          return;
+        }
         const handle = t.closest('.gp-param-drawer-handle');
         if (handle) {
           ev.preventDefault(); ev.stopPropagation();
@@ -4899,7 +5134,11 @@
         if (t.getAttribute && t.getAttribute('data-gp-temp-param') === 'includeName' && !t.closest('.gp-param-drawer')) {
           tlGpDrawerApplyName(box, t.value);
         }
+        if (ev.type === 'input' && t.getAttribute && t.getAttribute('data-gp-temp-param') === 'emoji') {
+          t.setAttribute('data-gp-emoji-touched', '1');
+        }
         tlGpDrawerSync(box);
+        tlGpEmojiApplyFold(box);
       };
       document.addEventListener('change', syncDirective);
       document.addEventListener('input', syncDirective);
@@ -6631,10 +6870,12 @@
       });
       return specs.length;
     }
-    function tlGpMenuRerender(box, specs) {
+    function tlGpMenuRerender(box, specs, opts) {
       if (!box) return;
+      const dirty = !(opts && opts.dirty === false);
       box.setAttribute('data-gp-menu-items', JSON.stringify(specs));
-      box.setAttribute('data-gp-menu-dirty', '1');
+      if (dirty) box.setAttribute('data-gp-menu-dirty', '1');
+      else box.removeAttribute('data-gp-menu-dirty');
       const editor = box.querySelector ? box.querySelector('.gp-menu-items-editor') : null;
       if (editor && editor.outerHTML !== undefined) editor.outerHTML = tlGpMenuItemsEditorHtml(specs);
       const chipsWrap = box.querySelector ? box.querySelector('.gp-menu-chips') : null;
@@ -6916,15 +7157,34 @@
       s = s.replace(/&quot;/gi, '"').replace(/&#39;/gi, "'").replace(/&lt;/gi, '<').replace(/&gt;/gi, '>').replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&');
       return s.replace(/[\u200B-\u200D\uFEFF\u{1F4D6}\u{1F4D7}]/gu, '').replace(/\s+/g, ' ').trim();
     }
-    // TERM 宽口径：值里可能含内部引号（被贴进的胶囊 HTML），贪婪取到 } 前最后引号，避免被 class="…" 截断。
-    function tlWhereuseReadTerm(s) {
-      const m = s.match(/\bTERM\s*=\s*"([^}]*)"/i) || s.match(/\bTERM\s*=\s*'([^}]*)'/i) || s.match(/\bTERM\s*=\s*“([^}]*)”/i);
-      return m ? m[1] : '';
+    // whereuse 的 TERM/NAME/TEXT 值：内部可能有 HTML 引号（class="…"），
+    // 但「最后一个引号之前」不能吃掉尾参数 → 只在「引号后接已知属性或 }」时收尾。
+    function tlWhereuseReadQuoted(s, key) {
+      const str = String(s == null ? '' : s);
+      const re = new RegExp('\\b' + key + '\\s*=\\s*', 'ig');
+      let m;
+      while ((m = re.exec(str))) {
+        const start = m.index + m[0].length;
+        const q = str.charAt(start);
+        if (q !== '"' && q !== "'" && q !== '“') continue;
+        const close = q === '“' ? '”' : q;
+        let at = str.indexOf(close, start + 1);
+        while (at >= 0) {
+          const after = str.slice(at + 1);
+          if (/^\s*(?:(?:showCount|showDirective|folded|emojiOpen|emoji|Caption)\s*=|\})/i.test(after)) {
+            return str.slice(start + 1, at);
+          }
+          at = str.indexOf(close, at + 1);
+        }
+      }
+      return '';
     }
+    function tlWhereuseReadTerm(s) { return tlWhereuseReadQuoted(s, 'TERM'); }
     // 显示用 directive：把 TERM 值里混入的 HTML / [[...]] 还原成纯文字，原指令行不再显示 <span>。
     function tlWhereuseCleanDirective(m, term) {
-      return String(m).replace(/(\bTERM\s*=\s*)"[^}]*"/i, '$1"' + term + '"')
-        .replace(/(\bTERM\s*=\s*)'[^}]*'/i, "$1'" + term + "'");
+      return String(m).replace(/(\bTERM\s*=\s*)"[^"\n]*"/i, '$1"' + term + '"')
+        .replace(/(\bTERM\s*=\s*)'[^'\n]*'/i, "$1'" + term + "'")
+        .replace(/(\bTERM\s*=\s*)“[^”\n]*”/i, '$1“' + term + '”');
     }
     // 同一份 HTML 可能有多张事件卡各自带 whereuse → 框序号必须全局唯一，payload 才能一一对上。
     let _tlWhereuseBoxSeq = 0;
@@ -7457,10 +7717,7 @@
     // 语义：列出 NAME 属性符合 pattern 的「围栏小事件群名称」（⛔不是 TERM 出现位置，也不是围栏内文）。
     //   ★ 呈现方式与 whereuse TERM 一致：序号／反白／抽屉临时参数／当前执行／定位按钮。
     //   每条结果带 block 锚点，点击「定位」→ 记录返回位置并跳到该围栏起始行。
-    function tlWhereuseNameReadName(s) {
-      const m = s.match(/\bNAME\s*=\s*"([^}]*)"/i) || s.match(/\bNAME\s*=\s*'([^}]*)'/i) || s.match(/\bNAME\s*=\s*"([^}]*)"/i);
-      return m ? m[1] : '';
-    }
+    function tlWhereuseNameReadName(s) { return tlWhereuseReadQuoted(s, 'NAME'); }
     // ★ NAME 值里用户输入的万用字元 * 可能被 markdown 渲染成 <em>/<i>（<strong>/<b> 则是 **）。
     //   必须「还原」成 *（不是去掉标签取纯名）——* 是万用字元语义，丢了就变完全比对、找不到围栏。
     function tlWhereuseNameCleanName(v) {
@@ -7476,8 +7733,9 @@
       return s.replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
     }
     function tlWhereuseNameCleanDirective(m, name) {
-      return String(m).replace(/(\bNAME\s*=\s*)"[^}]*"/i, '$1"' + name + '"')
-        .replace(/(\bNAME\s*=\s*)'[^}]*'/i, "$1'" + name + "'");
+      return String(m).replace(/(\bNAME\s*=\s*)"[^"\n]*"/i, '$1"' + name + '"')
+        .replace(/(\bNAME\s*=\s*)'[^'\n]*'/i, "$1'" + name + "'")
+        .replace(/(\bNAME\s*=\s*)“[^”\n]*”/i, '$1“' + name + '”');
     }
     function tlParseWhereuseNameToken(token) {
       const s = String(token == null ? '' : token);
@@ -7567,10 +7825,7 @@
     // 语义：列出所有包含搜索词（万用字元 *）的**任意文本行**——⛔不需要 [[TERM]] 或 {NAME=} 等标记。
     //   是 whereuse TERM / NAME 的最宽泛版本：搜纯文本，命中就是"使用了这段文字"。
     //   ★ 呈现方式与 TERM/NAME 完全一致：序号／反白／抽屉临时参数／当前执行／定位按钮。
-    function tlWhereuseTextReadText(s) {
-      const m = s.match(/\bTEXT\s*=\s*"([^}]*)"/i) || s.match(/\bTEXT\s*=\s*'([^}]*)'/i) || s.match(/\bTEXT\s*=\s*"([^}]*)"/i);
-      return m ? m[1] : '';
-    }
+    function tlWhereuseTextReadText(s) { return tlWhereuseReadQuoted(s, 'TEXT'); }
     function tlWhereuseTextCleanText(v) {
       let s = String(v == null ? '' : v).trim();
       if (!s) return '';
@@ -7583,8 +7838,9 @@
       return s.replace(/\s+/g, ' ').trim();
     }
     function tlWhereuseTextCleanDirective(m, text) {
-      return String(m).replace(/(\bTEXT\s*=\s*)"[^}]*"/i, '$1"' + text + '"')
-        .replace(/(\bTEXT\s*=\s*)'[^}]*'/i, "$1'" + text + "'");
+      return String(m).replace(/(\bTEXT\s*=\s*)"[^"\n]*"/i, '$1"' + text + '"')
+        .replace(/(\bTEXT\s*=\s*)'[^'\n]*'/i, "$1'" + text + "'")
+        .replace(/(\bTEXT\s*=\s*)“[^”\n]*”/i, '$1“' + text + '”');
     }
     function tlParseWhereuseTextToken(token) {
       const s = String(token == null ? '' : token);

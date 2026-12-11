@@ -904,6 +904,54 @@ body {
 .gp-menu-chip.is-selected,
 .gp-menu-chip[data-gp-menu-selected="1"] { border-width: 2px; border-color: rgba(212,175,55,1); }
 .gp-menu-content { border-top: 1px dashed rgba(212,175,55,.45); padding-top: .5em; }
+.gp-emoji-fold-row { display: flex; align-items: center; flex-wrap: wrap; gap: .4em; margin: .35em 0; font-size: .85em; }
+.gp-emoji-fold-row label { display: inline-flex; align-items: center; gap: .3em; white-space: nowrap; }
+.gp-emoji-fold-row input { font: inherit; font-size: .9em; width: 7em; padding: .15em .3em; }
+.gp-emoji-fold-row input[type="checkbox"] { width: auto; flex: 0 0 auto; padding: 0; margin: 0; }
+.gp-emoji-control { display: inline-flex; align-items: center; gap: .35em; }
+.gp-emoji-fold-box { position: relative; }
+/* emoji 按钮放在 legend 首位：折叠时保留 legend 容器以承载按钮，只隐藏其余内容。 */
+.gp-emoji-fold-box:not(.is-emoji-expanded) > :not(.gp-emoji-fold-toggle):not(.gp-include-label) { display: none !important; }
+.gp-emoji-fold-box:not(.is-emoji-expanded) > .gp-include-label > :not(.gp-emoji-fold-toggle):not(.gp-caption) { display: none !important; }
+.gp-emoji-fold-toggle {
+  position: relative; font: inherit; font-size: 1.4em; line-height: 1;
+  padding: .05em .1em; cursor: pointer; color: inherit; border: 0; border-radius: .35em; background: transparent;
+}
+.gp-emoji-fold-toggle:hover { background: rgba(212,175,55,.18); }
+/* 右上角状态角标：▸＝折叠关闭，▾＝已展开。用伪元素，不改按钮 textContent。 */
+.gp-emoji-fold-toggle::after {
+  content: '\25B8'; position: absolute; right: -.45em; top: -.45em;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 1.05em; height: 1.05em; font-size: .48em; line-height: 1;
+  border: 1px solid rgba(212,175,55,.85); border-radius: 50%;
+  background: var(--gp-bg, var(--note-bg, var(--cal-sticky-bg, var(--ev-card, #fff))));
+  color: var(--gp-fg, var(--note-fg, var(--cal-sticky-fg, var(--ev-text, #333))));
+  box-shadow: 0 1px 3px rgba(0,0,0,.25);
+}
+.gp-emoji-fold-box.is-emoji-expanded > .gp-emoji-fold-toggle::after { content: '\25BE'; }
+/* 关闭时连结果框的虚线外框、底色、内距一并去掉，只剩 emoji＋角标。 */
+.gp-include-box.gp-emoji-fold-box:not(.is-emoji-expanded) {
+  border: 0 !important; background: transparent !important; box-shadow: none !important;
+  padding: 0 !important; margin: .1em 0 !important; min-width: 0 !important;
+}
+.gp-emoji-pick { font: inherit; font-size: .85em; padding: .15em .5em; cursor: pointer; white-space: nowrap; color: inherit; border: 1px solid rgba(212,175,55,.55); border-radius: .35em; background: rgba(212,175,55,.12); }
+.gp-emoji-pick:hover { background: rgba(212,175,55,.24); }
+.gp-emoji-open-label { display: inline-flex; align-items: center; gap: .25em; white-space: nowrap; }
+.gp-caption-row { display: flex; align-items: center; gap: .4em; margin: .35em 0; font-size: .85em; }
+.gp-caption-row input { flex: 1; min-width: 0; font: inherit; padding: .2em .4em; }
+.gp-caption { margin-left: .15em; font-weight: 600; color: var(--gp-accent, var(--ev-accent, #b8860b)); }
+.gp-caption-inline { margin-left: .35em; font-size: .85em; color: var(--gp-accent, var(--ev-accent, #b8860b)); }
+.gp-emoji-picker { position: fixed; inset: 0; z-index: 14000; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.34); }
+.gp-emoji-picker[hidden] { display: none !important; }
+.gp-emoji-picker-box { display: flex; flex-direction: column; gap: .5em; width: min(36em, 92vw); max-height: min(34em, 82vh); padding: .8em; border: 1px solid var(--gp-border, var(--gp-fg, var(--note-fg, var(--cal-sticky-fg, var(--ev-border, #888))))); border-radius: .6em; background: var(--gp-bg, var(--note-bg, var(--cal-sticky-bg, var(--ev-card, #fff)))); color: var(--gp-fg, var(--note-fg, var(--cal-sticky-fg, var(--ev-text, #333)))); box-shadow: 0 8px 22px rgba(0,0,0,.32); }
+.gp-emoji-picker-head { display: flex; align-items: center; gap: .5em; font-weight: 600; }
+.gp-emoji-picker-count { font-weight: normal; font-size: .85em; opacity: .75; white-space: nowrap; }
+.gp-emoji-picker-head input { flex: 1; min-width: 0; font: inherit; padding: .25em .45em; border: 1px solid var(--gp-border, var(--ev-border, #888)); border-radius: .35em; background: inherit; color: inherit; }
+.gp-emoji-picker-head button { font: inherit; cursor: pointer; border: 0; background: transparent; color: inherit; }
+.gp-emoji-picker-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(2.4em, 1fr)); gap: .2em; overflow-y: auto; padding-right: .25em; }
+.gp-emoji-picker-item { font-size: 1.35em; line-height: 1.2; padding: .15em 0; border: 1px solid transparent; border-radius: .3em; background: transparent; cursor: pointer; }
+.gp-emoji-picker-item:hover { border-color: rgba(212,175,55,.85); background: rgba(212,175,55,.18); }
+.gp-emoji-picker-empty[hidden] { display: none; }
 .gp-menu-content:empty { display: none; }
 .gp-enum-box .gp-list-filter-bar { display: flex; align-items: center; gap: .4em; flex-wrap: wrap; }
 .gp-enum-box .gp-list-filter-bar .gp-temp-name { display: inline-flex; align-items: center; gap: .25em; font-size: .85em; white-space: nowrap; }

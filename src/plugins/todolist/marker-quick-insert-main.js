@@ -984,6 +984,95 @@ const TL_MK_DEFS = [
     }
   },
 ];
+// ★ 2026-12-11：所有「会渲染结果框」的花刮号指令统一加 emoji 参数（折叠成 emoji 短代码）。
+const TL_MK_EMOJI_IDS = ['gp-include', 'whereuse', 'gp-list-name', 'gp-list-term', 'gp-list-schedule',
+  'gp-pmenu-name', 'gp-pmenu-term', 'breakdown', 'enum', 'menu'];
+function tlMkEmojiCanon(raw) {
+  const s = String(raw == null ? '' : raw).trim();
+  if (!s) return '';
+  return (typeof GpEmojiShort !== 'undefined' && GpEmojiShort.shortOf)
+    ? GpEmojiShort.shortOf(s) : s.replace(/^:+|:+$/g, '');
+}
+function tlMkEmojiRead(raw) {
+  const s = String(raw == null ? '' : raw);
+  let depth = 0, quote = '';
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (quote) { if (ch === quote) quote = ''; continue; }
+    if (ch === '"' || ch === "'" || ch === '“' || ch === '‘') {
+      quote = (ch === '“') ? '”' : (ch === '‘') ? '’' : ch; continue;
+    }
+    if (ch === '{') { depth++; continue; }
+    if (ch === '}') { depth = Math.max(0, depth - 1); continue; }
+    if (depth !== 1 || !/^emoji\s*=/i.test(s.slice(i))) continue;
+    const m = s.slice(i).match(/^emoji\s*=\s*(?:"([^"]*)"|'([^']*)'|“([^”]*)”|‘([^’]*)’|([^\s}]+))/i);
+    if (!m) continue;
+    const v = [m[1], m[2], m[3], m[4], m[5]].find((x) => x != null);
+    return tlMkEmojiCanon(v);
+  }
+  return '';
+}
+function tlMkEmojiOpenRead(raw) {
+  const s = String(raw == null ? '' : raw);
+  let depth = 0, quote = '';
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (quote) { if (ch === quote) quote = ''; continue; }
+    if (ch === '"' || ch === "'" || ch === '“' || ch === '‘') {
+      quote = (ch === '“') ? '”' : (ch === '‘') ? '’' : ch; continue;
+    }
+    if (ch === '{') { depth++; continue; }
+    if (ch === '}') { depth = Math.max(0, depth - 1); continue; }
+    if (depth !== 1) continue;
+    const m = s.slice(i).match(/^emojiOpen\s*=\s*(?:"([^"]*)"|'([^']*)'|“([^”]*)”|‘([^’]*)’|([^\s}]+))/i);
+    if (!m) continue;
+    const v = [m[1], m[2], m[3], m[4], m[5]].find((x) => x != null);
+    return String(v == null ? '' : v).trim().toLowerCase() === 'true';
+  }
+  return false;
+}
+TL_MK_DEFS.forEach((def) => {
+  if (TL_MK_EMOJI_IDS.indexOf(def.id) < 0) return;
+  def.fields.push({ key: 'emoji', label: '折叠成 emoji（短代码）', type: 'emoji',
+    placeholder: '如 :herb:；留空＝正常显示' });
+  def.fields.push(tlMkDirectiveBoolField('emojiOpen', '重启后展开', 'false'));
+  const baseBuild = def.build;
+  def.build = (v) => {
+    const built = String(baseBuild(v) || '');
+    const short = tlMkEmojiCanon(v.emoji);
+    if (!short || built.charAt(0) !== '{') return built;
+    const open = String(v.emojiOpen) === 'true';
+    return built.replace(/\}\s*$/, ' emoji=' + short + (open ? ' emojiOpen=true' : '') + ' }');
+  };
+});
+// 2026-12-11：所有花刮号指令通用 Caption（显示在结果框标题旁／跳转型胶囊后）。
+TL_MK_DEFS.forEach((def) => {
+  def.fields.push({ key: 'caption', label: 'Caption（标题旁说明）', type: 'text',
+    placeholder: '例如：我的列表清单之007；可留空' });
+  const baseWithEmoji = def.build;
+  def.build = (v) => {
+    const built = String(baseWithEmoji(v) || '');
+    if (!built || built.charAt(0) !== '{') return built;
+    if (typeof GpCaption === 'undefined' || !GpCaption.append) return built;
+    return GpCaption.append(built, v.caption);
+  };
+});
+const tlMkDetectFromSelectionBase = tlMkDetectFromSelection;
+tlMkDetectFromSelection = function (raw) {
+  const hit = tlMkDetectFromSelectionBase(raw);
+  if (!hit || !hit.def || !hit.def.fields.some((f) => f.key === 'emoji')) return hit;
+  const short = tlMkEmojiRead(raw);
+  if (short) {
+    hit.preset = hit.preset || {};
+    hit.preset.emoji = short;
+    hit.preset.emojiOpen = tlMkEmojiOpenRead(raw) ? 'true' : 'false';
+  }
+  if (typeof GpCaption !== 'undefined' && GpCaption.read) {
+    const cap = GpCaption.read(raw);
+    if (cap) { hit.preset = hit.preset || {}; hit.preset.caption = cap; }
+  }
+  return hit;
+};
 const TL_MK_TAP_GAP = 400;      // 相邻两下 Shift 的最大间隔（ms）；超过就重新数
 const TL_MK_TAP_COUNT = 3;
 let tlMkTaps = [];
@@ -1052,6 +1141,20 @@ function tlMkFieldInput(f) {
   if (f.placeholder) el.placeholder = f.placeholder;
   el.value = typeof f.def === 'function' ? f.def() : (f.def == null ? '' : String(f.def));
   return el;
+}
+function tlMkEmojiControl(f) {
+  const wrap = document.createElement('span');
+  wrap.className = 'gp-emoji-control';
+  const input = tlMkFieldInput(f);
+  const pick = document.createElement('button');
+  pick.type = 'button';
+  pick.className = 'gp-emoji-pick';
+  pick.setAttribute('data-gp-emoji-pick', '');
+  pick.title = '挑选 emoji';
+  pick.textContent = '选 emoji';
+  wrap.appendChild(input);
+  wrap.appendChild(pick);
+  return wrap;
 }
 function tlMkFieldSelect(f, key, options, def) {
   const el = document.createElement('select');
@@ -1250,6 +1353,8 @@ async function tlMkShowForm(def, preset, reference, onDone) {
       ctl.appendChild(tlMkNamePickControl(f, (nameChoices && nameChoices[f.gpKind || 'NAME']) || []));
     } else if (f.type === 'sticky-pick') {
       ctl.appendChild(tlMkStickyTitleControl(f));
+    } else if (f.type === 'emoji') {
+      ctl.appendChild(tlMkEmojiControl(f));
     } else if (f.type === 'enum-items') {
       ctl.appendChild(tlMkEnumItemsControl(f, nameChoices));
     } else {
