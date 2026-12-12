@@ -16612,11 +16612,9 @@
           } catch (e) { console.warn('[TodoList] 弹出桌面便利贴窗口失败:', e); }
         }
       }
-      if (window.electronAPI && window.electronAPI.invoke) {
-        const stickyState = await window.electronAPI.invoke('sticky-note-order');
-        tlStickyNotesOpen = !!(stickyState && Array.isArray(stickyState.order) && stickyState.order.length);
-        tlSyncStickyBtn();
-      }
+      // 🆕 不再二次查询 sticky-note-order：--sticky 启动时上面 open-sticky-notes 已回传
+      //    rr.ok 并同步过按钮状态；再查一次会让主进程并发触发第二次 refresh（两次 2s 超时
+      //    → 两次 sticky-note-sync → 便利贴窗页次重复弹出）。此处与 tlOpenStickyNotes 同口径。
       tlUpdateStickyBadge();
       if (window.electronAPI && window.electronAPI.invoke) {
         await window.electronAPI.invoke('sticky-calendar-ready');

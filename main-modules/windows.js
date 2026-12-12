@@ -1282,6 +1282,10 @@ function triggerStickyRefreshAndAwaitSync(timeoutMs) {
     mainWindow.webContents.send('sticky-note-refresh-request', { requestId: reqId });
   });
 }
+// 🆕 并发去重：便利贴窗 initFlip 与主窗同步查询会同时调 sticky-note-order，
+//    以前两边各发一次 refresh-request（间隔几十毫秒）→ 两发 sticky-note-sync →
+//    便利贴窗页次重复弹。这里让同一次 TTL 窗口内的所有调用共用同一个 in-flight promise。
+let stickyCatalogRefreshInFlight = null;
 async function ensureFreshStickyCatalog(timeoutMs) {
   const age = Date.now() - lastStickyCatalogSync;
   if (age < STICKY_ORDER_REFRESH_TTL) {
@@ -1289,10 +1293,22 @@ async function ensureFreshStickyCatalog(timeoutMs) {
     console.log('[NOTIFY-DIAG] ② ensureFresh TTL跳过 age=' + age + 'ms < ' + STICKY_ORDER_REFRESH_TTL);
     return; // 近期已刷新，目录足够新
   }
+  if (stickyCatalogRefreshInFlight) {
+    // [NOTIFY-DIAG] 并发调用复用同一次 refresh，不再重复发请求
+    console.log('[NOTIFY-DIAG] ② ensureFresh 复用 in-flight refresh（并发去重）');
+    await stickyCatalogRefreshInFlight;
+    return;
+  }
   // [NOTIFY-DIAG] 节点2e：TTL 过期，触发重算
   console.log('[NOTIFY-DIAG] ② ensureFresh 触发重算 age=' + age + 'ms');
-  await triggerStickyRefreshAndAwaitSync(timeoutMs);
-  lastStickyCatalogSync = Date.now();
+  const job = (async () => {
+    await triggerStickyRefreshAndAwaitSync(timeoutMs);
+    lastStickyCatalogSync = Date.now();
+  })();
+  stickyCatalogRefreshInFlight = job;
+  try { await job; } finally {
+    if (stickyCatalogRefreshInFlight === job) stickyCatalogRefreshInFlight = null;
+  }
 }
 
 // 返回本次 Calendar 会话中全部已设定的便利贴，以及每张目前是否开启。

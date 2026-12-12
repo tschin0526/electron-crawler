@@ -8983,13 +8983,21 @@ async function initFlip() {
   //    因为 sync 只发这一条事件，当前页的新内容／新 key 都靠这次重取
   ipcRenderer.on('sticky-note-order-updated', (e, payload) => {
     flipOrderSeq++;
-    applyFlipOrder(payload && payload.order);
+    const r = applyFlipOrder(payload && payload.order);
+    // 🆕 目录补上 notify 旗标时补跑开机通知（只一次，用户已操作则作废）
+    notifyDeferTryRun();
     // 🆕 顺序照收，但通知阶段／跳转定位中不重绘（否则提醒贴流程被 notifyCancel 打断、定位被盖掉）
     if (notifyActive || noteFocusBusy()) return;
     if (!flipTotal) { clearFlipPage(); return; }
     if (payload && payload.skipRender) return; // 紧接着会推 apply-state（可能还要跳页），避免两次重绘互踩
     if (editMode) return; // 编辑中不抢画面（页数已更新，内容等翻页再取）
-    renderFlipPage(flipIndex);
+    // 🆕 清单没变就不整页重绘：内容更新走另一条 IPC（sticky-note-refresh → applyNoteContent），
+    //    这里再 renderFlipPage 只会重建整颗 body —— 画面显示完后又闪一下，来源就是它。
+    //    applyFlipOrder 已回传 changed，直接复用（与 resyncFlipOrder 同口径）。
+    if (!r.changed) return;
+    // 清单真的变了（新增/关掉/重排）才重绘，且静默：页数已由 applyFlipOrder 更新，不弹「第 N / T 张」。
+    flipRenderQuiet = true;
+    try { renderFlipPage(flipIndex); } finally { flipRenderQuiet = false; }
   });
   // ② 指定显示某一张：payload 带主进程的权威顺序 → 先对齐清单，再按 key+idx 定位（index 只作兜底）
   //    ⚠️ flipTotal 还是 0（initFlip 尚未拿到 order）时不能丢：暂存给 initFlip 消费，
@@ -9059,6 +9067,9 @@ async function initFlip() {
   let ranNotify = false;
   try { ranNotify = await runNotifyPhase(startIndex); } catch (e) { ranNotify = false; }
   if (!ranNotify) await renderFlipPage(startIndex);
+  // 🆕 开机补跑窗口：首次清单没带 notify 旗标（规则档在 open-sticky-notes 之前读不到），
+  //    等主进程 sync 把正确的 VIEW 贴补进清单后再补跑通知阶段。用户一翻页/编辑即作废。
+  if (!ranNotify) notifyArmDeferred();
   // 启动兜底：补回「脚本还没挂监听时被丢掉」的顺序更新（两次足够覆盖 Calendar 载入/同步的时间差）
   [800, 2400].forEach((delay) => { setTimeout(resyncFlipOrder, delay); });
 }
@@ -9070,6 +9081,27 @@ let notifyActive = false;     // 是否正处于通知阶段
 let notifyRendering = false;  // 通知阶段自己触发的 renderFlipPage（用来分辨「使用者手动翻页」）
 let notifyTimer = null;       // 倒数 interval
 let notifyResolve = null;     // 结束当前这一张（倒数结束／手动关闭／被取消）
+// 🆕 开机补跑：首次清单无 notify 贴时 armed，等目录补上后只补跑一次；用户操作即作废。
+let notifyDeferArmed = false;
+let notifyDeferCancelled = false;
+let notifyDeferUntil = 0;
+const NOTIFY_DEFER_MS = 10000;   // 开机后最多等 10 秒，过了就不打扰
+function notifyArmDeferred() {
+  notifyDeferArmed = true;
+  notifyDeferCancelled = false;
+  notifyDeferUntil = Date.now() + NOTIFY_DEFER_MS;
+}
+function notifyDeferCancel() { notifyDeferCancelled = true; }
+function notifyDeferTryRun() {
+  if (!notifyDeferArmed || notifyDeferCancelled) return;
+  if (Date.now() > notifyDeferUntil) { notifyDeferArmed = false; return; }
+  if (editMode || noteFocusBusy()) return;
+  if (!notifyQueueFromOrder().length) return;
+  notifyDeferArmed = false;
+  // 不 await：IPC 回调不能被 15 秒的通知阶段卡住；补跑结束会自行渲染回当前页。
+  // async 内部的 reject 不会被同步 try 抓住，故再挂一个 catch 兜底。
+  try { Promise.resolve(runNotifyPhase(flipIndex)).catch(() => {}); } catch (e) { /* 补跑失败不影响正常显示 */ }
+}
 const NOTIFY_FALLBACK_SECONDS = 15;
 function notifySecondsOf(note) {
   const v = note && note.notifySeconds;
@@ -9373,6 +9405,8 @@ async function loadStickyMenuNotes() {
 let flipRenderSeq = 0;
 async function renderFlipPage(i) {
   if (flipTotal === 0) return;
+  // 🆕 非静默、非通知阶段的重绘＝使用者主动翻页/跳转 → 作废开机补跑窗口，别抢画面
+  if (!notifyRendering && !flipRenderQuiet) notifyDeferCancel();
   const myRenderSeq = ++flipRenderSeq;
   // 🆕 通知期间使用者自己翻页（键盘／滑动／按钮）→ 放弃整个通知阶段，以使用者的操作为准
   if (notifyActive && !notifyRendering) notifyCancel();
