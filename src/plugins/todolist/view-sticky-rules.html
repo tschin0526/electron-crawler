@@ -406,6 +406,9 @@
       const cb = document.createElement('input');
       cb.type = 'checkbox'; cb.checked = !!r.enabled; cb.title = r.builtin ? '系统内置规则（可启用／关闭）' : '启用／关闭这条规则';
       cb.disabled = !!r.readonly;
+      // ★ 阻止 click 冒泡到 row.onclick（它会 renderList 重建整张列表 → 刚点的 checkbox 被换掉，
+      //   change 来不及更新 r.enabled → 看起来「点不动」）。与下方删除按钮的 stopPropagation 同口径。
+      cb.onclick = (ev) => ev.stopPropagation();
       cb.onchange = () => { r.enabled = cb.checked; markDirty(true); renderList(); };
       const main = document.createElement('div');
       main.className = 'r-main';
