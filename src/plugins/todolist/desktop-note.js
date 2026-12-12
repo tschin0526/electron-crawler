@@ -3513,7 +3513,8 @@ function noteDotBlockText(dot) {
 
 // 让命中的行闪烁：checkbox 行取外层 .ev-md-check（金底＋金环脉冲）；
 //   非 checkbox 行（列表/胶囊/段落）取 .md-unit 区块，整块闪同样的金底＋金环。
-//   🆕 时长 4 秒（约 4 次脉冲）——使用者要求「闪久一点、更醒目」（2026-10-30）。
+//   ★ 时长 5 秒＝5 个亮段铺满整段，与主窗 tlJumpFlash 同口径：使用者要求「闪久一点、更醒目」。
+//     ⛔不要用「两轮×2.5s」：那样每段亮到一半就重启，肉眼变成「闪一下就没了」。
 function blinkFoundLineTwice(cbEl, exact) {
   // ★ exact=true（手动定位点）：只闪传进来的这一行，⛔不再爬 .md-unit 外框，
   //   否则围栏小事件群整块与具体行同时闪（用户回报效果叠加）。
@@ -5113,6 +5114,22 @@ function noteSetBodyHtml(html) {
   noteRestorePmenuSelection();   // ★ 同步回填已选菜单项的结果（选中态已由主进程注入 selected）
   noteRestoreGpParamFilters();   // ★ 主进程注入的临时参数值要立刻作用到 option/li 显隐
   noteResolveIncludePictures();
+  // ★ 定位信标期间 body 被重建（补跑通知/内容刷新）→ 信标本身挂 body 不受影响，但目标位置可能变。
+  //   在下一帧按同一个 unit 重新找节点 + 重画信标到新位置（flashUnit 口径）。只在保护窗未过期时补，
+  //   避免影响普通刷新。
+  if (noteActiveFlashUnit && Date.now() < noteLocateFlashUntil) {
+    const u = noteActiveFlashUnit;
+    requestAnimationFrame(() => {
+      if (!noteActiveFlashUnit || noteActiveFlashUnit !== u) return;  // 期间有新的定位 → 让新的接管
+      const fresh = noteFindUnitElement(u);
+      if (fresh) {
+        if (u.focus === 'content') noteScrollToTop(fresh, u);
+        flashUnit(fresh, !!(u && u.focus === 'content'));
+      } else {
+        noteFlashWholePage();
+      }
+    });
+  }
 }
 // 🆕 {gpG8}：翻页回来后，恢复结果框的过滤状态；抽屉参数每个结果框只应用一次。
 function noteRestoreGpParamFilters() {
@@ -7589,49 +7606,81 @@ function noteScrollToTitle(el, name, termName) {
     });
   });
 }
+// ★★ 2026-12-12 换方案：取消定位闪烁（CSS 动画/WAAPI 受 body 重建与层叠影响，反复「亮一下就没」）。
+//   改「定位信标」：挂在 document.body 的 position:fixed 金框，按目标 getBoundingClientRect() 框住区域。
+//   body 永不被 noteSetBodyHtml 的 innerHTML 重建 → 信标稳定；无动画/不挂目标节点/不靠 class，最不易出错。
+//   ⛔「找出相同 → 切换」仍走 blinkFoundLineTwice（3469 行独立调用），本函数不再调它，避免误伤该功能。
+let noteLocateBeaconTimer = null;
+// ★ 用户上下滚动时收起信标：fixed 框不跟内容滚，留着会与定位行脱节。
+//   只监听用户主动输入（wheel/touchmove/pointerdown/翻页键），⛔不监听 scroll——
+//   定位自身的 noteScrollToTop/Center 平滑滚动也发 scroll，会误隐藏刚画的框。
+//   绑 document 捕获阶段：便利贴在 #body 内滚动，wheel/pointerdown 仍会冒泡经过 document。
+let noteLocateBeaconDismissed = false;
+let noteLocateBeaconBound = false;
+function noteDismissLocateBeacon() {
+  const box = document.getElementById('noteLocateBeacon');
+  if (box) box.style.display = 'none';
+  noteLocateBeaconDismissed = true;
+  if (noteLocateBeaconTimer) { clearTimeout(noteLocateBeaconTimer); noteLocateBeaconTimer = null; }
+}
+function noteBindLocateBeaconDismiss() {
+  if (noteLocateBeaconBound) return;
+  noteLocateBeaconBound = true;
+  const hide = () => noteDismissLocateBeacon();
+  document.addEventListener('wheel', hide, { passive: true, capture: true });
+  document.addEventListener('touchmove', hide, { passive: true, capture: true });
+  document.addEventListener('pointerdown', hide, true);
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'PageUp' || e.key === 'PageDown' || e.key === 'ArrowUp' ||
+        e.key === 'ArrowDown' || e.key === 'Home' || e.key === 'End' || e.key === ' ') hide();
+  }, true);
+}
+function noteShowLocateBeaconAt(el) {
+  if (noteLocateBeaconDismissed) return;
+  if (!el || typeof el.getBoundingClientRect !== 'function') return;
+  const r = el.getBoundingClientRect();
+  if (!r || (!r.width && !r.height)) return;
+  let box = document.getElementById('noteLocateBeacon');
+  if (!box) {
+    box = document.createElement('div');
+    box.id = 'noteLocateBeacon';
+    box.setAttribute('role', 'status');
+    box.style.cssText = 'position:fixed;z-index:13990;pointer-events:none;box-sizing:border-box;' +
+      'border:3px solid #d4af37;border-radius:7px;background:rgba(212,175,55,.12);' +
+      'box-shadow:0 0 0 2px rgba(0,0,0,.45),0 0 20px 3px rgba(212,175,55,.85);';
+    const tag = document.createElement('div');
+    tag.textContent = '定位点';
+    tag.style.cssText = 'position:absolute;top:-1.7em;left:-3px;background:#d4af37;color:#241c00;' +
+      'font:700 12px/1.5 -apple-system,BlinkMacSystemFont,sans-serif;padding:1px 8px;' +
+      'border-radius:5px 5px 0 0;white-space:nowrap;';
+    box.appendChild(tag);
+    (document.body || document.documentElement).appendChild(box);
+  }
+  const p = 5;
+  box.style.left = (r.left - p) + 'px';
+  box.style.top = (r.top - p) + 'px';
+  box.style.width = (r.width + p * 2) + 'px';
+  box.style.height = (r.height + p * 2) + 'px';
+  box.style.display = 'block';
+  if (noteLocateBeaconTimer) clearTimeout(noteLocateBeaconTimer);
+  noteLocateBeaconTimer = setTimeout(() => { box.style.display = 'none'; }, 15000);
+}
 function flashUnit(el, exact) {
   if (!el) return;
-  // ① 复用项目里「找出相同 → 切换」已在真机验证的闪烁（fs-found-blink：5 秒金底＋金环脉冲），DRY。
-  //    ⛔ 不再自己造 .note-unit-flash 动画：万一便利贴窗样式表没刷新/被覆盖，自造动画就会「完全看不见」。
-  //    ★ 手动定位点传 exact=true：只闪这一行，不能让 blinkFoundLineTwice 爬回 .md-unit 外框。
-  if (typeof blinkFoundLineTwice === 'function') blinkFoundLineTwice(el, exact);
-  else {
-    el.classList.remove('fs-found-blink');
-    void el.offsetWidth;
-    el.classList.add('fs-found-blink');
-    setTimeout(() => el.classList.remove('fs-found-blink'), 5200);
-  }
-  // ② Web Animations API 兜底：优先级高于所有 CSS（含 !important 之外的层叠），
-  //    直接作用于元素，不受选择器特异性／样式表版本影响；线上若 CSS 失效仍必定闪。
-  // ★ 单次 5000ms、5 次脉冲铺满整段（旧版 2500×2 的亮只到 75%、末尾暗），亮起时同步 scale 放大文字。
-  //    WAAPI 优先级高于 CSS，故这里必须也带 transform，否则会把 CSS 的放大盖掉。
-  if (typeof el.animate === 'function') {
-    try {
-      const frames = [];
-      const OFF = 'rgba(212,175,55,0)', ON = 'rgba(212,175,55,.55)';
-      frames.push({ backgroundColor: OFF, boxShadow: '0 0 0 0 ' + OFF, transform: 'scale(1)', offset: 0 });
-      for (let k = 0; k < 5; k += 1) {
-        const base = k * 0.2;                 // 每周期起点 0/.2/.4/.6/.8
-        frames.push({ backgroundColor: ON, boxShadow: '0 0 0 3px rgba(212,175,55,.98)', transform: 'scale(1.08)', offset: base + 0.02 });
-        frames.push({ backgroundColor: ON, boxShadow: '0 0 0 3px rgba(212,175,55,.98)', transform: 'scale(1.08)', offset: base + 0.10 });
-        frames.push({ backgroundColor: OFF, boxShadow: '0 0 0 0 ' + OFF, transform: 'scale(1)', offset: base + 0.12 });
-        frames.push({ backgroundColor: OFF, boxShadow: '0 0 0 0 ' + OFF, transform: 'scale(1)', offset: base + 0.19 });
-      }
-      frames.push({ backgroundColor: OFF, boxShadow: '0 0 0 0 ' + OFF, transform: 'scale(1)', offset: 1 });
-      if (el.style) el.style.transformOrigin = 'left center';
-      el.animate(frames, { duration: 5000, iterations: 1, easing: 'linear' });
-    } catch (e) {}
-  }
+  noteShowLocateBeaconAt(el);
 }
 function noteFlashWholePage() {
+  // 找不到具体目标行 → 框住整张便利贴，至少明确「定位点在这张贴的范围内」
   const note = document.getElementById('note');
-  if (!note) return;
-  note.classList.remove('note-page-flash');
-  void note.offsetWidth;
-  note.classList.add('note-page-flash');
-  setTimeout(() => note.classList.remove('note-page-flash'), 5200);
+  if (note) noteShowLocateBeaconAt(note);
 }
 function noteScrollFlashUnit(unit) {
+  // ★ 新一轮定位：重置信标 dismiss（上次滚动画面收起过）+ 绑定用户滚动收起监听。
+  noteLocateBeaconDismissed = false;
+  noteBindLocateBeaconDismiss();
+  // ★ 进入定位闪烁：打 5 秒保护窗 + 记住 unit。noteFocusBusy() 据此挡住补跑通知/重绘重建 body，
+  //   body 万一仍被重建则按这个 unit 补闪。 ⛔整页兜底/找出相同不走这里，不会被误锁。
+  noteMarkLocateFlashing(unit, 5200);
   // 🆕 串行化握手：定位（含 180ms 延迟校正）结束后回告主窗，主窗才滚自己的画面。
   //   280ms = 两层 rAF（≈32ms）+ 180ms 校正 + 余量；失败路径也照回，主窗不会干等。
   const jt = unit && unit.jumpToken;
@@ -7684,6 +7733,9 @@ function noteLocalNameJump(payload) {
   const name = String((payload && payload.name) || '').trim();
   const termName = String((payload && payload.termName) || '').trim();   // 🆕 2026-11-22：TERM 围栏本地定位
   if (!name && !termName) return;
+  // ★ 本地名称/术语跳转也画信标：重置 dismiss + 绑定用户滚动收起（同 noteScrollFlashUnit 口径）
+  noteLocateBeaconDismissed = false;
+  noteBindLocateBeaconDismiss();
   const body = document.getElementById('body');
   if (!body) return;
   const want = name.toLowerCase();
@@ -7728,6 +7780,16 @@ function noteLocalNameJump(payload) {
 //   → 刚做好的跳转定位被毁，看起来像「便利贴刚被打开」。这段窗口内拒绝这类重绘抢画面。
 let noteActiveFocus = null;
 let noteActiveFocusUntil = 0;
+// ★ 定位闪烁保护窗：闪一次 5 秒，这期间所有会重建 body 的动作（补跑通知的 renderFlipPage、
+//   order-updated 静默重绘、apply-state 翻页）都必须让路，否则 class 挂在旧节点上 → 「闪一下就没了」。
+//   与 noteActiveFocusUntil（1800ms，只护滚动落地）分开：闪烁时长更长，须单独覆盖到动画结束。
+let noteLocateFlashUntil = 0;
+// ★ 当前正在闪的定位 unit：body 被重建后按同一个 unit 重新 flashUnit（复用现有口径，不自造动画）。
+let noteActiveFlashUnit = null;
+function noteMarkLocateFlashing(unit, ms) {
+  noteActiveFlashUnit = unit || null;
+  noteLocateFlashUntil = Date.now() + (typeof ms === 'number' ? ms : 5200);
+}
 // 🆕 由便利贴唤起主窗（新建）期间锁住当前页：新窗的 sticky-note-sync → order-updated
 //   会重建清单，若照旧重绘，当前页身份对不上时会被翻到别的贴（VIEW 贴 396/505）。
 let noteWakeGuardUntil = 0;
@@ -7739,7 +7801,9 @@ function noteMarkFocusActive(u) {
   noteActiveFocusUntil = Date.now() + 1800;
 }
 function noteFocusBusy() {
-  return !!(pendingFocusUnit || (noteActiveFocus && Date.now() < noteActiveFocusUntil) || Date.now() < noteWakeGuardUntil);
+  // ★ 加上「定位闪烁中」：5 秒动画跑完前不让补跑通知/重绘重建 body 抹掉闪烁。
+  return !!(pendingFocusUnit || (noteActiveFocus && Date.now() < noteActiveFocusUntil) ||
+    Date.now() < noteWakeGuardUntil || Date.now() < noteLocateFlashUntil);
 }
 function consumePendingFocusUnit() {
   if (!pendingFocusUnit) return;

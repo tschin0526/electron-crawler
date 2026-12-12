@@ -1814,13 +1814,114 @@
         tlBlinkFound(targetUnit);
       }
     }
-    // 让元素闪烁：复用便利贴的 .fs-found-blink class（blinkFoundLineTwice 同口径）
+    // ★ 闪烁保护窗：与便利贴 noteLocateFlashUntil 同口径。主窗事件列表由
+    //   tlRenderEventsContent() 用 innerHTML 重建，刚挂上的 .fs-found-blink 会随旧节点一起消失
+    //   → 使用者只看到「亮一下就没」。重建后按同一锚点补闪（见 tlRenderEventsContent 尾部）。
+    let tlLocateFlashUntil = 0;
+    let tlActiveFlashUnit = null;   // { el, uid, text, lineAttr }
+    function tlMarkLocateFlashing(el, ms) {
+      if (!el) { tlActiveFlashUnit = null; return; }
+      const card = (el.closest && el.closest('.ev-item[data-uid]')) || null;
+      tlActiveFlashUnit = {
+        el: el,
+        uid: card ? String(card.getAttribute('data-uid') || '') : '',
+        text: String(el.textContent || '').replace(/\s+/g, ' ').trim(),
+        lineAttr: el.getAttribute ? el.getAttribute('data-line') : null
+      };
+      tlLocateFlashUntil = Date.now() + (typeof ms === 'number' ? ms : 5200);
+    }
+    function tlRefindFlashTarget(u) {
+      if (!u) return null;
+      const scope = (typeof tlActiveDetailList === 'function' ? tlActiveDetailList() : null) || document;
+      let card = null;
+      if (u.uid) {
+        const cards = Array.prototype.slice.call(scope.querySelectorAll('.ev-item[data-uid]'))
+          .filter((c) => String(c.getAttribute('data-uid') || '') === u.uid);
+        card = cards.find((c) => c.offsetParent) || cards[0] || null;
+      }
+      const root = card || scope;
+      if (u.lineAttr != null) {
+        const byLine = root.querySelector('[data-line="' + u.lineAttr + '"]');
+        if (byLine) return byLine;
+      }
+      if (u.text && typeof tlFindContentByText === 'function') {
+        const hit = tlFindContentByText(root, u.text);
+        if (hit) return hit;
+      }
+      return card;
+    }
+    // ★★ 2026-12-12 换方案：取消一切定位闪烁（CSS 动画/WAAPI 都受 DOM 重建与层叠影响，
+    //   反复「亮一下就没」）。改用「定位信标」：一个挂在 document.body 的 position:fixed 金框，
+    //   按目标 getBoundingClientRect() 框住该区域。body 永不被内容区 innerHTML 重建 → 信标稳定可见。
+    //   不用动画、不挂目标节点、不依赖 class，最不易出错。15 秒后自动收起。
+    let tlLocateBeaconTimer = null;
+    // ★ 用户上下滚动画面时收起信标：fixed 框不会跟着内容滚，留着会与定位行脱节。
+    //   只监听「用户主动输入」（wheel/touchmove/pointerdown/翻页键），⛔不监听 scroll 事件——
+    //   定位自身的 scrollIntoView({behavior:'smooth'}) 也会发 scroll，会把刚画的框误隐藏。
+    let tlLocateBeaconDismissed = false;
+    let tlLocateBeaconBound = false;
+    function tlDismissLocateBeacon() {
+      const box = document.getElementById('tlLocateBeacon');
+      if (box) box.style.display = 'none';
+      tlLocateBeaconDismissed = true;
+      if (tlLocateBeaconTimer) { clearTimeout(tlLocateBeaconTimer); tlLocateBeaconTimer = null; }
+    }
+    function tlBindLocateBeaconDismiss() {
+      if (tlLocateBeaconBound) return;
+      tlLocateBeaconBound = true;
+      const hide = () => tlDismissLocateBeacon();
+      document.addEventListener('wheel', hide, { passive: true, capture: true });
+      document.addEventListener('touchmove', hide, { passive: true, capture: true });
+      document.addEventListener('pointerdown', hide, true);
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'PageUp' || e.key === 'PageDown' || e.key === 'ArrowUp' ||
+            e.key === 'ArrowDown' || e.key === 'Home' || e.key === 'End' || e.key === ' ') hide();
+      }, true);
+    }
+    function tlShowLocateBeaconAt(el) {
+      if (tlLocateBeaconDismissed) return;
+      if (!el || typeof el.getBoundingClientRect !== 'function') return;
+      const r = el.getBoundingClientRect();
+      if (!r || (!r.width && !r.height)) return;
+      let box = document.getElementById('tlLocateBeacon');
+      if (!box) {
+        box = document.createElement('div');
+        box.id = 'tlLocateBeacon';
+        box.setAttribute('role', 'status');
+        box.style.cssText = 'position:fixed;z-index:13990;pointer-events:none;box-sizing:border-box;' +
+          'border:3px solid #d4af37;border-radius:7px;background:rgba(212,175,55,.12);' +
+          'box-shadow:0 0 0 2px rgba(0,0,0,.45),0 0 20px 3px rgba(212,175,55,.85);';
+        const tag = document.createElement('div');
+        tag.textContent = '定位点';
+        tag.style.cssText = 'position:absolute;top:-1.7em;left:-3px;background:#d4af37;color:#241c00;' +
+          'font:700 12px/1.5 -apple-system,BlinkMacSystemFont,sans-serif;padding:1px 8px;' +
+          'border-radius:5px 5px 0 0;white-space:nowrap;';
+        box.appendChild(tag);
+        (document.body || document.documentElement).appendChild(box);
+      }
+      const p = 5;
+      box.style.left = (r.left - p) + 'px';
+      box.style.top = (r.top - p) + 'px';
+      box.style.width = (r.width + p * 2) + 'px';
+      box.style.height = (r.height + p * 2) + 'px';
+      box.style.display = 'block';
+      if (tlLocateBeaconTimer) clearTimeout(tlLocateBeaconTimer);
+      tlLocateBeaconTimer = setTimeout(() => { box.style.display = 'none'; }, 15000);
+    }
+    // 兼容原调用点：不再闪烁，改为延迟到滚动落地后画信标（260ms + 700ms 各刷一次，兜 smooth 滚动/重建）。
     function tlBlinkFound(el) {
       if (!el) return;
-      el.classList.remove('fs-found-blink');
-      void el.offsetWidth;
-      el.classList.add('fs-found-blink');
-      setTimeout(() => { el.classList.remove('fs-found-blink'); }, 5200);
+      tlLocateBeaconDismissed = false;   // 新一轮定位：允许显示
+      tlBindLocateBeaconDismiss();
+      tlMarkLocateFlashing(el, 5200);   // 仍记锚点，供重建后重画信标
+      setTimeout(() => {
+        const u = tlActiveFlashUnit;
+        tlShowLocateBeaconAt((el && el.isConnected) ? el : (u ? tlRefindFlashTarget(u) : null));
+      }, 260);
+      setTimeout(() => {
+        const u = tlActiveFlashUnit;
+        tlShowLocateBeaconAt((el && el.isConnected) ? el : (u ? tlRefindFlashTarget(u) : null));
+      }, 700);
     }
     // 🆕 重写：分 pending / done 两个 tab，两个都支持定位+闪烁
     function tlRenderAlarmPreview() {
@@ -10981,6 +11082,17 @@
       else if (isYear) tlRenderYear(content);
       else if (isGrid) tlRenderTimeGrid(isDay ? [tlCalCursor] : tlWeekDays(tlCalCursor));
       else tlRenderList(content);
+      // ★ 定位信标期间列表被重建 → 信标本身挂在 body 不受影响，但目标位置可能变了。
+      //   与便利贴 noteSetBodyHtml 同口径：下一帧按同一锚点重找并重画信标到新位置。
+      //   ⛔只在保护窗内补，普通重绘不受影响。
+      if (tlActiveFlashUnit && Date.now() < tlLocateFlashUntil) {
+        const u = tlActiveFlashUnit;
+        requestAnimationFrame(() => {
+          if (tlActiveFlashUnit !== u) return;   // 期间有新的定位 → 让新的接管
+          const fresh = tlRefindFlashTarget(u);
+          if (fresh) tlShowLocateBeaconAt(fresh);
+        });
+      }
     }
 
     // 導航列標題：依模式顯示「月 / 週區間 / 單日」（與 LITE 版 calCursorTitle 同款）
