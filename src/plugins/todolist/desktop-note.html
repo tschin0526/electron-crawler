@@ -703,7 +703,11 @@
     .tags { margin: 6px 12px 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 4px; flex: none; }
     /* 标签：文字跟随字体颜色；底色由 JS 按字体色亮度自动取反色（浅字→深底 / 深字→浅底）；外框固定金色描边 */
     .tags li { background: var(--tag-bg, rgba(0,0,0,.06)); border: 1px solid #D4AF37; border-radius: 99px; padding: 1px 8px; font-size: 10px; color: var(--note-fg, #5b6170); box-sizing: border-box; }
-    .body { padding: 6px 12px 10px; font-size: 12px; color: var(--note-fg, #33384a); overflow: auto; flex: 1; line-height: 1.5; -webkit-app-region: no-drag; }
+    /* ★ 2026-12-13 启动定位后连跳2次、每次下偏约3行(81px)的根因修复：
+       Chromium 的 scroll anchoring 在字体异步替换(.HiraKakuInterface-W4→TimesNewRomanPSMT)
+       导致正文高度变化时，会自动改 #body.scrollTop 以保持视觉锚点 → 画面下跳且污染存档 scrollPos。
+       关掉浏览器自动锚定，scrollTop 一律由 JS 的 restoreScrollPos 精确控制（我们已有自己的 scrollPos 记忆）。 */
+    .body { padding: 6px 12px 10px; font-size: 12px; color: var(--note-fg, #33384a); overflow: auto; flex: 1; line-height: 1.5; overflow-anchor: none; -webkit-app-region: no-drag; }
     .body > *:first-child { margin-top: 0; }
     .body > *:last-child { margin-bottom: 0; }
     .body h1 { font-size: 1.8em; font-weight: 700; margin: .6em 0 .3em; }
