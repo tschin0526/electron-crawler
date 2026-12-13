@@ -511,6 +511,11 @@ let stickyNoteAllEvents = [];      // 🆕 本次会话全部行程（含未设�
 let lastStickyCatalogSync = 0;     // 🆕 方案B：最近一次 sticky-note-sync 刷新目录的时间戳
 let stickyOrderRefreshSeq = 0;     // 🆕 方案B：触发重算的请求序号
 const STICKY_ORDER_REFRESH_TTL = 1200; // 🆕 方案B：目录近期已刷新则复用，避免频繁重算
+// 🆕 2026-12-13 启动期防白等：启动期主窗启动完成后会自己 push sticky-note-sync 更新目录，
+//    sticky-note-order 发 refresh-request 催它重算即可，不必等回包（实测等满 2 秒必超时）。
+//    从 open-sticky-notes 起算的一段时间内都算启动期，覆盖 800ms/2400ms 两次 resync。
+const STICKY_BOOT_GRACE_MS = 6000;
+let stickyBootUntil = 0;
 let stickyNoteMode = 'split';       // 'split'（分体显示：每张一个独立小窗）/ 'flip'（翻页显示：单窗循环）
 let stickyNoteFlipWindow = null;    // 翻页模式唯一的窗口
 const FLIP_KEY = '__flip__', FLIP_IDX = 0; // 翻页窗几何专用 id（位置/尺寸独立，与「当前显示哪张」无关）
@@ -1189,6 +1194,8 @@ ipcMain.handle('open-sticky-notes', (e, arg) => {
     //    拿到的是「规则尚未套用、VIEW 提醒贴无 notify 旗标」的旧目录 → 通知队列空、不闪。
     //    放在 reload 之后：即便重载又触发一次 sync，接下来的 order 也会强制重算一次。
     lastStickyCatalogSync = 0;
+    // 🆕 2026-12-13：开启动期宽限窗，期间 order 只催重算、不等 sync（主窗自己会 push sync 更新目录）
+    stickyBootUntil = Date.now() + STICKY_BOOT_GRACE_MS;
     const notes = (arg && Array.isArray(arg.notes)) ? arg.notes : [];
     stickyNoteHtml.clear();
     stickyNoteTitleHtml.clear();
@@ -1251,7 +1258,7 @@ ipcMain.handle('open-sticky-notes', (e, arg) => {
 //    返回前先请主程式重算（含 include 并入，见 index.html 的 tlOnStickyRefreshRequest），
 //    等其把最新 refs 经 sticky-note-sync 推回、刷新 stickyNoteCatalog 后再返回。
 //    为避免每处读取都重算（便利贴窗多处读取、含搜索框逐键），仅在目录近期未被写入/同步刷新时才触发。
-function triggerStickyRefreshAndAwaitSync(timeoutMs) {
+function triggerStickyRefreshAndAwaitSync(timeoutMs, waitForSync) {
   return new Promise((resolve) => {
     if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) {
       resolve(false); // Calendar 未開啟，拿现有目录兜底
@@ -1261,6 +1268,14 @@ function triggerStickyRefreshAndAwaitSync(timeoutMs) {
     const reqId = '__order_refresh__' + Date.now() + '_' + (++stickyOrderRefreshSeq);
     // [NOTIFY-DIAG] 节点2a：发出 refresh-request，开始等 sync
     console.log('[NOTIFY-DIAG] ② refresh-request 发出 reqId=' + reqId);
+    // 🆕 2026-12-13 启动期不等待：只催主窗重算，回包靠主窗启动完成后自己 push 的
+    //    sticky-note-sync（会写 lastStickyCatalogSync 并推 order-updated 更新清单）。
+    //    实测启动期等 2000ms 必超时、拿到的还是旧目录 —— 纯白等，故跳过监听与 timer。
+    if (waitForSync === false) {
+      mainWindow.webContents.send('sticky-note-refresh-request', { requestId: reqId });
+      resolve(false);
+      return;
+    }
     const onSync = () => {
       if (done) return;
       done = true;
@@ -1300,9 +1315,12 @@ async function ensureFreshStickyCatalog(timeoutMs) {
     return;
   }
   // [NOTIFY-DIAG] 节点2e：TTL 过期，触发重算
-  console.log('[NOTIFY-DIAG] ② ensureFresh 触发重算 age=' + age + 'ms');
+  const inBoot = Date.now() < stickyBootUntil;
+  console.log('[NOTIFY-DIAG] ② ensureFresh 触发重算 age=' + age + 'ms' + (inBoot ? '（启动期，只催不等）' : ''));
   const job = (async () => {
-    await triggerStickyRefreshAndAwaitSync(timeoutMs);
+    // 启动期不等主窗回 sync：发请求后立即返回，目录由主窗自己 push 的 sync 更新；
+    // 非启动期维持原样等待，确保运行期手动刷新能拿到现算目录。
+    await triggerStickyRefreshAndAwaitSync(timeoutMs, !inBoot);
     lastStickyCatalogSync = Date.now();
   })();
   stickyCatalogRefreshInFlight = job;
