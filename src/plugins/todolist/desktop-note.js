@@ -9179,12 +9179,6 @@ function notifyQueueFromOrder() {
     if (!note || !note.notify || !isViewKey(note.key)) return;
     out.push({ index: i, seconds: notifySecondsOf(note) });
   });
-  // [NOTIFY-DIAG] 节点4：便利贴窗拿到的 flipOrder 与最终通知队列
-  console.log('[NOTIFY-DIAG] ④ notifyQueue flipOrder=' + flipOrder.length +
-    ' notify贴=' + flipOrder.filter(n => n && n.notify).length +
-    ' view贴=' + flipOrder.filter(n => n && isViewKey(n.key)).length +
-    ' → 队列=' + out.length +
-    ' keys=' + JSON.stringify(flipOrder.filter(n => n && n.notify).map(n => n.key)));
   return out;
 }
 function notifySetChrome(on) {

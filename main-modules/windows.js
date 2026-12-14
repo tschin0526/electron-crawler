@@ -1226,11 +1226,6 @@ ipcMain.handle('open-sticky-notes', (e, arg) => {
       notifySeconds: (typeof n.notifySeconds === 'number' && isFinite(n.notifySeconds)) ? n.notifySeconds : 15
     }));
     stickyNoteCatalog = stickyNoteOrder.slice();
-    // [NOTIFY-DIAG] 节点1：open-sticky-notes 收到的笔记里，有几张带 notify 旗标
-    console.log('[NOTIFY-DIAG] ① open-sticky-notes notes=' + notes.length +
-      ' notify贴=' + notes.filter(n => n && n.notify).length +
-      ' view贴=' + notes.filter(n => n && n.view).length +
-      ' view+notify=' + notes.filter(n => n && n.view && n.notify).length);
     adoptStickyState(stickyNoteOrder);
     const mode = (arg && arg.mode === 'flip') ? 'flip' : 'split';
     stickyNoteMode = mode;
@@ -1266,8 +1261,6 @@ function triggerStickyRefreshAndAwaitSync(timeoutMs, waitForSync) {
     }
     let done = false;
     const reqId = '__order_refresh__' + Date.now() + '_' + (++stickyOrderRefreshSeq);
-    // [NOTIFY-DIAG] 节点2a：发出 refresh-request，开始等 sync
-    console.log('[NOTIFY-DIAG] ② refresh-request 发出 reqId=' + reqId);
     // 🆕 2026-12-13 启动期不等待：只催主窗重算，回包靠主窗启动完成后自己 push 的
     //    sticky-note-sync（会写 lastStickyCatalogSync 并推 order-updated 更新清单）。
     //    实测启动期等 2000ms 必超时、拿到的还是旧目录 —— 纯白等，故跳过监听与 timer。
@@ -1281,16 +1274,12 @@ function triggerStickyRefreshAndAwaitSync(timeoutMs, waitForSync) {
       done = true;
       clearTimeout(timer);
       ipcMain.removeListener('sticky-note-sync', onSync);
-      // [NOTIFY-DIAG] 节点2b：主窗及时回 sync
-      console.log('[NOTIFY-DIAG] ② 收到 sticky-note-sync（及时）');
       resolve(true);
     };
     const timer = setTimeout(() => {
       if (done) return;
       done = true;
       ipcMain.removeListener('sticky-note-sync', onSync);
-      // [NOTIFY-DIAG] 节点2c：超时，主窗没在时限内回 sync
-      console.log('[NOTIFY-DIAG] ② ⚠️ refresh 超时 ' + (timeoutMs || 2000) + 'ms（拿旧目录兜底）');
       resolve(false); // 超时，拿现有目录兜底
     }, timeoutMs || 2000);
     ipcMain.once('sticky-note-sync', onSync); // 先挂监听，再发请求，避免漏掉回包
@@ -1304,19 +1293,13 @@ let stickyCatalogRefreshInFlight = null;
 async function ensureFreshStickyCatalog(timeoutMs) {
   const age = Date.now() - lastStickyCatalogSync;
   if (age < STICKY_ORDER_REFRESH_TTL) {
-    // [NOTIFY-DIAG] 节点2d：被 TTL 跳过（目录不重算）
-    console.log('[NOTIFY-DIAG] ② ensureFresh TTL跳过 age=' + age + 'ms < ' + STICKY_ORDER_REFRESH_TTL);
     return; // 近期已刷新，目录足够新
   }
   if (stickyCatalogRefreshInFlight) {
-    // [NOTIFY-DIAG] 并发调用复用同一次 refresh，不再重复发请求
-    console.log('[NOTIFY-DIAG] ② ensureFresh 复用 in-flight refresh（并发去重）');
     await stickyCatalogRefreshInFlight;
     return;
   }
-  // [NOTIFY-DIAG] 节点2e：TTL 过期，触发重算
   const inBoot = Date.now() < stickyBootUntil;
-  console.log('[NOTIFY-DIAG] ② ensureFresh 触发重算 age=' + age + 'ms' + (inBoot ? '（启动期，只催不等）' : ''));
   const job = (async () => {
     // 启动期不等主窗回 sync：发请求后立即返回，目录由主窗自己 push 的 sync 更新；
     // 非启动期维持原样等待，确保运行期手动刷新能拿到现算目录。
@@ -1354,11 +1337,6 @@ ipcMain.handle('sticky-note-order', async () => {
   const order = stickyNoteMode === 'flip'
     ? stickyNoteOrder.map(note => notesById.get(noteWinId(note.key, note.idx))).filter(Boolean)
     : notes.filter(note => note.isOpen);
-  // [NOTIFY-DIAG] 节点3：sticky-note-order 返回给便利贴窗的 order 里 notify 数量
-  console.log('[NOTIFY-DIAG] ③ sticky-note-order order=' + order.length +
-    ' notify贴=' + order.filter(n => n && n.notify).length +
-    ' view+notify=' + order.filter(n => n && n.view && n.notify).length +
-    ' mode=' + stickyNoteMode);
   return { mode: stickyNoteMode, order, notes, events: stickyNoteAllEvents };
 });
 // 🆕 術語記號解析：與桌面 calendar-editor.js::tlParseTermToken 逐行同口徑（主进程無法 import 瀏覽器腳本，故複刻一份）。
