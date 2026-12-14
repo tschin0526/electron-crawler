@@ -88,6 +88,16 @@
       const item = ev.target.closest('.gp-emoji-picker-item');
       if (!item || !gpEmojiPickerInput) return;
       gpEmojiPickerInput.value = item.getAttribute('data-gp-emoji-short') || '';
+      // 🆕 2026-12-14：用「选 emoji」浮层挑选项时，自动勾「重启后展开」并打 open-touched。
+      //   否则 dispatch 的 change 走 ApplyFold 时会按「openTouched=false」把 checkbox 设回原文值
+      //   （原文无 emojiOpen → false），勾选留不住。手动打字设 emoji 不经过这里，行为不变。
+      //   ⚠️ 只在抽屉 .gp-emoji-fold-row 内操作；快捷插字表单无此结构，自然跳过。
+      const foldRow = gpEmojiPickerInput.closest ? gpEmojiPickerInput.closest('.gp-emoji-fold-row') : null;
+      const openCtrl = foldRow && foldRow.querySelector ? foldRow.querySelector('[data-gp-temp-param="emojiOpen"]') : null;
+      if (openCtrl && openCtrl.type === 'checkbox') {
+        openCtrl.checked = true;
+        openCtrl.setAttribute('data-gp-emoji-open-touched', '1');
+      }
       if (typeof Event === 'function') {
         gpEmojiPickerInput.dispatchEvent(new Event('input', { bubbles: true }));
         gpEmojiPickerInput.dispatchEvent(new Event('change', { bubbles: true }));

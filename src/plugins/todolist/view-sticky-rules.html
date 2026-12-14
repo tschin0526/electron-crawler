@@ -167,7 +167,7 @@
     .gp-emoji-control { display: inline-flex; align-items: center; gap: .35em; }
     .gp-emoji-fold-box { position: relative; }
     /* emoji 按钮放在 legend 首位：折叠时保留 legend 容器以承载按钮，只隐藏其余内容。 */
-    .gp-emoji-fold-box:not(.is-emoji-expanded) > :not(.gp-emoji-fold-toggle):not(.gp-include-label) { display: none !important; }
+    .gp-emoji-fold-box:not(.is-emoji-expanded) > :not(.gp-emoji-fold-toggle):not(.gp-include-label):not(.gp-param-drawer) { display: none !important; }
     .gp-emoji-fold-box:not(.is-emoji-expanded) > .gp-include-label > :not(.gp-emoji-fold-toggle):not(.gp-caption) { display: none !important; }
     .gp-emoji-fold-toggle {
       position: relative; font: inherit; font-size: 1.4em; line-height: 1;
