@@ -1209,7 +1209,11 @@ function setupControls() {
   if (mRb) mRb.onchange = () => setMeteor({ rainbow: !!mRb.checked });
   // 🆕 卷动位置记忆：body 卷动时节流记下位置（下次开窗／翻回来还原）
   const scrollBodyEl = document.getElementById('body');
-  if (scrollBodyEl) scrollBodyEl.addEventListener('scroll', scheduleScrollSave, { passive: true });
+  if (scrollBodyEl) {
+    scrollBodyEl.addEventListener('scroll', scheduleScrollSave, { passive: true });
+    // 🆕 勾选保护窗只被「真实用户输入」解除；程序性 scrollTop 写入不解除
+    ['wheel', 'touchmove', 'pointerdown'].forEach((ev) => scrollBodyEl.addEventListener(ev, noteUserScrollUnlock, { passive: true }));
+  }
   notifyBindControls();   // 🆕 启动通知的「✕ 关闭」钮
   syncMeteorControls();
   // 🎨 自选色（调色盘）：两块色板末尾各加一个「自选色」彩虹圆点，内嵌透明 input[type=color]；
@@ -2914,12 +2918,32 @@ function verifyNoteExpectation(actualNotes, expect) {
   }
   return null;
 }
+// 🆕 写回目标是否就是当前画面这张（搬移到别的贴时不该锁当前卷动位置）
+function targetIsCurrentNote(eventKey, eventIdx) {
+  const k = eventKey || KEY;
+  if (k !== KEY) return false;
+  const idx = (eventIdx == null) ? IDX : (+eventIdx || 0);
+  return idx === IDX;
+}
 // 🆕 核心：把 notes 回写到「指定便利贴」；返回 { ok, error, warn }，不弹 alert（供搬移用 toast 回报）。
 //    eventIdx/eventSrc 传 null＝沿用当前张的全局 IDX/SRC_FILE（向后兼容既有调用）。
 //    opts.expect = { absent?, present? }：写回后回读校验，不符即回报失败，避免静默留下重复资料。
 async function commitStickyNoteContent(notes, eventKey, eventIdx, eventSrc, opts) {
+  // 🆕 2026-12-15：新增分支置位的「滚到新增项目」标记，无论写回成功与否都一次性消费，避免残留到后续写回。
+  const addScroll = noteAddScrollPending;
+  noteAddScrollPending = false;
   if (addCheckSavePending) return { ok: false, error: '有其它保存进行中，请稍后再试' };
   addCheckSavePending = true;
+  // 🆕 画面不跳：所有写回（勾选/加入/删除/搬移/表格/自由文本）都在此统一锁定当前真实卷动位置。
+  //    写回后主窗会 refresh 重绘 body（innerHTML 归零 + 字体异步撑高 + max 夹取），
+  //    保护窗内一律还原到这把锁，避免末行被挤出可视区。（原先只在勾选函数上锁，加入子事件等路径没盖到。）
+  //    唯一例外＝新增：新增内容追加在末尾，锁旧位置会把新增项后半段挤出视口，改走 toBottom。
+  if (targetIsCurrentNote(eventKey, eventIdx)) {
+    noteCheckScrollTop = currentScrollTop();
+    noteCheckScrollGuardUntil = Date.now() + NOTE_CHECK_SCROLL_GUARD_MS;
+    noteScrollMode = addScroll ? 'toBottom' : 'keep';
+    if (!addScroll) flushScrollSave();   // keep：立刻落盘旧位置；toBottom：由滚到底后的 scroll 写入新位置
+  }
   try {
     const targetKey = eventKey || KEY;
     const targetIdx = (eventIdx == null) ? IDX : (+eventIdx || 0);
@@ -2959,6 +2983,7 @@ window.tlToggleNoteCheck = async function (event, uid, line) {
   event.preventDefault();
   event.stopPropagation();
   if (addCheckSavePending) return;
+  // 画面位置上锁已统一移到 commitStickyNoteContent（所有写回共用），这里不再重复
   // 🆕 ① 底稿权威化：勾选也是整篇写回，底稿必须现拉现用
   const notes = await fetchAuthoritativeNotes(uid);
   if (notes == null) {
@@ -4627,6 +4652,7 @@ async function confirmAddCheck() {
     if (authPrev == null) { showStickyRefreshFeedback('无法读取便利贴最新内容，请重开便利贴再试', true); return false; }
     const prev = String(authPrev).replace(/\s+$/, '');
     const notes = (prev ? prev + '\n\n' : '') + block + '\n';
+    noteAddScrollPending = true;   // ★ 新增：写回后滚到新加入区块（追加在末尾）
     if (await saveStickyNoteContent(notes, noteAddMode === 'table' ? '加入表格' : '加入文本')) {
       if (noteAddMode === 'table') {
         const g = noteTableGridInstance();
@@ -4673,6 +4699,7 @@ async function confirmAddCheck() {
   }
   const prev = String(authPrev).replace(/\s*$/, '');
   const notes = (prev ? prev + '\n' : '') + md + '\n';
+  noteAddScrollPending = true;   // ★ 新增：写回后滚到新加入的子事件（追加在末尾）
   if (await saveStickyNoteContent(notes, '保存子事件')) {
     // 这一批在备注里的行区间：prev 有内容时从 prev 的行数开始，否则从第 0 行
     const startLine = prev ? prev.split('\n').length : 0;
@@ -6105,12 +6132,38 @@ function applyNoteContent(arg) {
   // 🆕 主程式推來的內容刷新不该把使用者當下位置沖掉（重設 innerHTML 會把 scrollTop 歸零）：
   //    先記後還，且避免「被歸零→節流存成 0」把記憶的位置洗掉
   const bodyElRef = document.getElementById('body');
-  const keepScroll = bodyElRef ? Math.max(0, Math.round(bodyElRef.scrollTop)) : 0;
+  // 🆕 勾选保护窗内用勾选瞬间锁住的位置，而不是可能被归零/滞后的当前 scrollTop
+  const keepScroll = (Date.now() < noteCheckScrollGuardUntil)
+    ? noteCheckScrollTop
+    : (bodyElRef ? Math.max(0, Math.round(bodyElRef.scrollTop)) : 0);
   noteSetBodyHtml(html);  // 折叠态已由主进程注入 HTML，无需回填
   // 🆕 定位高亮：渲染模式下把定位詞以 <mark> 標示在標題與內容
   noteApplyHighlight();
   refreshNoteViewDisplay(); // 🆕 多段落 VIEW 便利贴：主进程推送刷新重渲染后重新套用记忆的「顺序平铺／页签方式」与 active 段落
-  if (keepScroll && bodyElRef) bodyElRef.scrollTop = keepScroll;
+  // 🆕 2026-12-15 分流：新增→滚到新增项目（末尾）；勾选/修改/删除→维持原位锁。
+  const inGuard = Date.now() < noteCheckScrollGuardUntil;
+  if (inGuard && noteScrollMode === 'toBottom') {
+    noteScrollToAddBottom(bodyElRef);
+  } else if (keepScroll && bodyElRef) {
+    bodyElRef.scrollTop = keepScroll;
+  }
+  // 🆕 保护窗内字体/图片异步替换会随后一帧撑高内容（实测 h 15387→15504），
+  //    此刻若 max 小于目标，浏览器会把 scrollTop 夹小 → 画面仍偏移。
+  //    等高度定稿后再补一次（复用同一目标；用户已真实输入则不再抢）。
+  if (inGuard) {
+    if (noteScrollMode === 'toBottom') {
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        if (!noteCheckScrollGuardUntil || noteScrollMode !== 'toBottom' || !bodyElRef) return;
+        noteScrollToAddBottom(bodyElRef);
+      }));
+    } else if (keepScroll) {
+      const locked = noteCheckScrollTop;
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        if (!noteCheckScrollGuardUntil || noteScrollMode !== 'keep' || !bodyElRef || bodyElRef.scrollTop === locked) return;
+        bodyElRef.scrollTop = locked;
+      }));
+    }
+  }
   const ev = sourceEvent(KEY);
   if (ev || arg) {
     renderMeta(Object.assign({}, ev || {}, {
@@ -6809,6 +6862,26 @@ window.addEventListener('resize', applyMeteor);
 //    下次开窗（分体）或翻回来（翻页）即还原。body 是唯一卷动容器。
 //    · 卷动中节流写回（400ms）；· 翻页换张／关窗前 flush（此刻 KEY/IDX 仍是离开的那一张）。
 let scrollSaveTimer = null;
+
+// 🆕 勾选后画面不跳（2026-12-14）：勾选 checkbox 会整篇写回 → 主窗 refresh → 便利贴重绘 body，
+//    innerHTML 重建会把 scrollTop 归零；虽然 applyNoteContent / renderFlipPage 各有 keepScroll / restoreScrollPos
+//    还原，但两条路径的旧存档值可能滞后一拍 → 画面往上跳、刚勾的那行被挤出可视区。
+//    这里在「勾选瞬间」锁住当前真实卷动位置，保护窗内所有重绘恢复一律用这把锁；
+//    用户自己卷动（scheduleScrollSave 察觉位置变化）立即解锁，不干扰正常卷动记忆。
+//    与 noteLocateFlashUntil / noteFocusBusy 同类保护窗写法，口径一致。
+const NOTE_CHECK_SCROLL_GUARD_MS = 8000;
+let noteCheckScrollTop = 0;
+let noteCheckScrollGuardUntil = 0;
+// 🆕 2026-12-15：写回后画面目标。
+//   'keep'＝维持原位（勾选/修改/删除/搬移都走这条，已验证不偏移）；
+//   'toBottom'＝滚到新增项目（新增内容一律追加在 notes 末尾，滚到底即让新增项目完整落在可视区底部）。
+let noteScrollMode = 'keep';
+let noteAddScrollPending = false;   // confirmAddCheck 新增分支置位；commitStickyNoteContent 一次性消费
+function noteScrollToAddBottom(body) {
+  if (!body) return;
+  body.scrollTop = Math.max(0, body.scrollHeight - body.clientHeight);
+}
+
 function currentScrollTop() {
   const body = document.getElementById('body');
   return body ? Math.max(0, Math.round(body.scrollTop)) : 0;
@@ -6953,10 +7026,33 @@ function noteFirstVisibleText() {
 function restoreScrollPos() {
   const body = document.getElementById('body');
   if (!body) return;
-  const pos = (typeof state.scrollPos === 'number' && isFinite(state.scrollPos)) ? Math.max(0, state.scrollPos) : 0;
+  // 🆕 2026-12-15：新增写回后滚到新增项目（末尾）；其余维持原位锁。
+  if (Date.now() < noteCheckScrollGuardUntil && noteScrollMode === 'toBottom') {
+    requestAnimationFrame(() => {
+      noteScrollToAddBottom(body);
+      requestAnimationFrame(() => {
+        if (!noteCheckScrollGuardUntil || noteScrollMode !== 'toBottom') return;
+        noteScrollToAddBottom(body);
+      });
+    });
+    return;
+  }
+  // 🆕 保护窗内用写回瞬间锁住的位置，忽略可能滞后的 state.scrollPos
+  const pos = (Date.now() < noteCheckScrollGuardUntil)
+    ? Math.max(0, noteCheckScrollTop)
+    : ((typeof state.scrollPos === 'number' && isFinite(state.scrollPos)) ? Math.max(0, state.scrollPos) : 0);
   if (!pos) return;   // 0＝没记过，浏览器默认就在顶部，不必动
   // 等版面定稿（高亮重包、字级／配色套用都可能改变高度）后再定位，避免被后续重绘吃掉
-  requestAnimationFrame(() => { body.scrollTop = pos; });
+  requestAnimationFrame(() => {
+    body.scrollTop = pos;
+    // 🆕 保护窗内高度异步变化后再补一次，避免被较小的 max 夹住
+    if (Date.now() < noteCheckScrollGuardUntil && pos) {
+      requestAnimationFrame(() => {
+        if (!noteCheckScrollGuardUntil || noteScrollMode !== 'keep' || body.scrollTop === pos) return;
+        body.scrollTop = pos;
+      });
+    }
+  });
 }
 // 🆕 返回原位（分体模式）：主进程送来「点击名称引用当时」的 scrollTop，直接还原并记为新位置。
 //   翻页模式不走这里（位置随 sticky-note-show-page 的 restoreScrollTop 在 renderFlipPage 里套用）。
@@ -6976,7 +7072,16 @@ function writeScrollPos(pos) {
 }
 function scheduleScrollSave() {
   if (scrollSaveTimer) clearTimeout(scrollSaveTimer);
-  scrollSaveTimer = setTimeout(() => { scrollSaveTimer = null; writeScrollPos(currentScrollTop()); }, 400);
+  scrollSaveTimer = setTimeout(() => {
+    scrollSaveTimer = null;
+    // ⛔ 不再用「位置≠锁定值」判断用户主动滚动：重绘 innerHTML 归零也会触发 scroll，
+    //    那样会把勾选保护窗提前解掉（实测 ④重绘前 guard=0 的根因）。解锁只认真实输入事件。
+    writeScrollPos(currentScrollTop());
+  }, 400);
+}
+// 🆕 真实用户输入才解除勾选保护窗（wheel/touch/翻页键；scroll 事件本身不算）
+function noteUserScrollUnlock() {
+  if (noteCheckScrollGuardUntil) noteCheckScrollGuardUntil = 0;
 }
 function flushScrollSave() {
   if (scrollSaveTimer) { clearTimeout(scrollSaveTimer); scrollSaveTimer = null; }
