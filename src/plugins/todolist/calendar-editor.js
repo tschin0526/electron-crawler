@@ -5451,11 +5451,181 @@
       return '<fieldset class="gp-include-box" data-gp-include="' + tlEscapeHtml(name) + '" data-gp-include-kind="' + tlEscapeHtml(kind || 'name') + '">' + legend + dirHtml + tlGpDrawerHtml(paramBar) +
         '<div class="gp-include-body">' + html + '</div></fieldset>';
     }
+    // ================= 🆕 2026-12-15：{macro name="别名"} 花刮号宏指令 =================
+    // 语义：NAME="花刮号‑宏定义库" 围栏内存「"别名" : "完整花刮号指令源码"」映射；
+    //       {macro name="别名"} 在渲染前就地展开成原始指令文本，随后走既有全部解析器 → 渲染与手写完全一致。
+    // 要点：存源码不存 DOM（改定义后所有引用点刷新即同步）；调用方可覆写参数；递归/找不到即报错框。
+    const TL_MACRO_RE_ANY = /\{macro\s[^}]*\}/i;
+    const TL_MACRO_RE_ONE = /\{macro\s[^}]*\}/gi;
+    // 连字符规范化：用户资料里「‑」是 U+2011 非断字连字符，与 ASCII "-" 视为同一库名/别名。
+    function tlMacroNorm(s) {
+      return String(s == null ? '' : s)
+        .replace(/[\u2010\u2011\u2012\u2013\u2014\u2015\u2212\uFF0D]/g, '-')
+        .replace(/\s+/g, '').toLowerCase();
+    }
+    // 兼容资料里出现的两种写法：花刮号‑宏定义库 / 花刮号指令‑宏定义库
+    const TL_MACRO_LIB_KEYS = [tlMacroNorm('花刮号-宏定义库'), tlMacroNorm('花刮号指令-宏定义库')];
+    // 读花刮号属性：兼容 ASCII/中文/全角引号与裸值（与 tlLocateParam 同口径）。
+    function tlMacroReadAttr(token, key) {
+      const s = String(token == null ? '' : token);
+      const m = s.match(new RegExp('(?:^|\\s)' + key + '\\s*=\\s*(?:"([^"\\n]*)"|\'([^\'\\n]*)\'|“([^”\\n]*)”|‘([^’\\n]*)’|([^\\s}]+))', 'i'));
+      if (!m) return '';
+      for (let i = 1; i < m.length; i++) if (m[i] != null) return String(m[i]).trim();
+      return '';
+    }
+    // 扫描全部行程的具名围栏，收集宏定义库内的别名映射。
+    //   🆕 2026-12-15：同名别名若出现「内容不同」的多份定义 → 记录 variants 全部来源，
+    //   展开时报错而非静默择一（草稿档反复复制含两种冲突定义，曾导致悄悄用错版本）。
+    //   完全相同内容的重复不算冲突（那份档整段复制几十次，避免误报刷屏）。
+    function tlCollectGpMacroTable() {
+      const table = new Map();
+      const events = (typeof tlLiveCalEvents === 'function') ? tlLiveCalEvents() : (tlCalEvents || []);
+      const normDir = (s) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim().toLowerCase();
+      (Array.isArray(events) ? events : []).forEach((ev) => {
+        if (!ev || !ev.notes) return;
+        const evTitle = String((ev && ev.title) || '').replace(/<[^>]*>/g, '').trim() || '(未命名行程)';
+        const evDate = String((ev && ev.date) || '');
+        const lines = String(ev.notes).replace(/\r\n/g, '\n').split('\n');
+        const scan = (typeof tlGpFenceScan === 'function') ? tlGpFenceScan(lines) : { ranges: [] };
+        (scan.ranges || []).forEach((r) => {
+          if (TL_MACRO_LIB_KEYS.indexOf(tlMacroNorm(r.name)) < 0) return;
+          const body = lines.slice((+r.start || 0) + 1, +r.end || 0).join('\n');
+          body.split('\n').forEach((ln, lnIdx) => {
+            const line = String(ln == null ? '' : ln).trim().replace(/^[-*+]\s+/, '').trim();
+            // "别名" : "指令" 或 "别名" → "指令"；值贪婪到行尾最后一个引号，兼容值内嵌引号。
+            const m = line.match(/^(?:"([^"\n]+)"|'([^'\n]+)'|“([^”\n]+)”)\s*(?::|→|=>)\s*"(.*)"\s*$/);
+            if (!m) return;
+            let alias = '';
+            for (let i = 1; i <= 3; i++) if (m[i] != null) { alias = String(m[i]).trim(); break; }
+            const directive = String(m[4] || '').trim();
+            if (!alias || !directive) return;
+            const key = tlMacroNorm(alias);
+            const source = evTitle + (evDate ? ' · ' + evDate : '') + ' · 第' + ((+r.start || 0) + 1 + lnIdx + 1) + '行';
+            let entry = table.get(key);
+            if (!entry) {
+              entry = { alias: alias, directive: directive, variants: [{ directive: directive, sources: [source], count: 1 }] };
+              table.set(key, entry);
+              return;
+            }
+            // 找同内容变体：同内容只累加来源次数（最多记 3 条展示用）
+            const nd = normDir(directive);
+            const same = (entry.variants || []).find((v) => normDir(v.directive) === nd);
+            if (same) {
+              same.count = (same.count || 1) + 1;
+              if ((same.sources || []).length < 3) same.sources.push(source);
+            } else {
+              if (!entry.variants) entry.variants = [{ directive: entry.directive, sources: [], count: 1 }];
+              entry.variants.push({ directive: directive, sources: [source], count: 1 });
+            }
+          });
+        });
+      });
+      return table;
+    }
+    // 调用方参数覆写：同名参数替换、新参数追加（调用方优先于宏定义内部参数）。
+    function tlMacroApplyOverrides(directive, overrides) {
+      let s = String(directive == null ? '' : directive).trim();
+      const keys = Object.keys(overrides || {});
+      if (!keys.length) return s;
+      keys.forEach((k) => {
+        const v = String(overrides[k]);
+        const re = new RegExp('(?:^|\\s)' + k + '\\s*=\\s*(?:"[^"\\n]*"|\'[^\'\\n]*\'|“[^”\\n]*”|‘[^’\\n]*’|[^\\s}]+)', 'i');
+        if (re.test(s)) s = s.replace(re, ' ' + k + '="' + v + '"');
+        else s = s.replace(/\s*\}\s*$/, ' ' + k + '="' + v + '" }');
+      });
+      return s;
+    }
+    // 就地展开：跳过代码围栏；展开链防递归；错误产红色错误框占位（渲染后还原）。
+    function tlExpandMacros(text, table) {
+      const src = String(text == null ? '' : text);
+      if (!src || !TL_MACRO_RE_ANY.test(src)) return { text: src, errors: [] };
+      const errors = [];
+      const tableMap = table && typeof table.get === 'function' ? table : new Map();
+      const expand = (s, chain) => String(s).replace(TL_MACRO_RE_ONE, (m) => {
+        const alias = tlMacroReadAttr(m, 'name');
+        const key = tlMacroNorm(alias);
+        if (!key) return m;
+        if (chain.has(key) || errors.some((e) => e.kind === 'recursion' && e.alias === alias)) {
+          errors.push({ token: m, alias: alias, kind: 'recursion' });
+          return '%%TLMACROERR' + (errors.length - 1) + '_ZZ%%';
+        }
+        const hit = tableMap.get(key);
+        if (!hit) {
+          errors.push({ token: m, alias: alias, kind: 'missing' });
+          return '%%TLMACROERR' + (errors.length - 1) + '_ZZ%%';
+        }
+        // 🆕 同名多份「内容不同」定义 → 冲突报错，不静默择一
+        if ((hit.variants || []).length > 1) {
+          errors.push({ token: m, alias: alias, kind: 'conflict', variants: hit.variants });
+          return '%%TLMACROERR' + (errors.length - 1) + '_ZZ%%';
+        }
+        // 调用方覆写参数（排除 name 本身）
+        const overrides = {};
+        const attrRe = /([A-Za-z_][\w-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s}]+))/g;
+        let a;
+        while ((a = attrRe.exec(m))) {
+          const k = a[1];
+          if (/^name$/i.test(k)) continue;
+          overrides[k] = String(a[2] != null ? a[2] : (a[3] != null ? a[3] : (a[4] != null ? a[4] : ''))).trim();
+        }
+        let expanded = tlMacroApplyOverrides(hit.directive, overrides);
+        expanded = expand(expanded, new Set(chain).add(key));
+        // 让结果框的「当前指令」同时显示 macro 调用来源（解析器忽略未知参数，不影响渲染）。
+        if (/\{[^{}]*\}/.test(expanded)) {
+          expanded = expanded.replace(/\{([^{}]*)\}/, (tok, inner) =>
+            '{' + inner.replace(/\s*\}\s*$/, '') + ' gpMacroFrom="macro name=' + alias + '" }');
+        }
+        return expanded;
+      });
+      let inFence = false;
+      const out = src.split('\n').map((ln) => {
+        if (/^\s*(```|~~~)/.test(ln)) { inFence = !inFence; return ln; }
+        if (inFence) return ln;
+        return expand(ln, new Set());
+      }).join('\n');
+      return { text: out, errors: errors };
+    }
+    function tlGpMacroErrorHtml(e) {
+      const kind = e && e.kind;
+      let msg = '宏别名「' + ((e && e.alias) || '') + '」未在宏定义库找到。';
+      if (kind === 'recursion') msg = '宏递归已中止：别名「' + (e.alias || '') + '」形成循环引用。';
+      if (kind === 'conflict') msg = '宏别名「' + (e.alias || '') + '」有 ' + ((e.variants || []).length) + ' 份内容不同的定义，已停止展开（避免用错版本）。请删除重复定义、只留一份。';
+      let detail = '';
+      if (kind === 'conflict') {
+        detail = (e.variants || []).map((v, i) => {
+          const srcs = (v.sources || []);
+          const srcTxt = srcs.join('；') + ((v.count || 1) > srcs.length ? '；及其他 ' + ((v.count || 1) - srcs.length) + ' 处' : '');
+          return '<div style="margin:.5em 0;padding:.5em .7em;border-left:3px solid #c0392b;background:rgba(192,57,43,.06)">' +
+            '<div style="font-weight:600">定义 ' + (i + 1) + '（共 ' + (v.count || 1) + ' 处相同内容）：</div>' +
+            '<div><code>' + tlEscapeHtml(v.directive || '') + '</code></div>' +
+            '<div style="opacity:.8;font-size:.9em">位置：' + tlEscapeHtml(srcTxt) + '</div></div>';
+        }).join('');
+      }
+      return '<fieldset class="gp-include-box gp-macro-error" data-gp-macro-error="' + tlEscapeHtml((e && e.alias) || '') + '"' +
+        ' style="border-color:#c0392b;color:#c0392b">' +
+        '<legend class="gp-include-label"><span class="gp-include-badge">macro</span>' + (kind === 'conflict' ? '宏定义冲突' : '宏展开错误') + '</legend>' +
+        '<div class="gp-include-body"><div style="color:#c0392b;font-weight:600">' + tlEscapeHtml(msg) + '</div>' +
+        detail +
+        '<div class="gp-include-directive">' + tlEscapeHtml((e && e.token) || '') + '</div></div></fieldset>';
+    }
+    function tlMacroRestoreErrors(html, errors) {
+      let out = String(html == null ? '' : html);
+      (errors || []).forEach((e, n) => {
+        out = out.split('%%TLMACROERR' + n + '_ZZ%%').join(tlGpMacroErrorHtml(e));
+      });
+      return out;
+    }
     // 包装整个 notes 渲染链：在 renderMarkdown 之前把 {include} token 换成唯一占位符，渲染完成后再注入 box HTML。
     //   ⚠️ 不能先预渲染 box 再交给外层 renderMarkdown —— 那会把 div 里的 <p>/<ul> 二次解析成 <p>…</p></p> 破碎结构，
     //      且 inline span 装块级会被浏览器挤出 → 框空、内容外溢（2026-11-16 用户回报）。
     function tlRenderWithIncludes(text, index) {
-      const srcText = String(text == null ? '' : text);
+      // 🆕 2026-12-15：先展开 {macro}，再用展开后的文本判定/扫描各类指令——
+      //    宏体是完整花刮号源码，必须交回既有解析器二次解析才能与手写渲染 100% 一致。
+      //    宏体可能含 {include}，而原文本未必有 → 索引缺失时补建，避免空表/报错。
+      if (TL_MACRO_RE_ANY.test(String(text == null ? '' : text)) && !index) index = tlCollectGpIncludeIndex();
+      const macroExp = tlExpandMacros(text, TL_MACRO_RE_ANY.test(String(text == null ? '' : text)) ? tlCollectGpMacroTable() : new Map());
+      let prepared = macroExp.text;
+      const srcText = prepared;
       const hasPicture = /\{include\s+picture\s*=/i.test(srcText);
       const hasList = TL_LIST_RE_ANY.test(srcText);
       const hasPmenu = TL_PMENU_RE_ANY.test(srcText);
@@ -5468,14 +5638,13 @@
       const hasEnum = TL_ENUM_RE_ANY.test(srcText);
       const hasMenu = tlScanMenuTokens(srcText).length > 0;
       if (!hasList && !hasPmenu && !hasEnum && !hasMenu && !hasTermList && !hasWhereuse && !hasWhereuseName && !hasWhereuseText && !hasBreakdown && !hasLocate && !/\{include\s+(?:name|TERM|picture)\s*=/i.test(srcText)) {
-        return renderMarkdown(tlRenderNameRefs(tlRenderTermDefs(tlRenderNoteMarkersLines(text))));
+        return tlMacroRestoreErrors(renderMarkdown(tlRenderNameRefs(tlRenderTermDefs(tlRenderNoteMarkersLines(prepared)))), macroExp.errors);
       }
       // ⚠️ 占位符必须是普通 ASCII：真实 renderMarkdown 的后处理会剥离 NUL(\u0000) 控制字符，
       //    若用 NUL 包裹会只剩 'GI0' 裸露、split 匹配不到 → box 永不注入（2026-11-16 用户回报）。
       //    %%TLINC_n_ZZ%% / %%TLLST_n_ZZ%% 可原样穿过 marked + balanceHtmlTags 等后处理（已用真引擎验证）。
       let seq = 0;
       const ph = new Map();
-      let prepared = text;
       // 🆕 2026-12-10：{menu} 必须先于内层普通指令展开 —— 内层指令要作为「点选后才执行」的内容存在，
       //   若让 include/whereuse/list 先把内层吃掉，菜单项就只剩空壳。
       if (hasMenu) {
@@ -5486,7 +5655,7 @@
         }, index, 0);
       }
       if (hasList || (index && index.size) || hasPicture) {
-        prepared = tlExpandGpIncludes(text, index, (raw, nm, showLabel, directive, showDirective, kind, folded, missing) => {
+        prepared = tlExpandGpIncludes(prepared, index, (raw, nm, showLabel, directive, showDirective, kind, folded, missing) => {
           const tok = '%%TLINC_' + (seq++) + '_ZZ%%';
           ph.set(tok, { raw, nm, showLabel, directive, showDirective, kind, folded, missing });
           return tok;
@@ -5573,12 +5742,16 @@
         if (v.isWhereuse || v.isWhereuseName || v.isWhereuseText) whereuseHits[v.boxNo] = v.hits;
         html = html.split(tok).join(box);
       });
-      return html + tlGpDrawerBodiesPayload(index) + tlGpWhereusePayload(whereuseHits);
+      return tlMacroRestoreErrors(html + tlGpDrawerBodiesPayload(index) + tlGpWhereusePayload(whereuseHits), macroExp.errors);
     }
     // 独立 task 行里的 {include}：同样用占位符法在原文层展开、checkbox 行渲染后注入 box。
     //   （blocks.forEach 的 task 分支不走 tlRenderWithIncludes，需单独覆盖；gp 块内行已在 inner 链处理。）
     function tlTaskLineWithIncludes(line, index, uid, i, forceEditable, payloadSink, seqByLine) {
       const seqOpts = seqByLine ? { seqByLine: seqByLine } : undefined;
+      // 🆕 2026-12-15：与整篇链同口径——先展开 {macro} 再扫描，宏体交回既有解析器二次解析。
+      if (TL_MACRO_RE_ANY.test(String(line == null ? '' : line)) && !index) index = tlCollectGpIncludeIndex();
+      const macroExp = tlExpandMacros(line, TL_MACRO_RE_ANY.test(String(line == null ? '' : line)) ? tlCollectGpMacroTable() : new Map());
+      line = macroExp.text;
       const hasPicture = /\{include\s+picture\s*=/i.test(String(line));
       const hasList = TL_LIST_RE_ANY.test(String(line));
       const hasPmenu = TL_PMENU_RE_ANY.test(String(line));
@@ -5591,7 +5764,7 @@
       const hasEnum = TL_ENUM_RE_ANY.test(String(line));
       const hasMenu = tlScanMenuTokens(line).length > 0;
       if (!hasList && !hasPmenu && !hasEnum && !hasMenu && !hasTermList && !hasWhereuse && !hasWhereuseName && !hasWhereuseText && !hasBreakdown && !hasLocate && !/\{include\s/.test(String(line))) {
-        return tlTaskLineHtml(line, uid, i, forceEditable, seqOpts);
+        return tlMacroRestoreErrors(tlTaskLineHtml(line, uid, i, forceEditable, seqOpts), macroExp.errors);
       }
       let seq = 0;
       const ph = new Map();
@@ -5700,9 +5873,9 @@
       const payload = tlGpDrawerBodiesPayload(index) + tlGpWhereusePayload(whereuseHits);
       if (Array.isArray(payloadSink)) {
         payloadSink.push(payload);
-        return html + '%%TLGPPAYLOAD' + (payloadSink.length - 1) + '_ZZ%%';
+        return tlMacroRestoreErrors(html, macroExp.errors) + '%%TLGPPAYLOAD' + (payloadSink.length - 1) + '_ZZ%%';
       }
-      return html + payload;
+      return tlMacroRestoreErrors(html + payload, macroExp.errors);
     }
     // ========== 🆕 2026-11-30：{locate} 手动定位花刮号指令 ==========
     // 语义：把 combo button「手动定位」的三项设定写进花刮号，点击执行结果标示即按同一核心定位。
