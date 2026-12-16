@@ -89,6 +89,7 @@ function hideAllEdgeHandles() {
 let editMode = false; // 内容模式：false＝渲染（Markdown 预览）/ true＝编辑（直接改原始 notes）
 let editDirty = false;// 编辑后是否有未保存改动（⌘S 才落盘）
 let noteEditDotLines = new Set(); // 进入编辑前快照：渲染态编辑小圆点所在原文行号（1-based）
+let noteEditDotSeqMap = new Map(); // 🆕 2026-12-16：进入编辑前快照：原文行号(1-based) → 段落项次（渲染态小圆点角标数字）
 // 🆕 定位開關：當前便利貼窗的定位詞（空字串＝不高亮）。由本窗 ☰ 菜單的 combo 搜尋框（menuOnSearchInput/menuToggleLocate）驅動；
 //    刷新/翻頁只重打高亮、不改這個值（故換張或同步後高亮仍在）。
 let NOTE_HL = '';
@@ -8170,6 +8171,33 @@ function noteRenderedScrollLine() {
   const max = Math.max(0, body.scrollHeight - body.clientHeight);
   return max > 2 ? Math.round((body.scrollTop / max) * Math.max(0, lines.length - 1)) : 0;
 }
+// ★ 2026-12-16：双向切换「贴顶留白」的唯一口径（避免魔法数字 + 两方向不对称导致累积漂移）。
+//   gotoEditLine(align='top') 减它、scrollRenderedToLine 减它、editAreaTopLine 反查加它 → 严格对称。
+const NOTE_SCROLL_LEAD = 8;
+// 🆕 2026-12-16：文本模式当前可见的「顶部原文行号」（noteRenderedScrollLine 的反向，供切回渲染模式用）。
+//   优先用行号条的精确 lineTop 反查（含自动折行），再退回平均行高估算。
+function editAreaTopLine() {
+  const ea = document.getElementById('editArea');
+  if (!ea) return -1;
+  const top = Math.max(0, Math.round(ea.scrollTop));
+  if (typeof editAreaGutter !== 'undefined' && editAreaGutter && typeof editAreaGutter.lineTop === 'function') {
+    const n = String(ea.value || '').split('\n').length;
+    let best = 0;
+    for (let i = 0; i < n; i += 1) {
+      const t = editAreaGutter.lineTop(i);
+      if (typeof t !== 'number') break;
+      // ★ 2026-12-16：容差与进入编辑的 lead 同口径（8px），否则第 L 行「露出 8px」被退回 L−1 → 每次切换漂移 1 行。
+      if (t <= top + NOTE_SCROLL_LEAD) best = i; else break;
+    }
+    return best;
+  }
+  const cs = window.getComputedStyle(ea);
+  const fs = parseFloat(cs.fontSize) || 13;
+  const lh = cs.lineHeight;
+  const lineH = (!lh || lh === 'normal') ? fs * 1.2
+    : (String(lh).indexOf('px') >= 0 ? parseFloat(lh) : parseFloat(lh) * fs);
+  return Math.max(0, Math.round((top - (parseFloat(cs.paddingTop) || 0)) / lineH));
+}
 // ★ v351：按行号跳转的唯一核心——光标落到该行 + 精确滚动，自动定位与右键菜单共用。
 function editLineOffset(ta, line0) {
   const value = String(ta.value || '');
@@ -8177,7 +8205,7 @@ function editLineOffset(ta, line0) {
   while (i < value.length && ln < line0) { if (value[i] === '\n') ln += 1; i += 1; }
   return i;
 }
-function gotoEditLine(line0, focus) {
+function gotoEditLine(line0, focus, align) {
   const ea = document.getElementById('editArea');
   if (!ea || !Number.isFinite(+line0) || +line0 < 0) return false;
   const line = Math.min(+line0, String(ea.value || '').split('\n').length - 1);
@@ -8199,10 +8227,30 @@ function gotoEditLine(line0, focus) {
       : (String(lh).indexOf('px') >= 0 ? parseFloat(lh) : parseFloat(lh) * fs);
     targetTop = (parseFloat(cs.paddingTop) || 0) + line * lineH;
   }
-  ea.scrollTop = Math.max(0, targetTop - ea.clientHeight * 0.25);
+  // ★ 2026-12-16（对齐）：align==='top' 贴顶留 8px，与反向 scrollRenderedToLine 的 -8 同口径；
+  //   默认（undefined/'cursor'）保留原 clientHeight*0.25 上方留白 → 右键跳行/行号点击手感不变。
+  const lead = align === 'top' ? NOTE_SCROLL_LEAD : ea.clientHeight * 0.25;
+  ea.scrollTop = Math.max(0, targetTop - lead);
   return true;
 }
-function scrollEditAreaToLine(line0) { return gotoEditLine(line0, false); }
+function scrollEditAreaToLine(line0, align) { return gotoEditLine(line0, false, align); }
+// 🆕 2026-12-16：把渲染视图滚到「原文第 line0 行」对应元素顶部（scrollEditAreaToLine 的反向）。
+//   复用手动定位的权威行→DOM 映射 noteManualLineUnit；两帧后执行，避开 renderNoteContent / restoreScrollPos 的 rAF 回写。
+function scrollRenderedToLine(line0) {
+  const body = document.getElementById('body');
+  if (!body || !Number.isFinite(+line0) || +line0 < 0) return false;
+  const lines = String(getEventNotes() || '').split('\n');
+  const apply = () => {
+    // DOM 可能被刷新换掉：每次都重新解析同一行锚点，掉了也不用旧节点。
+    const el = noteManualLineUnit(body, line0, lines);
+    if (!el || !el.isConnected) return;
+    const bTop = body.getBoundingClientRect().top;
+    const eTop = el.getBoundingClientRect().top;
+    body.scrollTop = Math.max(0, body.scrollTop + (eTop - bTop) - NOTE_SCROLL_LEAD);
+  };
+  requestAnimationFrame(() => requestAnimationFrame(apply));
+  return true;
+}
 // ★ v379：离开编辑模式的三选确认：save / discard / stay（Esc 与点背景＝stay）。
 function noteAskExitEdit() {
   return new Promise((resolve) => {
@@ -8241,6 +8289,8 @@ async function setEditMode(edit) {
   }
   // ★ v344：先记下渲染视图当前可见的原文行（此时 body 仍可见），再进编辑。
   const enterTopLine = edit && !editMode ? noteRenderedScrollLine() : -1;
+  // 🆕 2026-12-16（双向）：离开编辑前先记下 textarea 当前可见的原文行（此时编辑区仍可见）。
+  const exitTopLine = !edit && editMode ? editAreaTopLine() : -1;
   // ★ 2026-12-05：同一时机快照渲染态编辑小圆点行号，供编辑态行号条反白圈示。
   if (edit && !editMode) noteEditDotLines = noteCollectEditDotLines();
   editMode = !!edit;
@@ -8251,13 +8301,17 @@ async function setEditMode(edit) {
     applyDoneFold();
     // ★ v346：⛔必须在 .editing 生效且折叠初始化完成后再设 scrollTop；
     //   隐藏元素上设 scrollTop 会被浏览器丢弃，显示后仍是第 1 行（v344/v345 实测无效的根因）。
-    if (ea) { if (enterTopLine >= 0) scrollEditAreaToLine(enterTopLine); else ea.scrollTop = 0; }
+    if (ea) { if (enterTopLine >= 0) scrollEditAreaToLine(enterTopLine, 'top'); else ea.scrollTop = 0; }
   } else {
     if (note) note.classList.remove('editing');
     editDirty = false;
     resetDoneFold();
     // 渲染模式：重新拉取最新渲染结果（编辑回写后已落盘 + 主程式刷新过，这里确保显示最新）
-    renderNoteContent();
+    // 🆕 2026-12-16（双向）：await 渲染完成后，把画面滚回离开编辑时 textarea 所在的那一行。
+    //    ⚠️ 必须 await —— renderNoteContent 会重建 body.innerHTML，过早滚动会被冲掉。
+    renderNoteContent().then(() => {
+      if (exitTopLine >= 0) scrollRenderedToLine(exitTopLine);
+    });
   }
   syncEditSeg();
 }
@@ -8322,6 +8376,7 @@ function isEditAreaVisible() {
 //   与行号条 label / doneFoldLabel 同口径。⛔不收 .ev-cb（那是 checkbox 本体，不是编辑小圆点）。
 function noteCollectEditDotLines() {
   const out = new Set();
+  noteEditDotSeqMap = new Map();   // 🆕 每次快照重建，避免离开编辑后残留旧项次
   const body = document.getElementById('body');
   if (!body || !body.querySelectorAll) return out;
   const dots = body.querySelectorAll('.ev-md-edit[data-line], .md-unit-edit[data-start]');
@@ -8330,19 +8385,35 @@ function noteCollectEditDotLines() {
     if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) return;
     const raw = d.hasAttribute('data-line') ? d.getAttribute('data-line') : d.getAttribute('data-start');
     const n0 = parseInt(String(raw == null ? '' : raw), 10);
-    if (Number.isInteger(n0) && n0 >= 0) out.add(n0 + 1);
+    if (!Number.isInteger(n0) || n0 < 0) return;
+    const line1 = n0 + 1;
+    out.add(line1);
+    // 🆕 项次来源：优先按钮 data-gp-seq，退回可见角标实体文字 .gp-edit-seq-text
+    const seqRaw = d.getAttribute('data-gp-seq');
+    const seqTextEl = d.querySelector ? d.querySelector('.gp-edit-seq-text') : null;
+    const seqRaw2 = seqTextEl ? seqTextEl.textContent : '';
+    const seq = parseInt(String(seqRaw != null && seqRaw !== '' ? seqRaw : seqRaw2), 10);
+    if (Number.isInteger(seq) && seq > 0) noteEditDotSeqMap.set(line1, seq);
   });
   return out;
 }
 // 行号条 decorate：把快照命中的行号圈起来并反白显示。
 function noteDotLineRender(context) {
   const inner = context && context.inner;
-  if (!inner || !inner.querySelectorAll || !noteEditDotLines || !noteEditDotLines.size) return;
+  if (!inner || !inner.querySelectorAll) return;
   const nums = inner.querySelectorAll('.gutter-num');
   Array.prototype.forEach.call(nums, (n) => {
     const raw = n._label != null ? n._label : n.textContent;
     const line = parseInt(String(raw == null ? '' : raw).trim(), 10);
-    n.classList.toggle('is-dot', Number.isInteger(line) && noteEditDotLines.has(line));
+    const isDot = Number.isInteger(line) && !!(noteEditDotLines && noteEditDotLines.has(line));
+    n.classList.toggle('is-dot', isDot);
+    // 🆕 2026-12-16：圈号旁角标显示渲染态段落项次（池化节点用 data 属性 + CSS ::after，避开 textContent 覆盖）
+    const seq = isDot && noteEditDotSeqMap ? noteEditDotSeqMap.get(line) : 0;
+    const seqAttr = seq > 0 ? String(seq) : '';
+    if ((n.getAttribute('data-seq') || '') !== seqAttr) {
+      if (seqAttr) n.setAttribute('data-seq', seqAttr);
+      else n.removeAttribute('data-seq');
+    }
   });
 }
 // ── 行号边条工厂（本窗体与主窗体各持一份同名实现，算法一致）───────────────────────

@@ -1716,6 +1716,17 @@
       font-size: 9px; font-weight: 700; line-height: 14px !important;
       opacity: 1; box-shadow: 0 0 0 1px color-mix(in srgb, var(--note-bg, #FFF3B0) 60%, transparent);
     }
+    /* ★ 2026-12-16：圈号右上角标显示渲染态段落项次——复用 .gp-edit-seq-text 金色角标口径。
+       角标文字取自 data-seq（池化节点 textContent 会被行号覆盖，故只能用 ::after + attr）。 */
+    .gutter-num.is-dot[data-seq]::after {
+      content: attr(data-seq);
+      position: absolute; right: -5px; top: -5px; box-sizing: border-box;
+      min-width: 9px; height: 9px; padding: 0 1px; border-radius: 50%;
+      background: var(--ev-primary, #d4af37); color: #fff;
+      box-shadow: 0 0 0 1px rgba(255,255,255,.8);
+      font-size: 7px; font-weight: 700; line-height: 9px; text-align: center;
+      opacity: 1; pointer-events: none;
+    }
     /* 🆕 折叠已完成 checkbox：右上角切换芯片（浮在编辑框上，不占排版高度） */
     .tl-fold-chip {
       display: none; position: absolute; top: 4px; right: 6px; z-index: 3;
