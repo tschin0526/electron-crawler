@@ -10383,7 +10383,7 @@ function noteMarkerDetectFromSelection(raw) {
     breakdonw: 'breakdown', breawdown: 'breakdown', breardown: 'breakdown',
     enmu: 'enum'
   };
-  const headRe = '(include|name|whereuse|list|pmenu|gp|locate|breakdown|enum|menu|' + Object.keys(headAlias).join('|') + ')';
+  const headRe = '(include|macro|name|whereuse|list|pmenu|gp|locate|breakdown|enum|menu|' + Object.keys(headAlias).join('|') + ')';
   const tokens = [];
   const menuToken = noteMarkerScanMenuToken(text);
   if (menuToken) tokens.push(menuToken);
@@ -10395,6 +10395,9 @@ function noteMarkerDetectFromSelection(raw) {
   const bool = (k) => Object.prototype.hasOwnProperty.call(p.attrs, k) ? String(p.attrs[k]) : '';
   const headRaw = p.head.toLowerCase();
   const head = headAlias[headRaw] || headRaw;
+  if (head === 'macro') {
+    return { def: NOTE_MARKER_DEFS.find((d) => d.id === 'macro'), preset: { name: p.attrs.name || '' } };
+  }
   // 🆕 {menu}：内层指令原文整段带入表单；raw 字段保留 { } 与引号形态，不重写用户写法。
   if (head === 'menu') {
     const def = NOTE_MARKER_DEFS.find((d) => d.id === 'menu');
@@ -10476,8 +10479,12 @@ function noteMarkerDetectFromSelection(raw) {
 // {include} 的「名称／路径」栏：NAME/TERM 从全量围栏下拉选，picture 维持文字路径。
 // 数据源沿用 sticky-note-order 的 notes/events（与「找出相同项目」同一份快照），不另起一套扫描。
 async function noteMarkerLoadGpNameChoices() {
-  const out = { NAME: [], TERM: [] };
+  const out = { NAME: [], TERM: [], MACRO: [] };
   const seen = { NAME: new Map(), TERM: new Map() };
+  const macroSeen = new Set();
+  const normalizeMacroLibraryName = (value) => String(value || '')
+    .replace(/[\u2010\u2011\u2012\u2013\u2014\u2015\u2212\uFF0D]/g, '-')
+    .replace(/\s+/g, '').toLowerCase();
   const texts = [];
   const inp = document.getElementById('addCheckInput');
   if (inp && inp.value) texts.push(inp.value);
@@ -10488,12 +10495,27 @@ async function noteMarkerLoadGpNameChoices() {
   if (result && Array.isArray(result.events)) result.events.forEach(push);
   texts.forEach((raw) => {
     const lines = String(raw == null ? '' : raw).replace(/\r\n/g, '\n').split('\n');
-    noteGpFenceScan(lines).ranges.forEach((r) => {
+    const scan = noteGpFenceScan(lines);
+    scan.ranges.forEach((r) => {
       [['NAME', r.name], ['TERM', r.termName]].forEach(([kind, nm]) => {
         const s = String(nm == null ? '' : nm).trim();
         if (!s) return;
         const key = s.toLowerCase();
         if (!seen[kind].has(key)) seen[kind].set(key, s);
+      });
+      const libraryName = normalizeMacroLibraryName(r.name);
+      if (libraryName !== normalizeMacroLibraryName('花刮号-宏定义库') &&
+          libraryName !== normalizeMacroLibraryName('花刮号指令-宏定义库')) return;
+      lines.slice(r.start + 1, r.end).forEach((line) => {
+        const m = String(line || '').trim().replace(/^[-*+]\s+/, '').trim()
+          .match(/^(?:"([^"\n]+)"|'([^'\n]+)'|“([^”\n]+)”)\s*(?::|→|=>)\s*".*"\s*$/);
+        if (!m) return;
+        const name = String(m[1] != null ? m[1] : (m[2] != null ? m[2] : m[3])).trim();
+        const key = name.toLowerCase();
+        if (name && !macroSeen.has(key)) {
+          macroSeen.add(key);
+          out.MACRO.push(name);
+        }
       });
     });
   });
@@ -10555,7 +10577,7 @@ function noteMarkerOpenNamePicks(wrap, input, choices) {
   box.className = 'gp-return-name-picks';
   const head = document.createElement('div');
   head.className = 'gp-return-name-picks-head';
-  head.textContent = '找到 ' + names.length + ' 笔围栏名称，请选择：';
+  head.textContent = '找到 ' + names.length + ' 个名称，请选择：';
   box.appendChild(head);
   names.forEach((nm) => {
     const b = document.createElement('button');
@@ -10585,7 +10607,7 @@ function noteMarkerNamePickControl(f, choices) {
   const caret = document.createElement('button');
   caret.type = 'button';
   caret.className = 'gp-return-name-caret';
-  caret.title = '点此或双击输入框，列出可能的围栏名称';
+  caret.title = '点此或双击输入框，列出可选' + f.label;
   caret.textContent = '\u25BC';
   wrap.appendChild(caret);
   const open = (e) => {
@@ -11024,6 +11046,15 @@ const NOTE_MARKER_DEFS = [
     //   picture 设 showLabel=true 会显示「测试用图片1.png」，完全有用。
     build: (v) => '{include ' + (v.kind === 'TERM' ? 'TERM' : (v.kind === 'picture' ? 'picture' : 'NAME')) + '=' +
       noteMarkerDirectiveQuote(v.name) + noteMarkerDirectiveBools(v, ['showLabel', 'showDirective', 'folded']) + '}'
+  },
+  {
+    id: 'macro', label: '🧩 {macro} 宏调用', forbid: '"}',
+    syntax: '{macro name="宏名称"}',
+    fields: [
+      { key: 'name', label: '宏名称', type: 'macro-pick', required: true, forbid: '"}',
+        placeholder: '输入或选择宏定义库中的名称' },
+    ],
+    build: (v) => '{macro name=' + noteMarkerDirectiveQuote(v.name) + '}'
   },
   // ★ 2026-12-06：独立 {NAME="X"} 名称引用也要能被快捷插字／框选感知编辑。
   //   ⛔与 {include NAME=...} 分开：这里生成的是「跳到同名围栏」的引用胶囊，不是插入围栏内容。
@@ -11479,7 +11510,7 @@ async function noteMarkerShowForm(def, preset, reference, onDone) {
   const back = document.getElementById('noteMarkerBackButton');
   const ins = document.getElementById('noteMarkerInsert');
   if (!list || !form || !title || !back || !ins) return;
-  const nameChoices = def.fields.some((f) => f.type === 'gp-name' || f.type === 'name-pick' || f.type === 'enum-items')
+  const nameChoices = def.fields.some((f) => f.type === 'gp-name' || f.type === 'name-pick' || f.type === 'macro-pick' || f.type === 'enum-items')
     ? await noteMarkerLoadGpNameChoices() : null;
   noteMarkerEnumSyncers.length = 0;   // 🆕 2026-12-09：每次开表单重建清单重绘器，⛔不可跨表单累积。
   title.textContent = def.label + ' — 填写内容';
@@ -11516,6 +11547,8 @@ async function noteMarkerShowForm(def, preset, reference, onDone) {
       ctl.appendChild(noteMarkerGpNameControl(f, initialKind, nameChoices));
     } else if (f.type === 'name-pick') {
       ctl.appendChild(noteMarkerNamePickControl(f, (nameChoices && nameChoices[f.gpKind || 'NAME']) || []));
+    } else if (f.type === 'macro-pick') {
+      ctl.appendChild(noteMarkerNamePickControl(f, (nameChoices && nameChoices.MACRO) || []));
     } else if (f.type === 'sticky-pick') {
       ctl.appendChild(noteMarkerStickyTitleControl(f));
     } else if (f.type === 'emoji') {

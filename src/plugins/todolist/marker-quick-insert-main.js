@@ -257,7 +257,7 @@ function tlMkDetectFromSelection(raw) {
     breakdonw: 'breakdown', breawdown: 'breakdown', breardown: 'breakdown',
     enmu: 'enum'
   };
-  const headRe = '(include|name|whereuse|list|pmenu|gp|locate|breakdown|enum|menu|' + Object.keys(headAlias).join('|') + ')';
+  const headRe = '(include|macro|name|whereuse|list|pmenu|gp|locate|breakdown|enum|menu|' + Object.keys(headAlias).join('|') + ')';
   const tokens = [];
   const menuToken = tlMkScanMenuToken(text);
   if (menuToken) tokens.push(menuToken);
@@ -269,6 +269,9 @@ function tlMkDetectFromSelection(raw) {
   const bool = (k) => Object.prototype.hasOwnProperty.call(p.attrs, k) ? String(p.attrs[k]) : '';
   const headRaw = p.head.toLowerCase();
   const head = headAlias[headRaw] || headRaw;
+  if (head === 'macro') {
+    return { def: TL_MK_DEFS.find((d) => d.id === 'macro'), preset: { name: p.attrs.name || '' } };
+  }
   // 🆕 {menu}：内层指令原文整段带入表单；raw 字段保留 { } 与引号形态，不重写用户写法。
   if (head === 'menu') {
     const def = TL_MK_DEFS.find((d) => d.id === 'menu');
@@ -353,9 +356,9 @@ async function tlMkLoadGpNameChoices() {
   const a = tlMkApi();
   try {
     const out = typeof a.gpNameChoices === 'function' ? await a.gpNameChoices() : null;
-    return { NAME: (out && out.NAME) || [], TERM: (out && out.TERM) || [] };
+    return { NAME: (out && out.NAME) || [], TERM: (out && out.TERM) || [], MACRO: (out && out.MACRO) || [] };
   } catch (_) {
-    return { NAME: [], TERM: [] };
+    return { NAME: [], TERM: [], MACRO: [] };
   }
 }
 // ★ 2026-12-06：locate 标题栏向 combo「手动定位点设定」看齐——同一颗输入栏、同一套候选清单。
@@ -412,7 +415,7 @@ function tlMkOpenNamePicks(wrap, input, choices) {
   box.className = 'gp-return-name-picks';
   const head = document.createElement('div');
   head.className = 'gp-return-name-picks-head';
-  head.textContent = '找到 ' + names.length + ' 笔围栏名称，请选择：';
+  head.textContent = '找到 ' + names.length + ' 个名称，请选择：';
   box.appendChild(head);
   names.forEach((nm) => {
     const b = document.createElement('button');
@@ -442,7 +445,7 @@ function tlMkNamePickControl(f, choices) {
   const caret = document.createElement('button');
   caret.type = 'button';
   caret.className = 'gp-return-name-caret';
-  caret.title = '点此或双击输入框，列出可能的围栏名称';
+  caret.title = '点此或双击输入框，列出可选' + f.label;
   caret.textContent = '\u25BC';
   wrap.appendChild(caret);
   const open = (e) => {
@@ -855,6 +858,15 @@ const TL_MK_DEFS = [
     //   picture 设 showLabel=true 会显示「测试用图片1.png」，完全有用。
     build: (v) => '{include ' + (v.kind === 'TERM' ? 'TERM' : (v.kind === 'picture' ? 'picture' : 'NAME')) + '=' +
       tlMkDirectiveQuote(v.name) + tlMkDirectiveBools(v, ['showLabel', 'showDirective', 'folded']) + '}'
+  },
+  {
+    id: 'macro', label: '🧩 {macro} 宏调用', forbid: '"}',
+    syntax: '{macro name="宏名称"}',
+    fields: [
+      { key: 'name', label: '宏名称', type: 'macro-pick', required: true, forbid: '"}',
+        placeholder: '输入或选择宏定义库中的名称' },
+    ],
+    build: (v) => '{macro name=' + tlMkDirectiveQuote(v.name) + '}'
   },
   // ★ 2026-12-06：独立 {NAME="X"} 名称引用也要能被快捷插字／框选感知编辑。
   //   ⛔与 {include NAME=...} 分开：这里生成的是「跳到同名围栏」的引用胶囊，不是插入围栏内容。
@@ -1314,7 +1326,7 @@ async function tlMkShowForm(def, preset, reference, onDone) {
   const back = document.getElementById('tlMkBackButton');
   const ins = document.getElementById('tlMkInsert');
   if (!list || !form || !title || !back || !ins) return;
-  const nameChoices = def.fields.some((f) => f.type === 'gp-name' || f.type === 'name-pick' || f.type === 'enum-items')
+  const nameChoices = def.fields.some((f) => f.type === 'gp-name' || f.type === 'name-pick' || f.type === 'macro-pick' || f.type === 'enum-items')
     ? await tlMkLoadGpNameChoices() : null;
   tlMkEnumSyncers.length = 0;   // 🆕 2026-12-09：每次开表单重建清单重绘器，⛔不可跨表单累积。
   title.textContent = def.label + ' — 填写内容';
@@ -1351,6 +1363,8 @@ async function tlMkShowForm(def, preset, reference, onDone) {
       ctl.appendChild(tlMkGpNameControl(f, initialKind, nameChoices));
     } else if (f.type === 'name-pick') {
       ctl.appendChild(tlMkNamePickControl(f, (nameChoices && nameChoices[f.gpKind || 'NAME']) || []));
+    } else if (f.type === 'macro-pick') {
+      ctl.appendChild(tlMkNamePickControl(f, (nameChoices && nameChoices.MACRO) || []));
     } else if (f.type === 'sticky-pick') {
       ctl.appendChild(tlMkStickyTitleControl(f));
     } else if (f.type === 'emoji') {

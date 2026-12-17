@@ -783,6 +783,7 @@
     .gp-include-box > .gp-include-label { display: inline-flex; align-items: center; gap: .35em; padding: 0 .45em; margin-left: -.15em; font-size: .85em; line-height: 1.2; color: var(--ev-muted, #888); font-weight: 600; }
     /* include 徽标常显（与 showLabel 无关）：TERM 📖 书 / NAME 🏷️ 标签牌。裸徽标、无底色按钮框。 */
     .gp-include-badge { display: inline-flex; align-items: center; font-size: .95em; line-height: 1; }
+    .gp-macro-result-badge { position: absolute; right: -.55em; top: -.55em; z-index: 8; display: inline-flex; align-items: center; padding: .22em .55em; border: 1px solid var(--gp-border, var(--gp-fg, var(--note-fg, var(--cal-sticky-fg, var(--ev-border, #888))))); border-radius: 999px; background: var(--gp-bg, var(--note-bg, var(--cal-sticky-bg, var(--ev-card, #fff)))); color: var(--gp-fg, var(--note-fg, var(--cal-sticky-fg, var(--ev-text, #333)))); font-size: .72em; line-height: 1.1; white-space: nowrap; box-shadow: 0 2px 6px rgba(0,0,0,.25); }
     .gp-include-box > .gp-include-directive { margin: 0 0 .4em; padding: .15em .45em; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .82em; line-height: 1.35; color: var(--ev-muted, #888); white-space: pre-wrap; word-break: break-word; background: rgba(127,127,127,.08); border-radius: 4px; }
     .gp-include-box > .gp-exec-directive { margin: 0 0 .4em; padding: .15em .45em; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .82em; line-height: 1.35; color: var(--gp-fg, inherit); white-space: pre-wrap; word-break: break-word; background: transparent; border-left: 2px solid var(--gp-border, currentColor); border-radius: 4px; }
     .gp-exec-directive-label { opacity: .7; margin-right: .35em; }
@@ -2266,7 +2267,7 @@
         <div class="nm-list" id="noteMarkerList"></div>
         <div class="nm-form" id="noteMarkerForm" hidden></div>
         <div class="nm-preview" id="noteMarkerPreview" hidden></div>
-        <div class="ac-hint" id="noteMarkerHint">连按三下 Shift 可叫出本菜单 · 清单态 ↑↓ 选项目、Enter 确认；表单态 Enter／Shift+Enter 换行、点「插入」确认 · 支持专属标示、Alert 围栏、花刮号指令（include/list/pmenu）、MD 表格与代码块／行内代码；一般插入于游标（选区取代）；Alert 围栏为多行块，CheckBox 模式会自动切换为原文模式</div>
+        <div class="ac-hint" id="noteMarkerHint">连按三下 Shift 可叫出本菜单 · 清单态 ↑↓ 选项目、Enter 确认；表单态 Enter／Shift+Enter 换行、点「插入」确认 · 支持专属标示、Alert 围栏、花刮号指令（macro/include/list/pmenu）、MD 表格与代码块／行内代码；一般插入于游标（选区取代）；Alert 围栏为多行块，CheckBox 模式会自动切换为原文模式</div>
         <div class="ac-actions">
           <button type="button" class="ac-copy" id="noteMarkerBackButton" hidden>← 重选标示</button>
           <button type="button" class="ac-copy" id="noteMarkerCancel">取消</button>

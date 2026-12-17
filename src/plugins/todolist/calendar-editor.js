@@ -4531,7 +4531,10 @@
       all[key] = Object.assign({}, all[key] || {}, patch);
       tlDrawerStateWrite(all);
     }
-    function tlGpDrawerHtml(inner) {
+    function tlGpDrawerHtml(inner, directive) {
+      if (/\bgpMacroFrom\s*=/i.test(String(directive || ''))) {
+        return '<span class="gp-macro-result-badge" title="此结果由宏调用生成；请修改宏调用或宏定义来调整">宏调用</span>';
+      }
       return '<div class="gp-param-drawer">' +
         '<button type="button" class="gp-param-drawer-handle" title="属性调整" aria-label="属性调整"><span class="gp-drawer-badge" aria-hidden="true">\u2699</span></button>' +
         '<div class="gp-param-drawer-panel">' +
@@ -5448,7 +5451,7 @@
         tlGpTempToggle('showDirective', '显示指令', !!showDirective, '临时切换 showDirective'),
         tlGpTempToggle('folded', '折叠', !!folded, '临时切换 folded（与折叠箭头同步）')
       ]);
-      return '<fieldset class="gp-include-box" data-gp-include="' + tlEscapeHtml(name) + '" data-gp-include-kind="' + tlEscapeHtml(kind || 'name') + '">' + legend + dirHtml + tlGpDrawerHtml(paramBar) +
+      return '<fieldset class="gp-include-box" data-gp-include="' + tlEscapeHtml(name) + '" data-gp-include-kind="' + tlEscapeHtml(kind || 'name') + '">' + legend + dirHtml + tlGpDrawerHtml(paramBar, directive) +
         '<div class="gp-include-body">' + html + '</div></fieldset>';
     }
     // ================= 🆕 2026-12-15：{macro name="别名"} 花刮号宏指令 =================
@@ -5570,11 +5573,11 @@
         }
         let expanded = tlMacroApplyOverrides(hit.directive, overrides);
         expanded = expand(expanded, new Set(chain).add(key));
-        // 让结果框的「当前指令」同时显示 macro 调用来源（解析器忽略未知参数，不影响渲染）。
-        if (/\{[^{}]*\}/.test(expanded)) {
-          expanded = expanded.replace(/\{([^{}]*)\}/, (tok, inner) =>
-            '{' + inner.replace(/\s*\}\s*$/, '') + ' gpMacroFrom="macro name=' + alias + '" }');
-        }
+        // 每个宏展开的指令都标记来源，结果框据此禁用直接属性编辑并显示宏调用标识。
+        expanded = expanded.replace(/\{([^{}]*)\}/g, (tok, inner) => {
+          if (/\bgpMacroFrom\s*=/.test(inner)) return tok;
+          return '{' + inner.replace(/\s*\}\s*$/, '') + ' gpMacroFrom="macro name=' + alias + '" }';
+        });
         return expanded;
       });
       let inFence = false;
@@ -6072,7 +6075,7 @@
       const legend = '<legend class="gp-include-label">' + fold + '<span class="gp-include-badge is-name" title="具名围栏清单"><span class="gp-brace-mark">{ }</span></span>围栏名称清单 <span class="gp-name-list-total"' + (showCount ? '' : ' hidden') + '>' + initCount + '</span></legend>';
       const dirHtml = '<div class="gp-include-directive"' + (showDir ? '' : ' hidden') + '>' + tlEscapeHtml(directive || '') + '</div>' + tlGpExecDirectiveHtml(showDir);
       return '<fieldset class="gp-include-box gp-name-list-box" data-gp-name-list="1"' +
-        ' data-gp-list-pattern="' + tlEscapeHtml(pattern || '') + '">' + legend + dirHtml + tlGpDrawerHtml(filterBar) + '<div class="gp-include-body">' + body + '</div></fieldset>';
+        ' data-gp-list-pattern="' + tlEscapeHtml(pattern || '') + '">' + legend + dirHtml + tlGpDrawerHtml(filterBar, directive) + '<div class="gp-include-body">' + body + '</div></fieldset>';
     }
     function tlCollectGpScheduleList() {
       const events = (typeof tlLiveCalEvents === 'function') ? tlLiveCalEvents() : (tlCalEvents || []);
@@ -6127,7 +6130,7 @@
       const dirHtml = '<div class="gp-include-directive"' + (showDir ? '' : ' hidden') + '>' + tlEscapeHtml(directive || '') + '</div>' + tlGpExecDirectiveHtml(showDir);
       return '<fieldset class="gp-include-box gp-name-list-box gp-schedule-list-box" data-gp-name-list="1" data-gp-schedule-list="1" data-gp-list-head="' +
         tlGpScheduleHeadWord(null, directive) + '">' +
-        legend + dirHtml + tlGpDrawerHtml(filterBar) + '<div class="gp-include-body">' + body + '</div></fieldset>';
+        legend + dirHtml + tlGpDrawerHtml(filterBar, directive) + '<div class="gp-include-body">' + body + '</div></fieldset>';
     }
     // 占位符法展开 {list NAME}：与 include 共用 %%TLINC_n_ZZ%% 序列但独立 ph 项（带 isList 标记）。
     function tlExpandGpLists(text, renderInsert) {
@@ -6263,7 +6266,7 @@
       const dirHtml = '<div class="gp-include-directive"' + (showDir ? '' : ' hidden') + '>' + tlEscapeHtml(directive || '') + '</div>' + tlGpExecDirectiveHtml(showDir);
       // ★ popup menu 与选中结果共用同一个虚线结果框（用户 2026-11-21 更正）。
       return '<fieldset class="gp-include-box gp-pmenu-box" data-gp-pmenu="1"' + (useTerm ? ' data-gp-pmenu-kind="TERM"' : '') +
-        ' data-gp-pmenu-pattern="' + tlEscapeHtml(pattern || '') + '" data-gp-pmenu-all="' + (all ? '1' : '0') + '">' + legend + dirHtml + tlGpDrawerHtml(filterBar) +
+        ' data-gp-pmenu-pattern="' + tlEscapeHtml(pattern || '') + '" data-gp-pmenu-all="' + (all ? '1' : '0') + '">' + legend + dirHtml + tlGpDrawerHtml(filterBar, directive) +
         '<div class="gp-include-body">' + body + '</div></fieldset>';
     }
     function tlExpandGpPmenus(text, renderInsert) {
@@ -6590,7 +6593,7 @@
       return '<fieldset class="gp-include-box gp-pmenu-box gp-menu-box" data-gp-menu="1" data-gp-menu-items="' + spec + '"' +
         ' data-gp-menu-key="' + tlEscapeHtml(String(directive || '')) + '"' +
         (Number.isFinite(+srcLine) ? ' data-gp-src-line="' + (+srcLine) + '"' : '') + '>' + legend + dirHtml +
-        tlGpDrawerHtml(filterBar) +
+        tlGpDrawerHtml(filterBar, directive) +
         '<div class="gp-include-body"><div class="gp-enum-chips is-menu gp-menu-chips">' + chips + '</div>' +
         '<div class="gp-menu-content"></div></div></fieldset>';
     }
@@ -6818,7 +6821,7 @@
       return '<fieldset class="gp-include-box gp-pmenu-box gp-enum-box" data-gp-enum="1" data-gp-enum-layout="' + tlEscapeHtml(layout) +
         '" data-gp-enum-action="' + tlEscapeHtml(action) + '" data-gp-enum-items="' + spec + '"' +
         (Number.isFinite(+srcLine) ? ' data-gp-src-line="' + (+srcLine) + '"' : '') + '>' + legend + dirHtml +
-        tlGpDrawerHtml(filterBar) + '<div class="gp-include-body">' + tlEnumBodyHtml(items, layout, action) + '</div></fieldset>';
+        tlGpDrawerHtml(filterBar, directive) + '<div class="gp-include-body">' + tlEnumBodyHtml(items, layout, action) + '</div></fieldset>';
     }
     function tlGpEnumRerender(box, parsed) {
       if (!box) return;
@@ -7387,7 +7390,7 @@
       return '<fieldset class="gp-include-box gp-name-list-box gp-term-list-box" data-gp-term-list="1"' +
         ' data-gp-list-pattern="' + tlEscapeHtml(pattern || '') + '"' +
         (onlyFenced ? ' data-gp-only-fenced="1"' : '') + '>' +
-        legend + dirHtml + tlGpDrawerHtml(filterBar) + '<div class="gp-include-body">' + body + '</div></fieldset>';
+        legend + dirHtml + tlGpDrawerHtml(filterBar, directive) + '<div class="gp-include-body">' + body + '</div></fieldset>';
     }
     function tlExpandGpTermLists(text, renderInsert) {
       const src = String(text == null ? '' : text);
@@ -7660,7 +7663,7 @@
       const dirHtml = '<div class="gp-include-directive"' + (showDir ? '' : ' hidden') + '>' + tlEscapeHtml(directive || '') + '</div>' + tlGpExecDirectiveHtml(showDir);
       const fieldsetClass = 'gp-include-box gp-name-list-box gp-whereuse-box' + (isName ? ' is-whereuse-name' : '');
       return '<fieldset class="' + fieldsetClass + '" data-gp-whereuse="' + tlEscapeHtml(term) + '" data-gp-whereuse-kind="' + k + '" data-gp-whereuse-box="' + (+boxNo || 0) + '">' +
-        legend + dirHtml + tlGpDrawerHtml(filterBar) + '<div class="gp-include-body">' + body + '</div></fieldset>';
+        legend + dirHtml + tlGpDrawerHtml(filterBar, directive) + '<div class="gp-include-body">' + body + '</div></fieldset>';
     }
     function tlGpWhereuseJson(obj) {
       return JSON.stringify(obj || {}).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
@@ -7860,7 +7863,7 @@
         '<span class="gp-include-badge is-term" title="术语关系树（父阶双向递归）">\u{1F4D6}</span>术语关系树 <span class="gp-name-list-total"' + (showCount ? '' : ' hidden') + '>' + total + '</span></legend>';
       const dirHtml = '<div class="gp-include-directive"' + (showDir ? '' : ' hidden') + '>' + tlEscapeHtml(directive || '') + '</div>' + tlGpExecDirectiveHtml(showDir);
       return '<fieldset class="gp-include-box gp-name-list-box gp-breakdown-box" data-gp-breakdown="' + tlEscapeHtml(t.term || '') + '">' +
-        legend + dirHtml + tlGpDrawerHtml(filterBar) + '<div class="gp-include-body">' + tlBreakdownTreeHtml(t, showCount) + '</div></fieldset>';
+        legend + dirHtml + tlGpDrawerHtml(filterBar, directive) + '<div class="gp-include-body">' + tlBreakdownTreeHtml(t, showCount) + '</div></fieldset>';
     }
     function tlGpBreakdownRerender(box, term) {
       if (!box) return;
@@ -14513,7 +14516,7 @@
           return (map && typeof map.get === 'function') ? (map.get(key) || null) : null;
         },
         gpNameChoices: () => {
-          const out = { NAME: [], TERM: [] };
+          const out = { NAME: [], TERM: [], MACRO: [] };
           const add = (arr, s) => {
             const v = String(s == null ? '' : s).trim();
             if (v && arr.indexOf(v) < 0) arr.push(v);
@@ -14532,6 +14535,12 @@
               terms.forEach((t) => add(out.TERM, t && t.term));
             }
           } catch (_) { /* 术语索引失败不影响表单，仍可手输 */ }
+          try {
+            const macros = tlCollectGpMacroTable();
+            if (macros && typeof macros.forEach === 'function') {
+              macros.forEach((entry) => add(out.MACRO, entry && entry.alias));
+            }
+          } catch (_) { /* 宏名称索引失败不影响表单，仍可手输 */ }
           return out;
         }
       };
