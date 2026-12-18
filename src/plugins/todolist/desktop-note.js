@@ -665,7 +665,8 @@ async function init() {
   document.getElementById('note').style.setProperty('--ev-primary', ev.color || '#7c3aed');
   applyColor();
   applyContentFont();
-  restoreScrollPos();   // 🆕 还原上次离开前的卷动位置（统一行为）
+  restoreScrollPos('init');   // 🆕 还原上次离开前的卷动位置（统一行为）
+  noteDiagScroll('init:还原后');
   noteRendered = true;
   consumePendingFocusUnit();   // 🆕 消费「跳转到便利贴」顺带要定位+闪烁的小事件(群)
 
@@ -6134,9 +6135,14 @@ function applyNoteContent(arg) {
   //    先記後還，且避免「被歸零→節流存成 0」把記憶的位置洗掉
   const bodyElRef = document.getElementById('body');
   // 🆕 勾选保护窗内用勾选瞬间锁住的位置，而不是可能被归零/滞后的当前 scrollTop
-  const keepScroll = (Date.now() < noteCheckScrollGuardUntil)
+  const inGuard0 = Date.now() < noteCheckScrollGuardUntil;
+  const keepScroll = inGuard0
     ? noteCheckScrollTop
     : (bodyElRef ? Math.max(0, Math.round(bodyElRef.scrollTop)) : 0);
+  // ★ 2026-12-18：非保护窗先把「当前真实位置」同步成权威值（被夹小时保留已存档的权威值），
+  //   再走 restoreScrollPos 的两帧/180ms 补位；这样延迟重建把内容压矮时不会把画面永久拉上去。
+  if (!inGuard0 && bodyElRef && keepScroll && !noteScrollClamped()) writeScrollPos(keepScroll);
+  noteDiagScroll('applyNoteContent:重建前', inGuard0 ? '保护窗' : '');
   noteSetBodyHtml(html);  // 折叠态已由主进程注入 HTML，无需回填
   // 🆕 定位高亮：渲染模式下把定位詞以 <mark> 標示在標題與內容
   noteApplyHighlight();
@@ -6145,9 +6151,13 @@ function applyNoteContent(arg) {
   const inGuard = Date.now() < noteCheckScrollGuardUntil;
   if (inGuard && noteScrollMode === 'toBottom') {
     noteScrollToAddBottom(bodyElRef);
-  } else if (keepScroll && bodyElRef) {
+  } else if (inGuard && keepScroll && bodyElRef) {
     bodyElRef.scrollTop = keepScroll;
+  } else if (!inGuard) {
+    if (keepScroll && bodyElRef) bodyElRef.scrollTop = keepScroll;   // 立即回写，避免重建后的空白帧
+    restoreScrollPos('applyNoteContent');   // ★ 权威位置 + 高度定稿后再补一次
   }
+  noteDiagScroll('applyNoteContent:重建后');
   // 🆕 保护窗内字体/图片异步替换会随后一帧撑高内容（实测 h 15387→15504），
   //    此刻若 max 小于目标，浏览器会把 scrollTop 夹小 → 画面仍偏移。
   //    等高度定稿后再补一次（复用同一目标；用户已真实输入则不再抢）。
@@ -6878,6 +6888,27 @@ let noteCheckScrollGuardUntil = 0;
 //   'toBottom'＝滚到新增项目（新增内容一律追加在 notes 末尾，滚到底即让新增项目完整落在可视区底部）。
 let noteScrollMode = 'keep';
 let noteAddScrollPending = false;   // confirmAddCheck 新增分支置位；commitStickyNoteContent 一次性消费
+// ★ 2026-12-18：延迟重建把 scrollTop 夹小 → 修复 + 临时诊断
+//   noteScrollUserGen：用户真实输入代数（wheel/touchmove/pointerdown）；程序性补位跨代即放弃，绝不覆盖用户滚动。
+let noteScrollUserGen = 0;
+//   「夹小」判据：存档位置还在，但当前内容高度撑不到 → scrollTop 一定是浏览器夹过的，不能写回存档。
+function noteScrollClamped() {
+  const body = document.getElementById('body');
+  if (!body || typeof state.scrollPos !== 'number') return false;
+  const max = Math.max(0, body.scrollHeight - body.clientHeight);
+  return state.scrollPos > max + 2;
+}
+//   临时诊断日志（确认后可删）：只打印滚动值/高度/来源，不改行为。
+function noteDiagScroll(tag, extra) {
+  const body = document.getElementById('body');
+  if (!body || typeof console === 'undefined' || !console.log) return;
+  const max = Math.max(0, body.scrollHeight - body.clientHeight);
+  console.log('[便利贴][滚动诊断]', tag,
+    'scrollTop=' + Math.max(0, Math.round(body.scrollTop)),
+    '存档=' + (typeof state.scrollPos === 'number' ? Math.round(state.scrollPos) : 'n/a'),
+    'max=' + Math.round(max),
+    extra === undefined ? '' : extra);
+}
 function noteScrollToAddBottom(body) {
   if (!body) return;
   body.scrollTop = Math.max(0, body.scrollHeight - body.clientHeight);
@@ -7024,9 +7055,11 @@ function noteFirstVisibleText() {
   const el = noteFirstVisibleEl();
   return el ? noteUnitTextOf(el, NOTE_CONTENT_SEL) : '';
 }
-function restoreScrollPos() {
+function restoreScrollPos(reason) {
   const body = document.getElementById('body');
   if (!body) return;
+  const tag = reason ? ('restore(' + reason + ')') : 'restore';
+  noteDiagScroll(tag + ':进入');
   // 🆕 2026-12-15：新增写回后滚到新增项目（末尾）；其余维持原位锁。
   if (Date.now() < noteCheckScrollGuardUntil && noteScrollMode === 'toBottom') {
     requestAnimationFrame(() => {
@@ -7044,15 +7077,34 @@ function restoreScrollPos() {
     : ((typeof state.scrollPos === 'number' && isFinite(state.scrollPos)) ? Math.max(0, state.scrollPos) : 0);
   if (!pos) return;   // 0＝没记过，浏览器默认就在顶部，不必动
   // 等版面定稿（高亮重包、字级／配色套用都可能改变高度）后再定位，避免被后续重绘吃掉
-  requestAnimationFrame(() => {
+  const gen = noteScrollUserGen;
+  let wasClamped = false;   // ★ 只有程序写入真的被浏览器夹小过，才需要在高度定稿后补位
+  const applyPos = (stage) => {
+    if (gen !== noteScrollUserGen) { noteDiagScroll(tag + ':' + stage + ':跳过(用户已卷动)'); return; }
+    if (body.scrollTop === pos) return;
     body.scrollTop = pos;
+    if (body.scrollTop < pos) wasClamped = true;
+    noteDiagScroll(tag + ':' + stage + ':写入' + (wasClamped ? '(夹小)' : ''));
+  };
+  requestAnimationFrame(() => {
+    applyPos('rAF1');
     // 🆕 保护窗内高度异步变化后再补一次，避免被较小的 max 夹住
     if (Date.now() < noteCheckScrollGuardUntil && pos) {
       requestAnimationFrame(() => {
         if (!noteCheckScrollGuardUntil || noteScrollMode !== 'keep' || body.scrollTop === pos) return;
-        body.scrollTop = pos;
+        applyPos('rAF2-保护窗');
       });
     }
+    // ★ 2026-12-18：非保护窗也要等高度定稿（延迟到达的 HTML 刷新/排序/图片/字体
+    //    会把内容撑高或压矮，浏览器把上面的 pos 夹小 → 画面「启动后几秒又上移几行」）。
+    //    复用现有两帧 + 180ms 校正口径；用户一有真实输入就跨代放弃。
+    requestAnimationFrame(() => {
+      applyPos('rAF2');
+      setTimeout(() => {
+        if (!wasClamped) return;   // 没被夹小过 → 用户自己的滚动（含键盘）绝不抢
+        if (body.scrollTop < pos) applyPos('+180ms');
+      }, 180);
+    });
   });
 }
 // 🆕 返回原位（分体模式）：主进程送来「点击名称引用当时」的 scrollTop，直接还原并记为新位置。
@@ -7066,27 +7118,31 @@ ipcRenderer.on('sticky-note-restore-scroll', (e, payload) => {
   if (body) requestAnimationFrame(() => { body.scrollTop = pos; });
 });
 function writeScrollPos(pos) {
-  if (!KEY) return;   // 翻页窗首次重绘时 KEY 还是空（URL 没带 key），别写出垃圾条目
-  if (pos === (state.scrollPos || 0)) return;
+  if (!KEY) return Promise.resolve();   // 翻页窗首次重绘时 KEY 还是空（URL 没带 key），别写出垃圾条目
+  if (pos === (state.scrollPos || 0)) return Promise.resolve();
   state.scrollPos = pos;
-  ipcRenderer.invoke('sticky-note-set', { key: KEY, idx: IDX, patch: { scrollPos: pos } });
+  // ★ 回传 promise：renderFlipPage 要「先写定再读」，否则紧接的 sticky-note-get 可能拿到旧值
+  return Promise.resolve(ipcRenderer.invoke('sticky-note-set', { key: KEY, idx: IDX, patch: { scrollPos: pos } }))
+    .catch(() => {});
 }
 function scheduleScrollSave() {
   if (scrollSaveTimer) clearTimeout(scrollSaveTimer);
   scrollSaveTimer = setTimeout(() => {
     scrollSaveTimer = null;
-    // ⛔ 不再用「位置≠锁定值」判断用户主动滚动：重绘 innerHTML 归零也会触发 scroll，
-    //    那样会把勾选保护窗提前解掉（实测 ④重绘前 guard=0 的根因）。解锁只认真实输入事件。
+    // ★ 存档位置还在但内容撑不到 → 当前 scrollTop 是被浏览器夹小的，写回会把正确位置洗掉
+    if (noteScrollClamped()) { noteDiagScroll('节流跳过写回(被夹小)'); return; }
     writeScrollPos(currentScrollTop());
   }, 400);
 }
 // 🆕 真实用户输入才解除勾选保护窗（wheel/touch/翻页键；scroll 事件本身不算）
 function noteUserScrollUnlock() {
+  noteScrollUserGen++;   // ★ 程序性补位到此为止：用户已经自己卷了，别再抢
   if (noteCheckScrollGuardUntil) noteCheckScrollGuardUntil = 0;
 }
 function flushScrollSave() {
   if (scrollSaveTimer) { clearTimeout(scrollSaveTimer); scrollSaveTimer = null; }
-  writeScrollPos(currentScrollTop());
+  if (noteScrollClamped()) { noteDiagScroll('flush跳过写回(被夹小)'); return Promise.resolve(); }
+  return writeScrollPos(currentScrollTop());
 }
 // ===== 🆕 主窗「跳转到便利贴」滚动定位＋闪烁 =====
 //   主窗卡片与便利贴正文共用同一套 tlRenderNotes → data-line / data-start+data-end 索引完全一致，
@@ -9664,7 +9720,9 @@ async function renderFlipPage(i) {
   resetDoneFold();
   syncEditSeg();
   showFlipPageToast('第 ' + (flipIndex + 1) + ' / ' + flipTotal + ' 张');
-  flushScrollSave();   // 🆕 换张前先记下「离开的这一张」的卷动位置（此刻 KEY/IDX 仍是它）
+  await flushScrollSave();   // 🆕 换张前先记下「离开的这一张」的卷动位置（此刻 KEY/IDX 仍是它）
+  //   ★ 2026-12-18：必须 await（writeScrollPos 会回传 promise），否则紧接的 sticky-note-get
+  //     可能读到还没落盘的旧 scrollPos → 回到这一页时位置往上跳。
   KEY = flipOrder[i].key;
   IDX = +flipOrder[i].idx || 0;
   syncViewNoteMode();   // 🆕 翻页换到 VIEW 贴（或离开它）→ 只读把手显隐跟着换
@@ -9702,6 +9760,7 @@ async function renderFlipPage(i) {
   // 🆕 翻页换到另一张便利贴：套用「该张」自己的排序偏好（须在下方 refreshNoteViewDisplay 之前设好）
   state.sortMode = (inst && (inst.sortMode === 'asc' || inst.sortMode === 'desc')) ? inst.sortMode : 'orig';
   state.scrollPos = (inst && typeof inst.scrollPos === 'number' && isFinite(inst.scrollPos)) ? Math.max(0, inst.scrollPos) : 0;
+  noteDiagScroll('renderFlipPage:取到存档');
   // 🆕 返回原位：用「点击名称引用当时」的 scrollTop 覆盖该贴存档位置，并落盘成为新记忆。
   //   必须在改 state.scrollPos 之前调 writeScrollPos（它内部会比对旧值，先改就永远不写了）。
   if (pendingReturnScrollTop !== null) {
@@ -9734,7 +9793,8 @@ async function renderFlipPage(i) {
   // VIEW 贴排序已统一收口在 refreshNoteViewDisplay() 末尾（normalize → capture → apply）
   applyColor();
   applyContentFont();
-  restoreScrollPos();   // 🆕 还原这一张「上次离开前」的卷动位置
+  restoreScrollPos('renderFlipPage');   // 🆕 还原这一张「上次离开前」的卷动位置
+  noteDiagScroll('renderFlipPage:还原后');
   noteRendered = true;
   consumePendingFocusUnit();   // 🆕 消费「跳转到便利贴」顺带要定位+闪烁的小事件(群)
   syncTextAppearance();
