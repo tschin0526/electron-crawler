@@ -28,6 +28,7 @@
     "koffi": "^3.1.0",
     "lunar-javascript": "^1.7.7",
     "nodemailer": "^9.0.3",
-    "robotjs": "^0.7.1"
+    "robotjs": "^0.7.1",
+    "uiohook-napi": "^1.5.5"
   }
 }

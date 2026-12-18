@@ -11275,7 +11275,12 @@ noteMarkerDetectFromSelection = function (raw) {
 };
 const NOTE_MARKER_TAP_GAP = 400;      // 相邻两下 Shift 的最大间隔（ms）；超过就重新数
 const NOTE_MARKER_TAP_COUNT = 3;
+const NOTE_MARKER_FOURTH_WAIT = 250; // ★ 满 3 下后等第 4 下的窗口；第 4 下 Shift＝主进程全屏截屏（main-modules/shift-capture.js）
 let noteMarkerTaps = [];
+// ★ 主进程全局「4 下 Shift 截屏」是否已启用。未启用（未装依赖/未授权）＝维持原口径「三下即弹」，零行为变化。
+let noteMarkerQuadArmed = false;
+let noteMarkerPendingTimer = null;
+let noteMarkerPendingCb = null;
 let noteMarkerDef = null;
 // 🆕 2026-12-10：{menu} 属性编辑器借本表单改「菜单项指令」——有值时确认走回填回调，不插入光标。
 let noteMarkerDoneCb = null;
@@ -11288,12 +11293,44 @@ let noteMarkerReplaceTarget = null;
 function noteMarkerInput() { return noteMarkerHostEl || document.getElementById('addCheckInput'); }
 
 function noteMarkerResetTaps() { noteMarkerTaps = []; }
+function noteMarkerClearPending() {
+  if (noteMarkerPendingTimer) { clearTimeout(noteMarkerPendingTimer); noteMarkerPendingTimer = null; }
+  noteMarkerPendingCb = null;
+}
 // 只数 keydown（keyup 不算），长按产生的自动重复也不数 —— 否则按住 Shift 就直接弹菜单。
+// ★ 2026-12-18：返回 'three' | 'four' | null（与主窗 tlMkTap 同口径）。
+//   · 未启用四下截屏 → 与旧版完全一致：满 3 下即成立并清空。
+//   · 已启用 → 满 3 下时保留 taps 等第 4 下；第 4 下到达即清空并返回 'four'（由主进程截屏，本端不开菜单）。
 function noteMarkerTap(now) {
   if (noteMarkerTaps.length && now - noteMarkerTaps[noteMarkerTaps.length - 1] > NOTE_MARKER_TAP_GAP) noteMarkerTaps = [];
   noteMarkerTaps.push(now);
-  if (noteMarkerTaps.length < NOTE_MARKER_TAP_COUNT) return false;
+  if (!noteMarkerQuadArmed) {
+    if (noteMarkerTaps.length < NOTE_MARKER_TAP_COUNT) return null;
+    noteMarkerTaps = [];
+    return 'three';
+  }
+  if (noteMarkerTaps.length === NOTE_MARKER_TAP_COUNT) return 'three';
+  if (noteMarkerTaps.length > NOTE_MARKER_TAP_COUNT) { noteMarkerTaps = []; return 'four'; }
+  return null;
+}
+// 满 3 下后挂起等第 4 下：窗口内没等到才开菜单（延后 NOTE_MARKER_FOURTH_WAIT）。
+function noteMarkerArmPending(cb) {
+  noteMarkerClearPending();
+  noteMarkerPendingCb = cb;
+  noteMarkerPendingTimer = setTimeout(() => {
+    const f = noteMarkerPendingCb;
+    noteMarkerClearPending();
+    noteMarkerTaps = [];
+    if (f) f();
+  }, NOTE_MARKER_FOURTH_WAIT);
+}
+// 等第 4 下期间夹了别的键 → 3 下早已成立，立刻开菜单（不吞掉既有功能）。返回是否真的 flush 了。
+function noteMarkerFlushPending() {
+  if (!noteMarkerPendingTimer) return false;
+  const f = noteMarkerPendingCb;
+  noteMarkerClearPending();
   noteMarkerTaps = [];
+  if (f) f();
   return true;
 }
 function noteMarkerOv() { return document.getElementById('noteMarkerOv'); }
@@ -11319,6 +11356,7 @@ function noteMarkerClose(refocus) {
   if (ov) ov.classList.remove('show');
   noteMarkerDef = null;
   noteMarkerDoneCb = null;
+  noteMarkerClearPending();   // ★ 关浮层时一并取消还在等的「第 4 下」，避免关闭后又被 timer 弹开
   noteMarkerResetTaps();
   noteMarkerEnumSyncers.length = 0;
   if (refocus) { const inp = noteMarkerInput(); if (inp) inp.focus(); }
@@ -12098,34 +12136,40 @@ function noteMarkerOnKeydown(e) {
 (function bindNoteMarkerDialog() {
   const ov = noteMarkerOv();
   if (!ov) return;
-  const acInput = document.getElementById('addCheckInput');
-  if (acInput) {
-    acInput.addEventListener('keydown', (e) => {
-      if (e.isComposing || e.keyCode === 229) return;   // IME 组字中的 Shift 不算
-      if (e.key === 'Shift') {
-        if (!e.repeat && noteMarkerTap(e.timeStamp)) {
-          noteMarkerHostEl = acInput;
-          noteMarkerOpenList();
-        }
+  // ★ 2026-12-18：问主进程「4 下 Shift 全局截屏」是否已启用；未启用就维持原「三下即弹」，不做延迟判定。
+  try {
+    Promise.resolve(ipcRenderer.invoke('screen-capture-status'))
+      .then((r) => { noteMarkerQuadArmed = !!(r && r.armed); })
+      .catch(() => { noteMarkerQuadArmed = false; });
+  } catch (_) { noteMarkerQuadArmed = false; }
+  // ★ 三下 Shift 的统一按键处理（#addCheckInput 与 #editArea 共用，口径与主窗 tlMk* 完全一致）。
+  const onMarkerKeydown = (host) => (e) => {
+    if (e.isComposing || e.keyCode === 229) return;   // IME 组字中的 Shift 不算
+    if (e.key === 'Shift') {
+      if (e.repeat) return;                            // 长按自动重复不数
+      const hit = noteMarkerTap(e.timeStamp);
+      if (hit === 'four') {                            // ★ 第 4 下：主进程截屏，本端不开菜单
+        noteMarkerClearPending();
         return;
       }
-      noteMarkerResetTaps();   // 中间夹了别的键＝不是「连按三下 Shift」，重新数
-    }, true);
+      if (hit === 'three') {
+        noteMarkerHostEl = host;
+        if (noteMarkerQuadArmed) noteMarkerArmPending(() => noteMarkerOpenList());
+        else noteMarkerOpenList();
+      }
+      return;
+    }
+    if (noteMarkerFlushPending()) return;   // ★ 等第 4 下期间夹了别的键 → 3 下已成立，立刻开菜单
+    noteMarkerResetTaps();   // 中间夹了别的键＝不是「连按三下 Shift」，重新数
+  };
+  const acInput = document.getElementById('addCheckInput');
+  if (acInput) {
+    acInput.addEventListener('keydown', onMarkerKeydown(acInput), true);
   }
   // ★ 2026-12-06：左下角「切换内容模式」进入的全文编辑 #editArea 同样支持三下 Shift＋框选智能识别。
   const editArea = document.getElementById('editArea');
   if (editArea) {
-    editArea.addEventListener('keydown', (e) => {
-      if (e.isComposing || e.keyCode === 229) return;   // IME 组字中的 Shift 不算
-      if (e.key === 'Shift') {
-        if (!e.repeat && noteMarkerTap(e.timeStamp)) {
-          noteMarkerHostEl = editArea;
-          noteMarkerOpenList();
-        }
-        return;
-      }
-      noteMarkerResetTaps();
-    }, true);
+    editArea.addEventListener('keydown', onMarkerKeydown(editArea), true);
   }
   const list = document.getElementById('noteMarkerList');
   if (list) list.addEventListener('click', async (e) => {

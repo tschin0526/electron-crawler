@@ -94,6 +94,10 @@ windowsModule.init({
 const alarmsModule = require('./main-modules/alarms.js');
 alarmsModule.init({ getMainWindow: () => windowsModule.getMainWindow() });
 
+// 🆕 全局「连按 4 下 Shift」→ 截主显示器整屏存桌面（纯修饰键 globalShortcut 注册不了，故走 uiohook-napi）
+//    只认第 4 下；3 下仍是渲染端的「快捷插字」，两边各数各的，互不重复触发。
+const shiftCaptureModule = require('./main-modules/shift-capture.js');
+
 // 🧩 自定义「VIEW 便利贴」规则：存档 data/view-sticky-rules.json ＋ 维护窗
 //    独立插件档（不并进便利贴本体），入口目前挂在便利贴窗的菜单，以后可挂别处。
 const viewStickyRulesModule = require('./main-modules/view-sticky-rules.js');
@@ -113,6 +117,9 @@ console.log('[TIMING] main.js 所有 require 完成，app.whenReady 注册');
 app.whenReady().then(() => {
   console.log('[TIMING] app ready，开始 createWindow');
   windowsModule.createWindow();
+
+  // 🆕 全局 4 下 Shift 截屏：需在 app ready 之后才启动键盘监听
+  shiftCaptureModule.init();
 
   // 注册全局快捷键：Shift+Command+F（卡片页签）
   const retF = globalShortcut.register('Shift+Command+F', () => {
@@ -193,10 +200,15 @@ app.whenReady().then(() => {
 app.on('window-all-closed', () => {
   // 注销全局快捷键
   globalShortcut.unregisterAll();
+  shiftCaptureModule.stop();
   apiServerModule.stopAPIServer();
   if (process.platform !== 'darwin') {
     app.quit();
   }
+});
+
+app.on('will-quit', () => {
+  shiftCaptureModule.stop();
 });
 
 // ========== 窗口管理与 UI IPC（已拆分到 main-modules/windows.js） ==========

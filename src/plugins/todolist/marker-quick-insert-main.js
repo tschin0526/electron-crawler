@@ -1087,7 +1087,12 @@ tlMkDetectFromSelection = function (raw) {
 };
 const TL_MK_TAP_GAP = 400;      // 相邻两下 Shift 的最大间隔（ms）；超过就重新数
 const TL_MK_TAP_COUNT = 3;
+const TL_MK_FOURTH_WAIT = 250; // ★ 满 3 下后等第 4 下的窗口；第 4 下 Shift＝主进程全屏截屏（main-modules/shift-capture.js）
 let tlMkTaps = [];
+// ★ 主进程全局「4 下 Shift 截屏」是否已启用。未启用（未装依赖/未授权）＝维持原口径「三下即弹」，零行为变化。
+let tlMkQuadArmed = false;
+let tlMkPendingTimer = null;
+let tlMkPendingCb = null;
 let tlMkDef = null;
 // 🆕 2026-12-10：{menu} 属性编辑器借本表单改「菜单项指令」——有值时确认走回填回调，不插入光标。
 let tlMkDoneCb = null;
@@ -1099,12 +1104,44 @@ let tlMkReplaceTarget = null;
 function tlMkInput() { return tlMkHostEl || document.getElementById('tlEvFNotes'); }
 
 function tlMkResetTaps() { tlMkTaps = []; }
+function tlMkClearPending() {
+  if (tlMkPendingTimer) { clearTimeout(tlMkPendingTimer); tlMkPendingTimer = null; }
+  tlMkPendingCb = null;
+}
 // 只数 keydown（keyup 不算），长按产生的自动重复也不数 —— 否则按住 Shift 就直接弹菜单。
+// ★ 2026-12-18：返回 'three' | 'four' | null。
+//   · 未启用四下截屏 → 与旧版完全一致：满 3 下即成立并清空。
+//   · 已启用 → 满 3 下时保留 taps 等第 4 下；第 4 下到达即清空并返回 'four'（由主进程截屏，本端不开菜单）。
 function tlMkTap(now) {
   if (tlMkTaps.length && now - tlMkTaps[tlMkTaps.length - 1] > TL_MK_TAP_GAP) tlMkTaps = [];
   tlMkTaps.push(now);
-  if (tlMkTaps.length < TL_MK_TAP_COUNT) return false;
+  if (!tlMkQuadArmed) {
+    if (tlMkTaps.length < TL_MK_TAP_COUNT) return null;
+    tlMkTaps = [];
+    return 'three';
+  }
+  if (tlMkTaps.length === TL_MK_TAP_COUNT) return 'three';
+  if (tlMkTaps.length > TL_MK_TAP_COUNT) { tlMkTaps = []; return 'four'; }
+  return null;
+}
+// 满 3 下后挂起等第 4 下：窗口内没等到才开菜单（延后 TL_MK_FOURTH_WAIT）。
+function tlMkArmPending(cb) {
+  tlMkClearPending();
+  tlMkPendingCb = cb;
+  tlMkPendingTimer = setTimeout(() => {
+    const f = tlMkPendingCb;
+    tlMkClearPending();
+    tlMkTaps = [];
+    if (f) f();
+  }, TL_MK_FOURTH_WAIT);
+}
+// 等第 4 下期间夹了别的键 → 3 下早已成立，立刻开菜单（不吞掉既有功能）。返回是否真的 flush 了。
+function tlMkFlushPending() {
+  if (!tlMkPendingTimer) return false;
+  const f = tlMkPendingCb;
+  tlMkClearPending();
   tlMkTaps = [];
+  if (f) f();
   return true;
 }
 function tlMkOv() { return document.getElementById('tlMkOv'); }
@@ -1135,6 +1172,7 @@ function tlMkClose(refocus) {
   tlMkSetOpen(false);
   tlMkDef = null;
   tlMkDoneCb = null;
+  tlMkClearPending();   // ★ 关浮层时一并取消还在等的「第 4 下」，避免关闭后又被 timer 弹开
   tlMkResetTaps();
   tlMkEnumSyncers.length = 0;
   if (refocus) { const inp = tlMkInput(); if (inp) inp.focus(); }
@@ -1774,6 +1812,15 @@ window.tlMkOpenFor = tlMkOpenFor;
 (function bindTlMkDialog() {
   const ov = tlMkOv();
   if (!ov) return;
+  // ★ 2026-12-18：问主进程「4 下 Shift 全局截屏」是否已启用；未启用就维持原「三下即弹」，不做延迟判定。
+  try {
+    const api = window.electronAPI;
+    if (api && typeof api.invoke === 'function') {
+      Promise.resolve(api.invoke('screen-capture-status'))
+        .then((r) => { tlMkQuadArmed = !!(r && r.armed); })
+        .catch(() => { tlMkQuadArmed = false; });
+    }
+  } catch (_) { tlMkQuadArmed = false; }
   const inputs = Array.from(document.querySelectorAll('[data-tl-quick-insert-target]'));
   const defaultInput = document.getElementById('tlEvFNotes');
   if (defaultInput && inputs.indexOf(defaultInput) < 0) inputs.push(defaultInput);
@@ -1781,12 +1828,20 @@ window.tlMkOpenFor = tlMkOpenFor;
     input.addEventListener('keydown', (e) => {
       if (e.isComposing || e.keyCode === 229) return;   // IME 组字中的 Shift 不算
       if (e.key === 'Shift') {
-        if (!e.repeat && tlMkTap(e.timeStamp)) {
+        if (e.repeat) return;                            // 长按自动重复不数
+        const hit = tlMkTap(e.timeStamp);
+        if (hit === 'four') {                            // ★ 第 4 下：主进程截屏，本端不开菜单
+          tlMkClearPending();
+          return;
+        }
+        if (hit === 'three') {
           tlMkHostEl = input;
-          tlMkOpenList();
+          if (tlMkQuadArmed) tlMkArmPending(() => tlMkOpenList());
+          else tlMkOpenList();
         }
         return;
       }
+      if (tlMkFlushPending()) return;   // ★ 等第 4 下期间夹了别的键 → 3 下已成立，立刻开菜单
       tlMkResetTaps();   // 中间夹了别的键＝不是「连按三下 Shift」，重新数
     }, true);
   });
