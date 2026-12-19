@@ -4533,7 +4533,29 @@
     }
     function tlGpDrawerHtml(inner, directive) {
       if (/\bgpMacroFrom\s*=/i.test(String(directive || ''))) {
-        return '<span class="gp-macro-result-badge" title="此结果由宏调用生成；请修改宏调用或宏定义来调整">宏调用</span>';
+        // 🆕 2026-12-19：徽标带上「宏调用自身的 caption」（展开时记在 gpMacroNote 来源标记里），
+        //   格式：宏调用：<caption>。⛔ 这不是内层指令的 caption——那个仍由 GpCaption.apply 照常显示。
+        //   ⚠️ gpMacroNote 写入标记时已经过 tlEscapeHtml（见 tlExpandMacros），此处不可再转义，
+        //      否则 &lt; 会变成 &amp;lt;，徽标上显示出实体字面量而不是文字。
+        const macroCap = tlMacroReadAttr(directive, 'gpMacroNote');
+        // 🆕 2026-12-19：徽标可点击跳到宏定义所在便利贴的定义行（复用既有 gp-locate-go 定位/返回链）。
+        //    定位信息由展开时写入的 gpLocTitle/Date/Line/Uid 标记提供（含 include 档定义）。
+        //    ⚠️ 与 gpMacroNote 同口径：tlExpandMacros 写入时已 tlEscapeHtml，这里读回后不可再转义，
+        //       否则标题/uid 中的 & < > 会变成 &amp;lt; 这类双重实体。
+        const locTitle = tlMacroReadAttr(directive, 'gpLocTitle');
+        const locDate = tlMacroReadAttr(directive, 'gpLocDate');
+        const locLine = tlMacroReadAttr(directive, 'gpLocLine');
+        const locUid = tlMacroReadAttr(directive, 'gpLocUid');
+        const canJump = !!(locTitle && /^\d{4}-\d{2}-\d{2}$/.test(locDate) && Number.isInteger(+locLine) && +locLine > 0);
+        //   ⚠️ 用专属 gp-macro-jump 而非 gp-locate-go：避免被「按行号数 .gp-locate-go box 序」的扫描
+        //      多算一个导致映射错位；委托侧已显式扩展 selector 认这个类。
+        const jumpAttrs = canJump
+          ? ' class="gp-macro-result-badge gp-macro-jump" data-gp-locate-title="' + locTitle + '"' +
+            ' data-gp-locate-date="' + locDate + '" data-gp-locate-line="' + (+locLine) + '"' +
+            ' data-gp-locate-uid="' + locUid + '" role="button" tabindex="0"' +
+            ' title="点击跳转到宏定义「' + locTitle + '」第 ' + (+locLine) + ' 行（可返回原位）"'
+          : ' class="gp-macro-result-badge" title="此结果由宏调用生成；请修改宏调用或宏定义来调整"';
+        return '<span' + jumpAttrs + '>宏调用' + (macroCap ? '：' + macroCap : '') + '</span>';
       }
       return '<div class="gp-param-drawer">' +
         '<button type="button" class="gp-param-drawer-handle" title="属性调整" aria-label="属性调整"><span class="gp-drawer-badge" aria-hidden="true">\u2699</span></button>' +
@@ -5503,10 +5525,15 @@
             const directive = String(m[4] || '').trim();
             if (!alias || !directive) return;
             const key = tlMacroNorm(alias);
-            const source = evTitle + (evDate ? ' · ' + evDate : '') + ' · 第' + ((+r.start || 0) + 1 + lnIdx + 1) + '行';
+            // 定义行的 1-based 行号（与 tlLocateByFields 的 line 同口径）＝围栏起始行(0-based)+1(body首行)+lnIdx+1
+            const defLine = (+r.start || 0) + 1 + lnIdx + 1;
+            const source = evTitle + (evDate ? ' · ' + evDate : '') + ' · 第' + defLine + '行';
+            // 🆕 2026-12-19：结构化定位信息，供结果徽标「跳到宏定义」复用既有 gp-locate-go 链。
+            //    ev 来自 tlLiveCalEvents()（含 include 档）→ 外部档里的宏定义也能定位。
+            const locate = { title: evTitle, date: evDate, line: defLine, uid: String((ev && ev.uid) || '') };
             let entry = table.get(key);
             if (!entry) {
-              entry = { alias: alias, directive: directive, variants: [{ directive: directive, sources: [source], count: 1 }] };
+              entry = { alias: alias, directive: directive, variants: [{ directive: directive, sources: [source], count: 1, locate: locate }] };
               table.set(key, entry);
               return;
             }
@@ -5516,9 +5543,10 @@
             if (same) {
               same.count = (same.count || 1) + 1;
               if ((same.sources || []).length < 3) same.sources.push(source);
+              if (!same.locate) same.locate = locate;
             } else {
               if (!entry.variants) entry.variants = [{ directive: entry.directive, sources: [], count: 1 }];
-              entry.variants.push({ directive: directive, sources: [source], count: 1 });
+              entry.variants.push({ directive: directive, sources: [source], count: 1, locate: locate });
             }
           });
         });
@@ -5562,21 +5590,38 @@
           errors.push({ token: m, alias: alias, kind: 'conflict', variants: hit.variants });
           return '%%TLMACROERR' + (errors.length - 1) + '_ZZ%%';
         }
-        // 调用方覆写参数（排除 name 本身）
+        // 调用方覆写参数：排除 name 与 Caption。
+        //   🆕 2026-12-19：Caption 是「宏调用自身」的说明，不是内层指令的 caption——
+        //     原先它也进 overrides，会把宏定义里内层指令原本的 Caption 覆盖掉（用户指正）。
+        //     内层指令原本是什么就保持什么；宏调用的 caption 单独记到 gpMacroNote 供徽标显示。
+        //   ⚠️ 用 GpCaption.read 读宏调用 token（引号感知，复用现成口径，别另写解析器）。
+        const macroCaption = (typeof GpCaption !== 'undefined' && GpCaption.read)
+          ? GpCaption.read(m) : tlMacroReadAttr(m, 'Caption');
         const overrides = {};
         const attrRe = /([A-Za-z_][\w-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s}]+))/g;
         let a;
         while ((a = attrRe.exec(m))) {
           const k = a[1];
-          if (/^name$/i.test(k)) continue;
+          if (/^(name|Caption)$/i.test(k)) continue;   // name=宏标识，Caption=宏说明，都不覆写内层
           overrides[k] = String(a[2] != null ? a[2] : (a[3] != null ? a[3] : (a[4] != null ? a[4] : ''))).trim();
         }
         let expanded = tlMacroApplyOverrides(hit.directive, overrides);
         expanded = expand(expanded, new Set(chain).add(key));
         // 每个宏展开的指令都标记来源，结果框据此禁用直接属性编辑并显示宏调用标识。
+        //   🆕 gpMacroNote 只作为「宏调用自身 caption」的载体写入标记属性（经 tlEscapeHtml 转义），
+        //      ⛔ 不写进内层指令的 Caption，故不影响 GpCaption.apply 对内层 caption 的既有渲染。
+        // 🆕 2026-12-19：把宏定义的定位信息（title/date/line/uid）写进来源标记，供结果徽标跳转用。
+        //    取第一个变体的 locate；⚠️ 属性名不含 Caption/emoji 等子串（避开 GpCaption.read 误命中）。
+        const defLoc = (hit.variants || []).find((v) => v && v.locate) || {};
+        const loc = defLoc.locate || null;
+        const locAttr = (loc && /^\d{4}-\d{2}-\d{2}$/.test(String(loc.date || '')) && Number.isInteger(loc.line) && loc.line > 0)
+          ? ' gpLocTitle="' + tlEscapeHtml(loc.title || '') + '" gpLocDate="' + tlEscapeHtml(loc.date) + '"' +
+            ' gpLocLine="' + loc.line + '" gpLocUid="' + tlEscapeHtml(loc.uid || '') + '"'
+          : '';
         expanded = expanded.replace(/\{([^{}]*)\}/g, (tok, inner) => {
           if (/\bgpMacroFrom\s*=/.test(inner)) return tok;
-          return '{' + inner.replace(/\s*\}\s*$/, '') + ' gpMacroFrom="macro name=' + alias + '" }';
+          const capAttr = macroCaption ? ' gpMacroNote="' + tlEscapeHtml(macroCaption) + '"' : '';
+          return '{' + inner.replace(/\s*\}\s*$/, '') + ' gpMacroFrom="macro name=' + alias + '"' + capAttr + locAttr + ' }';
         });
         return expanded;
       });
@@ -9943,7 +9988,8 @@
       }
       if (!visibleCard && tlCalMode !== 'list' && typeof tlSetMode === 'function') {
         tlSetMode('list');
-        setTimeout(() => tlLocateByFields({ title: title, date: date, line: lineNumber }, o), 0);
+        // 🆕 2026-12-19：列表模式重定位必须把 uid 带上，否则同名同日定义会退回档案第一笔。
+        setTimeout(() => tlLocateByFields({ title: title, date: date, line: lineNumber, uid: String((fields && fields.uid) || '') }, o), 0);
         return;
       }
       const event = visibleCard
@@ -10353,7 +10399,8 @@
       //   先记点击前位置入返回栈，再以 record:false 定位；⛔不把目标另存成手动定位点。
       document.addEventListener('click', function (e) {
         if (e.target && e.target.closest && e.target.closest('#tlGpReturnDock')) return;
-        const go = e.target && e.target.closest && e.target.closest('.gp-locate-go[data-gp-locate-title]');
+        // 🆕 2026-12-19：宏定义徽标用专属 gp-macro-jump（不混进 gp-locate-go 的 box 序扫描），在此纳入同一委托
+        const go = e.target && e.target.closest && e.target.closest('.gp-locate-go[data-gp-locate-title], .gp-macro-jump[data-gp-locate-title]');
         if (!go) return;
         e.preventDefault();
         e.stopPropagation();
@@ -10362,6 +10409,9 @@
           date: String(go.getAttribute('data-gp-locate-date') || '').trim(),
           line: Number(go.getAttribute('data-gp-locate-line'))
         };
+        // 🆕 2026-12-19：宏定义徽标带 gpLocUid → 同名同日多份定义时精确定位到那份（tlLocateByFields 认 fields.uid）
+        const locUid = String(go.getAttribute('data-gp-locate-uid') || '').trim();
+        if (locUid) fields.uid = locUid;
         if (!fields.title || !/^\d{4}-\d{2}-\d{2}$/.test(fields.date) || !Number.isInteger(fields.line) || fields.line < 1) {
           tlLocateByFields(fields, { record: false });   // 交给核心显示参数错误提示
           return;

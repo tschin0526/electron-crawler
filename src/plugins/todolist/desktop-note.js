@@ -1490,7 +1490,8 @@ function setupControls() {
     // 🆕 2026-11-30：{locate} 执行结果标示 → 与 whereuse/TERM/围栏链接同款「跳转层」：
     //   只发一次 wake-main-from-note，由主窗共享定位链同时驱动两端闪烁；⛔不在本窗另跑定位，
     //   否则会变成「便利贴闪完主窗才闪」。目标也不写手动定位点（record:false）。
-    const locateGo = e.target.closest && e.target.closest('.gp-locate-go[data-gp-locate-title]');
+    // 🆕 2026-12-19：宏定义徽标用专属 gp-macro-jump（不混进 gp-locate-go 的 box 序扫描），在此纳入同一委托
+    const locateGo = e.target.closest && e.target.closest('.gp-locate-go[data-gp-locate-title], .gp-macro-jump[data-gp-locate-title]');
     if (locateGo) {
       e.preventDefault();
       e.stopPropagation();
@@ -1499,6 +1500,9 @@ function setupControls() {
         date: String(locateGo.getAttribute('data-gp-locate-date') || '').trim(),
         line: Number(locateGo.getAttribute('data-gp-locate-line'))
       };
+      // 🆕 2026-12-19：宏定义徽标带 gpLocUid → 同名同日多份定义时精确定位
+      const locUid = String(locateGo.getAttribute('data-gp-locate-uid') || '').trim();
+      if (locUid) fields.uid = locUid;
       if (fields.title && /^\d{4}-\d{2}-\d{2}$/.test(fields.date) && Number.isInteger(fields.line) && fields.line > 0) {
         const titleText = (document.getElementById('title') || {}).textContent || '';
         noteRecordJumpHistory({ action: 'gp-locate-jump', fields: fields });
@@ -5435,7 +5439,8 @@ function noteGpHistoryRecord(info) {
   if (!info || !info.title) return;
   const list = noteGpHistoryLoad();
   list.unshift({ token: Date.now() + Math.floor(Math.random() * 1000), title: String(info.title),
-    date: String(info.date || ''), line: Math.max(1, +info.line || 1) });
+    date: String(info.date || ''), line: Math.max(1, +info.line || 1),
+    uid: String(info.uid || '') });
   noteGpHistorySave(list);
 }
 function noteGpHistoryRemove(token) {
@@ -5876,7 +5881,13 @@ async function noteLocateByFields(fields, opts) {
     if (display === date) return 3;
     return -1;
   };
-  const ev = events
+  // 🆕 2026-12-19：与主窗 tlLocateByFields 同口径——宏定义等精确 uid 优先，
+  //   同名同日多份定义不能再靠「标题+日期」取档案第一笔。
+  const wantedUid = String((fields && fields.uid) || '');
+  const exact = wantedUid
+    ? events.find((x) => String((x && (x.uid || x.key)) || '') === wantedUid)
+    : null;
+  const ev = exact || events
     .map((x, i) => ({
       x, i,
       rank: (x && noteNormManualTitle(x.title) === wanted) ? rankEv(x) : -1
