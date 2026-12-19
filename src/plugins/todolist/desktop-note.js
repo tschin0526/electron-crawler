@@ -3134,7 +3134,7 @@ function noteFindSameClose() {
 //    sticky-note-sync 时才刷新。使用者在另一张便利贴删掉某项后，这份快照往往还是旧的 ——
 //    直接拿它比对会把「早就删掉」的项目报成「仍然存在」，产生难以理解的讯息。
 //    因此比对前先发一次 refresh-request 让主程式重算并整份 sync，等到回包（或超时）再读。
-function awaitStickyNotesSync(timeoutMs) {
+function awaitStickyNotesSync(timeoutMs, catalogOnly) {
   return new Promise((resolve) => {
     let requestId = '';
     try {
@@ -3160,7 +3160,11 @@ function awaitStickyNotesSync(timeoutMs) {
       key: KEY,
       idx: IDX,
       title: (titleEl ? (titleEl.textContent || '') : '').replace(/\s+/g, ' ').trim(),
-      date: ''
+      date: '',
+      // 🆕 2026-12-19：搬移查重确认只等目录收敛，不要让主窗发单贴 refresh 重绘当前便利贴——
+      //    那次 refresh 携带搬移前的旧 html，会与搬移后新 refresh 竞态、把画面回退成旧内容
+      //    （现象：搬移后被搬移的项目仍显示）。整份 sync 仍发，目录照常收敛。
+      catalogOnly: !!catalogOnly
     });
   });
 }
@@ -3377,8 +3381,22 @@ async function noteFindSameMoveCheck(target) {
   const isBlock = !!(target.block && Number.isInteger(target.end));
   const what = isBlock ? '小事件群' : '子事件';
   const desc = isBlock ? noteClipText(target.text) : (target.text || '');
-  // 🆕 skipSync：搬移前置查重不等整份 refresh（落盘前 noteFindSameMove 会现拉权威原文），省 300~3000ms
-  const { allNotes, matches } = await noteFindSameComputeMatches(target, { skipSync: true });
+  // 🆕 skipSync：搬移前置查重先不等整份 refresh（快路径），省 300~3000ms
+  let { allNotes, matches } = await noteFindSameComputeMatches(target, { skipSync: true });
+  // 🆕 2026-12-19 修复「刚搬走的内容被误报成其它贴仍存在」：
+  //    快路径拿到的 sticky-note-order 目录可能尚未收敛（上一次搬移的 sync 还没被主窗重算/广播完），
+  //    把已删除的项目报成「仍存在」。仅在命中时等一次目录收敛再重查确认；
+  //    未命中（绝大多数正常搬移）直接走快路径，不增加开销。仍命中才真正阻止。
+  if (matches.length) {
+    await awaitStickyNotesSync(undefined, true);  // 只收敛目录，不重绘当前贴画面（避免旧 html 竞态回退）
+    const rechecked = await noteFindSameComputeMatches(target, { skipSync: true });
+    allNotes = rechecked.allNotes;
+    matches = rechecked.matches;
+  }
+  // 🆕 2026-12-19：把查重拿到的目录快照挂在 target 上，供落盘前 noteFindSameMove 复用——
+  //    免去落盘前再发一次 sticky-note-order（该 IPC 会触发主窗整份重算+等回包，是搬移慢的主因）。
+  //    目标清单本身就来自这份 allNotes，用同一份快照取 title/idx/src 完全一致。
+  if (target) target.allNotes = allNotes;
   if (matches.length) {
     // 有相同：阻断搬移，提示使用者先处理重复项（列出命中位置，便于核对）
     const where = matches.map((m) => {
@@ -3643,16 +3661,13 @@ async function noteFindSameMove() {
   // 🆕 双保险：即便清单被绕过，也绝不允许搬进投影贴（它没有实体档、落不了盘）
   if (isViewKey(destKey)) { showNoteMoveToast('预览便利贴（🔔 提醒／自订 VIEW 贴）是自动汇总的投影，不能作为搬移目标', true); return; }
 
-  // 取最新全量清单（单一可信来源）：目标便利贴与当前这张都从**同一份快照**取，
-  //    避免两次拉取之间又发生写入、让两端看到不同版本。
-  //    🆕 ① 底稿权威化：不再用可能陈旧的 refMeta（这就是事故起因），一律现拉现用。
-  let result = null;
-  try { result = await ipcRenderer.invoke('sticky-note-order'); } catch (err) { result = null; }
-  const allNotes = (result && Array.isArray(result.notes)) ? result.notes : [];
-  if (!allNotes.length) { showNoteMoveToast('无法读取便利贴最新内容，已取消搬移', true); return; }
+  // 🆕 2026-12-19 提速：不再发 sticky-note-order IPC（该 handler 会触发主窗整份重算+等回包 2000ms，
+  //    是搬移比手动「复制+加入+删除」慢一大截的主因）。改用查重阶段已拿到的目录快照 + refMeta 快路径，
+  //    与手动删除/加入同口径（它们从不调 order IPC，所以快）。
+  const allNotes = (target && Array.isArray(target.allNotes)) ? target.allNotes : [];
   const dest = allNotes.find((n) => n && n.key === destKey);
   if (!dest) { showNoteMoveToast('找不到所选便利贴，无法搬移', true); return; }
-  // 本地确认过的内容优先；未缓存时复用刚取得的目录快照，避免再请求整份目录。
+  // 本地 refMeta 优先（即时权威）；缺 key 时退回快照；都不命中才让 fetchAuthoritativeNotes 发 order IPC 兜底。
   const destNotesRaw = await fetchAuthoritativeNotes(destKey, allNotes);
   const curNotes = await fetchAuthoritativeNotes(selfUid, allNotes);
   if (destNotesRaw == null || curNotes == null) {
@@ -3720,6 +3735,10 @@ async function noteFindSameMove() {
   }
   hideNoteFindSame();
   showNoteMoveToast(msg, !ok);
+  // ⏸ 2026-12-19：搬移成功后**不主动刷新画面**（用户要求先观察不刷新的基线行为）。
+  //    翻页模式下落盘链的 tlPushStickyRefreshes(true) 只发 sync、清单未变不重绘；
+  //    查重确认 catalogOnly=true 也只收敛目录、主窗跳过 refresh —— 两条都不重绘画面，保持现状。
+  //    如需恢复自动刷新：在 showNoteMoveToast 之后调用一次不带 catalogOnly 的 awaitStickyNotesSync()。
 }
 
 // 🆕 菜单项「删除此小事件」：删前 confirm（含内容预览），确认后从当前便利贴移除该行并落盘，

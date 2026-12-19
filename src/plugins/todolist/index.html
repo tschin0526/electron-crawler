@@ -8764,9 +8764,12 @@
           }
           if (ref) {
             refreshTargetLabel = '「' + String(ref.title || '未命名') + '」';
-            window.electronAPI.send('sticky-note-refresh', Object.assign({}, ref, { key, idx }));
+            // 🆕 2026-12-19：catalogOnly（搬移查重确认）只更新目录，不重绘当前便利贴画面——
+            //    这次 refresh 携带的 html 是搬移前的旧内容，会与搬移后新 refresh 竞态、把画面回退成旧内容。
+            //    上方 8746 的整份 sync 照常发出，目录照常收敛。
+            if (!payload.catalogOnly) window.electronAPI.send('sticky-note-refresh', Object.assign({}, ref, { key, idx }));
           }
-        } else {
+        } else if (!payload.catalogOnly) {
           refs.forEach(r => window.electronAPI.send('sticky-note-refresh', r));
         }
         await complete({
@@ -8789,6 +8792,51 @@
     if (window.electronAPI && typeof window.electronAPI.onStickyRefreshRequest === 'function') {
       window.electronAPI.onStickyRefreshRequest(function (p) { tlOnStickyRefreshRequest(p); });
     }
+    // 🆕 2026-12-19 方案A+：便利贴回写跳过了同步重绘，补绘走「双触发 + 统一收口」。
+    //    背景：120ms 定时补绘会占住主窗主线程 6s、撞上第二次落盘（落盘② 3s→6.6s）；
+    //          纯「等用户碰主窗」又时刷新时不刷新（用户没碰就一直旧）。
+    //    解法：回包后置脏标记 + 重置 2.5s debounce timer（每次回包都重置 → 最后一次之后才到点，
+    //          此时搬移已彻底结束，补绘不撞车）；同时挂一次性 pointerdown/keydown 监听，
+    //          用户提前碰主窗就立即补绘。两条路径都收口到 tlDoStickyRerender，先到者赢、互斥。
+    //    复用同口径：一次性 document 捕获监听（对照 calendar-editor.js 的 hide 监听）+ tlRerenderCalendarView。
+    //    ⚠️ 交互路径 setTimeout(0) 排在事件默认行为之后，避免 innerHTML 重建换掉用户正点的节点
+    //       （同「列表内控件 stopPropagation」坑）。
+    const TL_STICKY_RERENDER_DELAY = 2500;
+    let tlStickyRerenderPending = false;
+    let tlStickyRerenderBound = false;
+    let tlStickyRerenderTimer = null;
+    let tlStickyOnInteract = null;
+    function tlDoStickyRerender() {
+      if (!tlStickyRerenderPending) return;
+      tlStickyRerenderPending = false;
+      if (tlStickyRerenderTimer) { clearTimeout(tlStickyRerenderTimer); tlStickyRerenderTimer = null; }
+      if (tlStickyOnInteract) {
+        document.removeEventListener('pointerdown', tlStickyOnInteract, true);
+        document.removeEventListener('keydown', tlStickyOnInteract, true);
+        tlStickyOnInteract = null;
+      }
+      tlStickyRerenderBound = false;
+      if (typeof calEventsView !== 'undefined' && calEventsView &&
+          typeof tlRerenderCalendarView === 'function') {
+        try { tlRerenderCalendarView(); } catch (e) { console.error('[TodoList] 便利贴回写补绘失败:', e); }
+      }
+    }
+    function tlScheduleStickyRerender() {
+      tlStickyRerenderPending = true;
+      // debounce：每次回包都重置，最后一次回包后 2.5s 才补绘 → 搬移已结束，不撞第二次落盘
+      if (tlStickyRerenderTimer) clearTimeout(tlStickyRerenderTimer);
+      tlStickyRerenderTimer = setTimeout(tlDoStickyRerender, TL_STICKY_RERENDER_DELAY);
+      // 用户提前碰主窗 → 立即补绘（清掉兜底 timer）；已挂钩则不重复挂
+      if (tlStickyRerenderBound) return;
+      tlStickyRerenderBound = true;
+      tlStickyOnInteract = () => {
+        if (!tlStickyRerenderPending) return;
+        setTimeout(tlDoStickyRerender, 0);
+      };
+      document.addEventListener('pointerdown', tlStickyOnInteract, true);
+      document.addEventListener('keydown', tlStickyOnInteract, true);
+    }
+
     // 🆕 便利贴「编辑模式」回写：定位行程、更新编辑缓冲并通过 Calendar 既有保存流程写回 calendar.md
     async function tlOnStickyEdit(payload) {
       if (!payload || typeof payload.key !== 'string') return;
@@ -8833,16 +8881,24 @@
         if (!ev) throw new Error('找不到该行程（内容可能已被修改）');
 
         ev.notes = (payload.notes != null) ? String(payload.notes) : '';
-        tlApplyEventsToBuffer();
+        // 🆕 2026-12-19 方案A：便利贴回写时主窗在后台，跳过同步 DOM 重绘（实测 ~6s），
+        //    仅保留序列化写回缓冲这一步供 saveTask 落盘。补绘由 tlScheduleStickyRerender 置脏标记，
+        //    等用户下次碰主窗时才做（不在搬移期间占用主线程）。
+        tlApplyEventsToBuffer({ skipRender: true });
         if (typeof saveTask !== 'function') throw new Error('Calendar 保存功能不可用');
         const saved = await saveTask(false, true, true);
         if (!saved) throw new Error('Calendar 未确认保存完成');
-        // 🆕 主档保存后自己推 sticky 刷新 — 与 include 档（tlSaveIncludedEventNotes）对称。
-        //    主进程收到 sticky-note-sync 后会自动给所有已开便利贴窗发 sticky-note-refresh，
-        //    所以便利贴窗不需要再额外发 refresh-request 走整条多余链（省 300-800ms）。
-        if (typeof tlPushStickyRefreshes === 'function') tlPushStickyRefreshes(true);
+        // 🆕 2026-12-19：主档保存后推**单贴 refresh** — 与 include 档（calendar-editor.js:875）同口径。
+        //    ⛔ 不可再传 force=true：force 分支只发 sticky-note-sync（calendar-editor.js:2810-2815），
+        //       而 flip 模式的 sync 不会转成 refresh（windows.js:1791-1794 只更新清单；
+        //       发 refresh 的 1799 行只在 split 分支）→ 便利贴画面停在旧内容。
+        //       不带 force 时集合没变会走 2817 的 refs.forEach → 发 sticky-note-refresh → 画面刷新。
+        //       集合真变了（新增/删除便利贴）仍由 2810 第二条件 setSig!==prevSig 兜住整份 sync，不漏建窗。
+        if (typeof tlPushStickyRefreshes === 'function') tlPushStickyRefreshes();
         if (typeof showToast === 'function') showToast('便利贴内容已保存到 Calendar', 'success');
         await reply({ success: true });
+        // 🆕 回包后只置脏标记（不重绘、不阻塞）；用户下次碰主窗时补绘一次，主窗不在行程视图则跳过。
+        tlScheduleStickyRerender();
       } catch (error) {
         console.error('[TodoList] 便利贴内容保存失败:', error);
         if (typeof showToast === 'function') showToast('便利贴保存失败：' + (error.message || error), 'danger');

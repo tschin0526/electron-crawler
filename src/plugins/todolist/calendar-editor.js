@@ -13988,7 +13988,7 @@
       if (!kept.length) return newMd;
       return String(newMd).replace(/\s*$/, '') + '\n\n' + kept.join('\n\n') + '\n';
     }
-    function tlApplyEventsToBuffer() {
+    function tlApplyEventsToBuffer(opts) {
       const ta = document.getElementById('taskText');
       // ⚠️ 从当前缓冲重新解析 holiday / diary，避免保存事件时把用户手写的 ## HOLIDAY / ## DIARY 整体覆盖掉（事件序列化器会重画整份文件）
       const holidays = tlParseHolidays(ta.value);
@@ -13997,6 +13997,11 @@
       tlCalDiaries = [];
       // 📎 重画后保留 ## TAGS / ## INCLUDE（避免父阶标签、Include 勾选被清掉）
       ta.value = tlPreserveMetaBlocks(ta.value, tlCalendarToMarkdown(tlCalEvents.filter((e) => !e.ro), holidays, diaries));
+      // 🆕 2026-12-19 方案A：便利贴编辑回写走 saveTask 时，主窗在后台、用户看不到重绘。
+      //    skipRender 时只保留「序列化写回缓冲」这一步（saveTask 落盘的数据源），
+      //    跳过 4 项后台 DOM / 广播操作，避免每次回写都同步重建整张事件列表（实测 ~6s）。
+      //    补绘由调用方在回包后统一调度（tlScheduleStickyRerender），两次落盘合并一次。
+      if (opts && opts.skipRender) return;
       if (typeof autoGrowTextarea === 'function') autoGrowTextarea(ta);
       if (typeof markCurrentTabDirty === 'function') markCurrentTabDirty();
       tlRenderEventsContent();
