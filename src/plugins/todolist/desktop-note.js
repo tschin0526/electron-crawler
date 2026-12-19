@@ -3167,11 +3167,16 @@ function awaitStickyNotesSync(timeoutMs) {
 // 🆕 抽出「重复比对」为共用逻辑：检查某子事件（checkbox 文本）是否在其它便利贴出现相同内容。
 //    返回 { allNotes, matches }：matches＝其它含相同 checkbox 文本的便利贴列表（带命中行号，1-based）。
 //    两处复用：①「找出相同的项目」；②「搬移项目」前置查重（命中即阻断搬移，避免产生重复资料）。
-async function noteFindSameComputeMatches(target) {
+//    opts.skipSync（2026-12-19）：搬移查重传 true 跳过整份 refresh 等待——搬移落盘前 noteFindSameMove
+//      还会现拉 sticky-note-order + fetchAuthoritativeNotes 拿权威原文，前置这趟整份刷新纯属多余等待
+//      （主窗要重读整份 calendar.md + 重算全部事件 + 广播所有便利贴窗，实测 300~3000ms）。
+//      「找出相同的项目」不传 → 仍等收敛，保持原有语义不变。
+async function noteFindSameComputeMatches(target, opts) {
   const curUid = target.uid;
   const curText = target.text;
   // 🆕 先等目录收敛再比对，避免拿快照把已删除的项目报成「仍存在」
-  await awaitStickyNotesSync();
+  //    ⛔ 搬移前置查重跳过：下方 sticky-note-order 本就是现拉快照，非陈旧 refMeta。
+  if (!(opts && opts.skipSync)) await awaitStickyNotesSync();
   let result = null;
   try { result = await ipcRenderer.invoke('sticky-note-order'); } catch (err) { result = null; }
   const allNotes = (result && Array.isArray(result.notes)) ? result.notes : [];
@@ -3372,7 +3377,8 @@ async function noteFindSameMoveCheck(target) {
   const isBlock = !!(target.block && Number.isInteger(target.end));
   const what = isBlock ? '小事件群' : '子事件';
   const desc = isBlock ? noteClipText(target.text) : (target.text || '');
-  const { allNotes, matches } = await noteFindSameComputeMatches(target);
+  // 🆕 skipSync：搬移前置查重不等整份 refresh（落盘前 noteFindSameMove 会现拉权威原文），省 300~3000ms
+  const { allNotes, matches } = await noteFindSameComputeMatches(target, { skipSync: true });
   if (matches.length) {
     // 有相同：阻断搬移，提示使用者先处理重复项（列出命中位置，便于核对）
     const where = matches.map((m) => {
@@ -3775,12 +3781,10 @@ async function noteFindSameCopy(t) {
 function stickyBlockTypeName(type) {
   return ({ code: '代码块', table: '表格', heading: '标题', hr: '分隔线', quote: '引用', list: '列表', para: '段落', gp: '分组' })[type] || '区块';
 }
-// 🆕 右键 区块编辑小圆点（.md-unit-edit）→ 区块级菜单「切换／编辑／复制／删除」，
-//   🆕 例外：语义上「就是一个小事件」的区块额外开放「📤 搬移项目」，与 checkbox 子事件共用搬移管线：
-//      ① type=gp 的「{gp} 小事件群」＝连续同组行整合成一颗编辑圆点；
-//      ② 整行只有一个 [[…]] 标示的单元（闹铃／提醒／收藏／术语／日期标记），渲染时带 data-mk="1"。
-//      其余纯散文区块（段落/表格/代码/标题…）仍不给。
-//      旧注释「区块不是小事件，无搬移语义」在 {gp} 分组体系上线后已不成立（2026-11-06 使用者回报）。
+// 🆕 右键 区块编辑小圆点（.md-unit-edit）→ 区块级菜单「切换／编辑／复制／搬移／删除」，
+//   🆕 2026-12-19：「📤 搬移项目」对所有实体区块开放——搬移＝把 [start..end] 原文搬到目标贴，
+//      与内容类型无关（macro／列表／段落／表格／代码／{gp}／标示一视同仁）；仅只读投影贴不显示。
+//      搬移与「复制区块内容」共用同一套取原文逻辑：fetchAuthoritativeNotes → lines.slice(start, end+1)。
 let noteBlockMenuTarget = null;   // { uid, start, end, type, mk, dot }
 function noteBlockMenuOpen(e) {
   const dot = e.target.closest && e.target.closest('.md-unit-edit');
@@ -3806,13 +3810,12 @@ function noteBlockMenuOpen(e) {
     lineInfo.textContent = 'ℹ️ 原文第 ' + (start + 1) + (end > start ? ('–' + (end + 1)) : '') +
       ' 行（备注正文，从 1 开始）';
   }
-  // 🆕 可搬移的区块＝{gp} 小事件群 + 整行 [[…]] 标示；投影贴只读也一并收起。
-  //    靠 .nami[hidden]{display:none !important} 才真的隐藏（hidden 属性单用会被 .nami{display:block} 压过）。
+  // 🆕 2026-12-19：任何区块都可搬移——搬移＝把 [start..end] 原文搬到目标贴，与内容类型无关；
+  //    只排除只读投影贴（无原文可写回）。靠 .nami[hidden]{display:none !important} 才真的隐藏。
   menu.querySelectorAll('.nami').forEach((item) => {
     const act = item.getAttribute('data-act');
-    // 🆕 2026-11-10：「搬移项目」与「🎨 设定围栏颜色」都只对可编辑的 {gp} 小事件群开放
-    // 🆕 2026-11-11：搬移再放开「整行标示」单元（它是项目，不是散文）；颜色动画仍只属 {gp}
-    if (act === 'move') item.hidden = ((type !== 'gp' && !isMk) || isViewKey(uid));
+    // 🆕 搬移对所有实体区块开放（macro／列表／段落／{gp}／标示一视同仁）；颜色动画仍只属 {gp}
+    if (act === 'move') item.hidden = isViewKey(uid);
     else if (act === 'color' || act === 'name') item.hidden = (type !== 'gp' || isViewKey(uid));
   });
   menu.classList.add('open');
@@ -4264,26 +4267,24 @@ function noteGcClear() {
 //    ⚠️ target.block＝true + end 让 noteFindSameMove 走「整段」分支（复制整段＋删整段）；
 //       text 是整块原文（多行），noteFindSameComputeMatches 的「整块比对」分支会据此做前置查重。
 async function noteBlockMove(t) {
-  // 硬守卫：搬移会删除整段，只放行 {gp} 小事件群与「整行标示」单元（菜单显隐之外再加一道）
-  if (!t || (t.type !== 'gp' && !t.mk)) { showNoteMoveToast('只有 {gp} 小事件群或整行标示（[[…]]）可以搬移', true); return; }
+  if (!t) return;
   if (isViewKey(t.uid)) { showNoteMoveToast('预览便利贴（🔔 提醒／自订 VIEW 贴）是自动汇总的投影，请到来源行程里搬移', true); return; }
-  // 身份分开：{gp} 走「整段搬、段间补空行」；单行标示走「子事件」口径（一次搬一行、不补空行）
-  const isGroup = t.type === 'gp';
-  const what = isGroup ? '小事件群' : '小事件';
+  // 搬移＝把 [start..end] 这段原文搬到目标贴，与内容类型无关（macro／列表／段落／{gp}／标示一视同仁）。
+  //   与 noteBlockCopy 同一套取原文逻辑：fetchAuthoritativeNotes → lines.slice(start, end+1)。
+  //   一律走整段分支（block=true）：单行 end===line 时 count=1，等同单行搬；多行区块才不会漏搬。
   const notes = await fetchAuthoritativeNotes(t.uid);
   if (notes == null) { showNoteMoveToast('无法读取该便利贴的最新内容，已取消搬移', true); return; }
   const lines = String(notes).split('\n');
   if (t.start < 0 || t.end >= lines.length || t.end < t.start) {
-    showNoteMoveToast(what + '内容已变化，请刷新便利贴后重试', true); return;
+    showNoteMoveToast('区块内容已变化，请刷新便利贴后重试', true); return;
   }
   const text = lines.slice(t.start, t.end + 1).join('\n');
-  if (!text.trim()) { showNoteMoveToast('该' + what + '没有内容，无法搬移', true); return; }
-  // 与 noteFindSameTarget 同形，多了 block/end；uid＝srcUid＝这张便利贴，view=false 表示可写
+  if (!text.trim()) { showNoteMoveToast('该区块没有内容，无法搬移', true); return; }
+  // 与 noteFindSameTarget 同形，多了 block/end 走「整段搬」；uid＝srcUid＝这张便利贴，view=false 表示可写
   const target = {
     uid: t.uid, srcUid: t.uid, srcTitle: '', view: false,
-    line: t.start, text: text
+    line: t.start, end: t.end, text: text, block: true
   };
-  if (isGroup) { target.end = t.end; target.block = true; }
   await noteFindSameMoveCheck(target);
 }
 
