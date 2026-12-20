@@ -1003,7 +1003,23 @@
 // v428（2026-12-11）：whereuse NAME/TERM/TEXT 读取改为「引号后接属性或 } 才收尾」，
 //       不再把 showCount/emoji/Caption 等尾参数吞进查询词造成当前指令重复。资源戳同步刷新。
 //       APP_VERSION/manifest 1.10.239→1.10.240。
-const CACHE_NAME = 'md-editor-lite-v428';
+// v429（2026-12-20）：手机 LITE 补齐 {macro} 宏调用——宏定义库扫描、就地展开（Caption 不覆写内层）、
+//       gpMacroNote 徽标 + 点击跳宏定义并支持返回 + 错误框；与桌面 tl* 宏族同口径。
+//       calendar-editor.js / style.css / index.html 改，bump + 刷新主资源 ?v 戳让手机重拉；
+//       APP_VERSION/manifest 1.10.240→1.10.241。marker-quick-insert-main.js 未改，其 ?v 戳不动。
+// v430（2026-12-20）：三下 Shift 选区反查的 Caption 回填不再被 emoji 字段白名单挡住；
+//       {macro} 也能带出原文 Caption。仅共享插字引擎 marker-quick-insert-main.js 改，
+//       其 ?v 戳刷为 macro-caption-20261220；APP_VERSION/manifest 1.10.241→1.10.242。
+// v431（2026-12-20）：嵌套宏展开时最外层调用的 Caption/来源优先，
+//       不再被宏体里内层宏的 gpMacroNote 覆盖（calendar-editor.js 改，两端同口径）。
+//       APP_VERSION/manifest 1.10.242→1.10.243。
+// v432（2026-12-20）：宏调用徽标加上宏名称——宏调用：<别名>(<Caption>)，
+//       alias 从 gpMacroFrom 剥出并在输出 HTML 前 escape（calendar-editor.js 两端同口径）。
+//       APP_VERSION/manifest 1.10.243→1.10.244。
+// v433（2026-12-20）：嵌套宏定位修正——徽标名字是最外层宏，gpLoc* 也要跟着换，
+//       不再跳到宏体里内层宏的定义（calendar-editor.js 两端同口径）。
+//       APP_VERSION/manifest 1.10.244→1.10.245。
+const CACHE_NAME = 'md-editor-lite-v433';
 const ASSETS = [
   './',
   './index.html',
@@ -1013,12 +1029,12 @@ const ASSETS = [
   './app.js',
   './md-renderer.js',
   './md-table-grid.js',
-  './calendar-editor.js?v=gp-whereuse-params-20261211',
-  '/vsr.js?v=gp-whereuse-params-20261211',
+  './calendar-editor.js?v=lite-macro-loc-fix-20261220',
+  '/vsr.js?v=lite-macro-20261220',
   './marker-quick-insert-lite.js',
   './sticky-settings.js',
   './sticky-notes.js',
-  '/marker-quick-insert-main.js?v=gp-whereuse-params-20261211',
+  '/marker-quick-insert-main.js?v=macro-caption-20261220',
   './manifest.json',
   './icon.svg',
   './icon-180.png',

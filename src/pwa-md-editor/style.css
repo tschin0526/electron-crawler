@@ -804,6 +804,12 @@ body {
 .gp-include-box > .gp-include-label { display: inline-flex; align-items: center; gap: .35em; padding: 0 .45em; margin-left: -.15em; font-size: .85em; line-height: 1.2; color: var(--ev-muted, #888); font-weight: 600; }
 /* include 徽标常显（与 showLabel 无关）：TERM 📖 书 / NAME 🏷️ 标签牌。裸徽标、无底色按钮框。 */
 .gp-include-badge { display: inline-flex; align-items: center; font-size: .95em; line-height: 1; }
+/* 🆕 2026-12-20：{macro} 结果徽标（与桌面 index.html / desktop-note.html 同口径）。
+   fieldset 里的 legend 会把绝对定位顶边往下推 → top:-.95em 补位移，transform 再让胶囊中心骑在框线上；
+   ⛔ 不在 background 简写里塞 var()（Chromium 不认），颜色全部拆开写独立属性 + hex 兜底。 */
+.gp-macro-result-badge { position: absolute; right: -.55em; top: -.95em; transform: translateY(-50%); z-index: 8; display: inline-flex; align-items: center; padding: .22em .55em; border: 1px solid var(--gp-border, var(--gp-fg, var(--ev-border, #888))); border-radius: 999px; background: var(--gp-bg, var(--ev-card, #fff)); color: var(--gp-fg, var(--ev-text, #333)); font-size: .72em; line-height: 1.1; white-space: nowrap; box-shadow: 0 2px 6px rgba(0,0,0,.25); }
+/* 宏徽标用专属 gp-macro-jump 跳宏定义（⛔不混进 gp-locate-go 的 box 序扫描）：保持徽标自身尺寸/圆角 */
+.gp-macro-result-badge.gp-macro-jump { margin: 0; padding: .22em .55em; font-size: .72em; border-radius: 999px; cursor: pointer; }
 .gp-include-box > .gp-include-directive { margin: 0 0 .4em; padding: .15em .45em; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .82em; line-height: 1.35; color: var(--ev-muted, #888); white-space: pre-wrap; word-break: break-word; background: rgba(127,127,127,.08); border-radius: 4px; }
 .gp-include-box > .gp-exec-directive { margin: 0 0 .4em; padding: .15em .45em; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .82em; line-height: 1.35; color: var(--gp-fg, inherit); white-space: pre-wrap; word-break: break-word; background: transparent; border-left: 2px solid var(--gp-border, currentColor); border-radius: 4px; }
 .gp-exec-directive-label { opacity: .7; margin-right: .35em; }
@@ -850,7 +856,7 @@ body {
 .gp-whereuse-hit { padding: 0 .15em; border-radius: .2em; background: var(--gp-fg, var(--note-fg, var(--cal-sticky-fg, var(--ev-text, #333)))); color: var(--gp-bg, var(--note-bg, var(--cal-sticky-bg, var(--ev-card, #fff)))); }
 .gp-whereuse-go { flex: 0 0 auto; margin-left: auto; padding: .1em .55em; font-size: .8em; cursor: pointer; border: 1px solid var(--gp-border, currentColor); border-radius: .4em; background: var(--gp-bg, var(--ev-card, #fff)); color: inherit; }
 .gp-locate-go { display: inline-flex; align-items: center; margin: .1em .2em; padding: .1em .55em; font-size: .82em; cursor: pointer; border: 1px solid var(--gp-border, currentColor); border-radius: .4em; background: var(--gp-bg, var(--ev-card, #fff)); color: inherit; }
-.gp-locate-go:hover { filter: brightness(1.06); }
+.gp-locate-go:hover, .gp-macro-result-badge.gp-macro-jump:hover { filter: brightness(1.06); }
 .gp-name-list-empty { font-size: .85em; line-height: 1.4; color: var(--ev-muted, #888); }
 .gp-name-list-empty code { font-family: ui-monospace, Menlo, Consolas, monospace; }
 .gp-include-missing { font-size: .85em; line-height: 1.5; color: var(--ev-muted, #888); font-style: italic; }

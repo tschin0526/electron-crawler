@@ -4538,6 +4538,12 @@
         //   ⚠️ gpMacroNote 写入标记时已经过 tlEscapeHtml（见 tlExpandMacros），此处不可再转义，
         //      否则 &lt; 会变成 &amp;lt;，徽标上显示出实体字面量而不是文字。
         const macroCap = tlMacroReadAttr(directive, 'gpMacroNote');
+        // ★ 2026-12-20：徽标带上宏名称——从 gpMacroFrom="macro name=<别名>" 剥出，
+        //   alias 写入标记时是原文（未转义），这里输出 HTML 前必须 tlEscapeHtml。
+        const fromRaw = tlMacroReadAttr(directive, 'gpMacroFrom');
+        const fromMatch = String(fromRaw || '').match(/^macro\s+name\s*=\s*([\s\S]*)$/i);
+        const macroName = fromMatch ? String(fromMatch[1] || '').trim() : '';
+        const nameText = macroName ? tlEscapeHtml(macroName) : '';
         // 🆕 2026-12-19：徽标可点击跳到宏定义所在便利贴的定义行（复用既有 gp-locate-go 定位/返回链）。
         //    定位信息由展开时写入的 gpLocTitle/Date/Line/Uid 标记提供（含 include 档定义）。
         //    ⚠️ 与 gpMacroNote 同口径：tlExpandMacros 写入时已 tlEscapeHtml，这里读回后不可再转义，
@@ -4555,7 +4561,10 @@
             ' data-gp-locate-uid="' + locUid + '" role="button" tabindex="0"' +
             ' title="点击跳转到宏定义「' + locTitle + '」第 ' + (+locLine) + ' 行（可返回原位）"'
           : ' class="gp-macro-result-badge" title="此结果由宏调用生成；请修改宏调用或宏定义来调整"';
-        return '<span' + jumpAttrs + '>宏调用' + (macroCap ? '：' + macroCap : '') + '</span>';
+        let badgeText = '宏调用';
+        if (nameText) badgeText += '：' + nameText;
+        if (macroCap) badgeText += nameText ? '(' + macroCap + ')' : '：' + macroCap;
+        return '<span' + jumpAttrs + '>' + badgeText + '</span>';
       }
       return '<div class="gp-param-drawer">' +
         '<button type="button" class="gp-param-drawer-handle" title="属性调整" aria-label="属性调整"><span class="gp-drawer-badge" aria-hidden="true">\u2699</span></button>' +
@@ -5619,9 +5628,31 @@
             ' gpLocLine="' + loc.line + '" gpLocUid="' + tlEscapeHtml(loc.uid || '') + '"'
           : '';
         expanded = expanded.replace(/\{([^{}]*)\}/g, (tok, inner) => {
-          if (/\bgpMacroFrom\s*=/.test(inner)) return tok;
+          const body = inner.replace(/\s*\}\s*$/, '');
+          // ★ 2026-12-20：嵌套宏（macro-demo 宏体里又调用 list-fenced-term）时，
+          //   内层宏先展开已写下 gpMacroFrom/gpMacroNote/gpLoc*；旧版守卫直接 return，
+          //   导致最外层调用的 Caption 被内层覆盖。改「最外层调用优先」：
+          //   来源名、说明、定位都改成本次调用，否则徽标写 macro-demo 却跳到内层定义。
+          if (/\bgpMacroFrom\s*=/.test(inner)) {
+            let out = body;
+            out = out.replace(/\bgpMacroFrom\s*=\s*"[^"]*"/i, ' gpMacroFrom="macro name=' + alias + '"');
+            if (macroCaption) {
+              const note = ' gpMacroNote="' + tlEscapeHtml(macroCaption) + '"';
+              out = /\bgpMacroNote\s*=/.test(out)
+                ? out.replace(/\bgpMacroNote\s*=\s*"[^"]*"/i, note)
+                : out + note;
+            } else {
+              out = out.replace(/\s+gpMacroNote\s*=\s*"[^"]*"/i, '');
+            }
+            // 定位同步换成最外层宏自己的定义位置；外层无定位就清掉，避免误跳内层定义
+            ['gpLocTitle', 'gpLocDate', 'gpLocLine', 'gpLocUid'].forEach((k) => {
+              out = out.replace(new RegExp('\\s+' + k + '\\s*=\\s*"[^"]*"', 'i'), '');
+            });
+            out += locAttr;
+            return '{' + out + ' }';
+          }
           const capAttr = macroCaption ? ' gpMacroNote="' + tlEscapeHtml(macroCaption) + '"' : '';
-          return '{' + inner.replace(/\s*\}\s*$/, '') + ' gpMacroFrom="macro name=' + alias + '"' + capAttr + locAttr + ' }';
+          return '{' + body + ' gpMacroFrom="macro name=' + alias + '"' + capAttr + locAttr + ' }';
         });
         return expanded;
       });
@@ -10005,6 +10036,26 @@
       const located = tlManualFindLocatable(noteLines, requestedLine);
       let line = located.line;
       let lineText = tlPlainForMatch(noteLines[line]);
+      // ★ 2026-12-21：宏定义行（"别名" : "{macro ...}"）在渲染后没有独立行候选，
+      //   行序映射会停在上一行。额外带原文文本锚点给便利贴，命中不到时按文本精确找。
+      const rawDefLine = String(noteLines[line] == null ? '' : noteLines[line]);
+      // ★ 2026-12-21：与 tlCollectGpMacroTable（第 5530 行）的「宏定义行」解析完全同口径——
+      //   先去列表符号，再认「"别名" : "指令"」。⛔不再自创 macroDefHead 正则：
+      //   旧写法实测只提取到 "-"，经 tlPlainForMatch 去掉行首符号后锚点变成空串，
+      //   主窗文本校验与便利贴文本兜底同时失效 → 两端各自退回行序映射，落在不同错误行。
+      const defLineForAlias = rawDefLine.trim().replace(/^[-*+]\s+/, '').trim();
+      const defAliasMatch = defLineForAlias.match(/^(?:"([^"\n]+)"|'([^'\n]+)'|“([^”\n]+)”)\s*(?::|→|=>)\s*"(.*)"\s*$/);
+      let macroAlias = '';
+      if (defAliasMatch) {
+        for (let k = 1; k <= 3; k += 1) {
+          if (defAliasMatch[k] != null) { macroAlias = String(defAliasMatch[k]).trim(); break; }
+        }
+      }
+      const isMacroDefLine = !!macroAlias;
+      // ★ 宏定义行里的 `{macro ...}` 在渲染时会被展开成 `{list ...}`，整行原文无法与 DOM 文本匹配；
+      //   只取「"别名" :」这一段做锚点（保留原引号与箭头），展开前后都稳定且能区分不同宏定义。
+      const aliasPrefix = defLineForAlias.match(/^(?:"[^"\n]+"|'[^'\n]+'|“[^”\n]+”)\s*(?::|→|=>)/);
+      const macroDefAnchor = (isMacroDefLine && aliasPrefix) ? aliasPrefix[0].trim() : '';
       let effectiveLine = line;
       let effectiveText = lineText;
       // ★ 前方「本身就有段落」的行，供两种路径共用：可见卡直接试、不可见卡渲染后再试
@@ -10034,6 +10085,7 @@
         if (!api || typeof api.invoke !== 'function') return;
         const anchor = {
           kind: 'check', line: effectiveLine, text: effectiveText, focus: 'content',
+          macroDefText: macroDefAnchor,
           gpManualPrevLines: prevLines, gpManualLines: noteLines
         };
         const label = '主窗「' + title + '」·「' + effectiveText + '」';
@@ -10076,8 +10128,15 @@
           if (!txt) continue;
           // ★ 必须把原文行数组一起交给锚点解析器：花刮号指令行靠它反查结果框，
           //   缺了这份资料会退回「行号所在围栏」→ 闪整块围栏（实测返回点150闪成围栏145）。
-          const hit = tlLineAnchorInEvent(visibleCard, { line: i, gpManualLines: noteLines }) ||
-            tlFindContentByText(visibleCard, txt) || tlLineByOrder(visibleCard, noteLines, i);
+          let hit = tlLineAnchorInEvent(visibleCard, { line: i, gpManualLines: noteLines });
+          // ★ 宏定义行不能被行序映射的「上一行」结果冒充：文本对不上就改走精确文本锚点。
+          if (hit && isMacroDefLine && i === line) {
+            const want = tlManualLineCompact(macroDefAnchor);
+            const got = tlManualLineCompact(hit.textContent || '');
+            if (!want || got.indexOf(want) < 0) hit = null;
+          }
+          hit = hit || tlFindContentByText(visibleCard, isMacroDefLine ? macroDefAnchor : txt) ||
+            tlLineByOrder(visibleCard, noteLines, i);
           if (hit) { target = hit; effectiveLine = i; effectiveText = txt; break; }
         }
         if (!target) {

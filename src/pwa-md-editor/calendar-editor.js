@@ -1586,7 +1586,34 @@ function calDrawerStateSave(box, patch) {
   all[key] = Object.assign({}, all[key] || {}, patch);
   calDrawerStateWrite(all);
 }
-function calGpDrawerHtml(inner) {
+function calGpDrawerHtml(inner, directive) {
+  if (/\bgpMacroFrom\s*=/i.test(String(directive || ''))) {
+    // 🆕 2026-12-20：宏展开结果不显示 ⚙ 属性抽屉，改显示可点击的「宏调用」徽标（与桌面 tlGpDrawerHtml 同口径）。
+    //   ⚠️ gpMacroNote / gpLoc* 写入时已 escapeHtml，这里读回后⛔不再二次转义（否则 &lt; → &amp;lt;）。
+    const macroCap = calMacroReadAttr(directive, 'gpMacroNote');
+    // ★ 2026-12-20：与桌面 tlGpDrawerHtml 同口径——从 gpMacroFrom 剥出宏名称，
+    //   alias 写入标记时是原文（未转义），这里输出 HTML 前必须 escapeHtml。
+    const fromRaw = calMacroReadAttr(directive, 'gpMacroFrom');
+    const fromMatch = String(fromRaw || '').match(/^macro\s+name\s*=\s*([\s\S]*)$/i);
+    const macroName = fromMatch ? String(fromMatch[1] || '').trim() : '';
+    const nameText = macroName ? escapeHtml(macroName) : '';
+    const locTitle = calMacroReadAttr(directive, 'gpLocTitle');
+    const locDate = calMacroReadAttr(directive, 'gpLocDate');
+    const locLine = calMacroReadAttr(directive, 'gpLocLine');
+    const locUid = calMacroReadAttr(directive, 'gpLocUid');
+    const canJump = !!(locTitle && /^\d{4}-\d{2}-\d{2}$/.test(locDate) && Number.isInteger(+locLine) && +locLine > 0);
+    //   ⚠️ 用专属 gp-macro-jump 而非 gp-locate-go：避免被「按行号数 .gp-locate-go box 序」的扫描多算一个导致映射错位。
+    const jumpAttrs = canJump
+      ? ' class="gp-macro-result-badge gp-macro-jump" data-gp-locate-title="' + locTitle + '"' +
+        ' data-gp-locate-date="' + locDate + '" data-gp-locate-line="' + (+locLine) + '"' +
+        ' data-gp-locate-uid="' + locUid + '" role="button" tabindex="0"' +
+        ' title="点击跳转到宏定义「' + locTitle + '」第 ' + (+locLine) + ' 行（可返回原位）"'
+      : ' class="gp-macro-result-badge" title="此结果由宏调用生成；请修改宏调用或宏定义来调整"';
+    let badgeText = '宏调用';
+    if (nameText) badgeText += '：' + nameText;
+    if (macroCap) badgeText += nameText ? '(' + macroCap + ')' : '：' + macroCap;
+    return '<span' + jumpAttrs + '>' + badgeText + '</span>';
+  }
   return '<div class="gp-param-drawer">' +
     '<button type="button" class="gp-param-drawer-handle" title="属性调整" aria-label="属性调整"><span class="gp-drawer-badge" aria-hidden="true">\u2699</span></button>' +
     '<div class="gp-param-drawer-panel">' +
@@ -2555,12 +2582,18 @@ function calGpIncludeBoxHtml(raw, name, showLabel, directive, showDirective, fol
     calGpTempToggle('showDirective', '显示指令', !!showDirective, '临时切换 showDirective'),
     calGpTempToggle('folded', '折叠', !!folded, '临时切换 folded（与折叠箭头同步）')
   ]);
-  return '<fieldset class="gp-include-box" data-gp-include="' + escapeHtml(name) + '" data-gp-include-kind="' + incKind + '">' + legend + dirHtml + calGpDrawerHtml(paramBar) +
+  return '<fieldset class="gp-include-box" data-gp-include="' + escapeHtml(name) + '" data-gp-include-kind="' + incKind + '">' + legend + dirHtml + calGpDrawerHtml(paramBar, directive) +
     '<div class="gp-include-body">' + html + '</div></fieldset>';
 }
 // 包装整个 notes 渲染链：renderMarkdown 之前把 {include} token 换成占位符，渲染完成后再注入 box HTML（杜绝二次 render 拆散结构）。
 function calRenderWithIncludes(text, index, baseLine) {
-  const srcText = String(text == null ? '' : text);
+  const rawText = String(text == null ? '' : text);
+  // 🆕 2026-12-20：先就地展开 {macro}，再用展开后的文本判定/扫描各类指令——
+  //    宏体是完整花刮号源码，必须交回既有解析器二次解析才能与手写渲染一致。
+  const wantMacro = CAL_MACRO_RE_ANY.test(rawText);
+  if (wantMacro && !index) index = calCollectGpIncludeIndex();  // 宏体可能含 {include}，原文本未必有 → 补建索引
+  const macroExp = calExpandMacros(rawText, wantMacro ? calCollectGpMacroTable() : new Map());
+  const srcText = macroExp.text;
   const locateBaseLine = Number(baseLine) || 0;   // ★ v317：本块首行在整份 notes 里的 0-based 行号
   const hasList = CAL_LIST_RE_ANY.test(srcText);
   const hasPmenu = CAL_PMENU_RE_ANY.test(srcText);
@@ -2573,13 +2606,13 @@ function calRenderWithIncludes(text, index, baseLine) {
   const hasEnum = CAL_ENUM_RE_ANY.test(srcText);
   const hasMenu = calScanMenuTokens(srcText).length > 0;
   if (!hasList && !hasPmenu && !hasEnum && !hasMenu && !hasTermList && !hasWhereuse && !hasWhereuseName && !hasWhereuseText && !hasBreakdown && !hasLocate && !/\{include\s+(?:name|TERM)\s*=/i.test(srcText)) {
-    return renderMarkdown(calRenderNameRefs(
-      calRenderTermDefs(calRenderNoteMarkersLines(text), locateBaseLine), locateBaseLine));
+    return calMacroRestoreErrors(renderMarkdown(calRenderNameRefs(
+      calRenderTermDefs(calRenderNoteMarkersLines(prepared), locateBaseLine), locateBaseLine)), macroExp.errors);
   }
   // 占位符用普通 ASCII（真 renderer 会剥离 NUL 控制字符 → 裸露 GI0、注入失败）；%%TLINC_n_ZZ%% 已真引擎验证可原样穿过。
   let seq = 0;
   const ph = new Map();
-  let prepared = text;
+  let prepared = macroExp.text;
   // 🆕 {menu} 先展开，内层指令留作点选后的内容。
   if (hasMenu) {
     prepared = calExpandGpMenus(prepared, (parsed, items, directive, showDirective, folded, srcLine) => {
@@ -2677,10 +2710,14 @@ function calRenderWithIncludes(text, index, baseLine) {
     if (v.isWhereuse || v.isWhereuseName || v.isWhereuseText) whereuseHits[v.boxNo] = v.hits;
     html = html.split(tok).join(box);
   });
-  return html + calDrawerBodiesPayload(index) + calGpWhereusePayload(whereuseHits);
+  return calMacroRestoreErrors(html + calDrawerBodiesPayload(index) + calGpWhereusePayload(whereuseHits), macroExp.errors);
 }
 // 独立 task 行里的 {include}：占位符法在原文层展开、checkbox 行渲染后注入 box（task 分支不走 calRenderWithIncludes）。
 function calTaskLineWithIncludes(line, index, uid, i, canEdit, opts) {
+  // 🆕 2026-12-20：与整篇链同口径——先展开 {macro} 再扫描（task 分支不走 calRenderWithIncludes）。
+  if (CAL_MACRO_RE_ANY.test(String(line == null ? '' : line)) && !index) index = calCollectGpIncludeIndex();
+  const macroExp = calExpandMacros(line, CAL_MACRO_RE_ANY.test(String(line == null ? '' : line)) ? calCollectGpMacroTable() : new Map());
+  line = macroExp.text;
   const hasList = CAL_LIST_RE_ANY.test(String(line));
   const hasPmenu = CAL_PMENU_RE_ANY.test(String(line));
   const hasTermList = CAL_TERM_LIST_RE_ANY.test(String(line));
@@ -2691,7 +2728,7 @@ function calTaskLineWithIncludes(line, index, uid, i, canEdit, opts) {
   const hasEnum = CAL_ENUM_RE_ANY.test(String(line));
   const hasMenu = calScanMenuTokens(line).length > 0;
   if (!hasList && !hasPmenu && !hasEnum && !hasMenu && !hasTermList && !hasWhereuse && !hasWhereuseName && !hasBreakdown && !hasLocate && !/\{include\s/.test(String(line))) {
-    return calNoteCheckLineHtml(line, uid, i, canEdit, opts);
+    return calMacroRestoreErrors(calNoteCheckLineHtml(line, uid, i, canEdit, opts), macroExp.errors);
   }
   let seq = 0;
   const ph = new Map();
@@ -2781,7 +2818,7 @@ function calTaskLineWithIncludes(line, index, uid, i, canEdit, opts) {
     if (v.isWhereuse || v.isWhereuseName || v.isWhereuseText) whereuseHits[v.boxNo] = v.hits;
     html = html.split(tok).join(box);
   });
-  return html + calDrawerBodiesPayload(index) + calGpWhereusePayload(whereuseHits);
+  return calMacroRestoreErrors(html + calDrawerBodiesPayload(index) + calGpWhereusePayload(whereuseHits), macroExp.errors);
 }
 // ========== 🆕 2026-11-20：{list NAME} 列出「所有具名围栏」的名称清单（与桌面 tl 同口径） ==========
 //   · {gpJ|NAME="X"} 算具名；{gpJ} 无 NAME 不算。每个名称是可点击 .gp-name-ref 胶囊，复用现有跳转委托。
@@ -2937,7 +2974,7 @@ function calGpNameListBoxHtml(list, showCount, directive, folded, pattern, showD
   const srcAttr = (srcLine != null && /^\d+$/.test(String(srcLine)))
     ? ' data-gp-src-line="' + srcLine + '"' : '';
   return '<fieldset class="gp-include-box gp-name-list-box" data-gp-name-list="1"' + srcAttr +
-    ' data-gp-list-pattern="' + escapeHtml(pattern || '') + '">' + legend + dirHtml + calGpDrawerHtml(filterBar) + '<div class="gp-include-body">' + body + '</div></fieldset>';
+    ' data-gp-list-pattern="' + escapeHtml(pattern || '') + '">' + legend + dirHtml + calGpDrawerHtml(filterBar, directive) + '<div class="gp-include-body">' + body + '</div></fieldset>';
 }
 function calCollectGpScheduleList() {
   const counts = new Map(), positions = new Map(), rows = [];
@@ -2991,7 +3028,7 @@ function calGpScheduleListBoxHtml(rows, showCount, directive, folded, pattern, s
   const srcAttr = (srcLine != null && /^\d+$/.test(String(srcLine))) ? ' data-gp-src-line="' + srcLine + '"' : '';
   return '<fieldset class="gp-include-box gp-name-list-box gp-schedule-list-box" data-gp-name-list="1" data-gp-schedule-list="1" data-gp-list-head="' +
     calGpScheduleHeadWord(null, directive) + '"' + srcAttr + '>' +
-    legend + dirHtml + calGpDrawerHtml(filterBar) + '<div class="gp-include-body">' + body + '</div></fieldset>';
+    legend + dirHtml + calGpDrawerHtml(filterBar, directive) + '<div class="gp-include-body">' + body + '</div></fieldset>';
 }
 function calExpandGpLists(text, renderInsert, baseLine) {
   const src = String(text == null ? '' : text);
@@ -3124,7 +3161,7 @@ function calGpPmenuBoxHtml(items, directive, folded, pattern, kind, allArg, show
     (useTerm ? '术语内容选单' : '围栏内容选单') + ' <span class="gp-name-list-total">' + initCount + '</span></legend>';
   return '<fieldset class="gp-include-box gp-pmenu-box" data-gp-pmenu="1"' + (useTerm ? ' data-gp-pmenu-kind="TERM"' : '') +
     ' data-gp-pmenu-pattern="' + escapeHtml(pattern || '') + '" data-gp-pmenu-all="' + (all ? '1' : '0') + '">' + legend +
-    '<div class="gp-include-directive"' + (showDir ? '' : ' hidden') + '>' + escapeHtml(directive || '') + '</div>' + calGpExecDirectiveHtml(showDir) + calGpDrawerHtml(filterBar) +
+    '<div class="gp-include-directive"' + (showDir ? '' : ' hidden') + '>' + escapeHtml(directive || '') + '</div>' + calGpExecDirectiveHtml(showDir) + calGpDrawerHtml(filterBar, directive) +
     '<div class="gp-include-body">' + body + '</div></fieldset>';
 }
 function calExpandGpPmenus(text, renderInsert) {
@@ -3746,7 +3783,7 @@ function calGpEnumBoxHtml(parsed, items, directive, showDirective, folded, srcLi
   return '<fieldset class="gp-include-box gp-pmenu-box gp-enum-box" data-gp-enum="1" data-gp-enum-layout="' + escapeHtml(layout) +
     '" data-gp-enum-action="' + escapeHtml(action) + '" data-gp-enum-items="' + spec + '"' +
     (Number.isFinite(+srcLine) ? ' data-gp-src-line="' + (+srcLine) + '"' : '') + '>' + legend + dirHtml +
-    calGpDrawerHtml(filterBar) + '<div class="gp-include-body">' + calEnumBodyHtml(items, layout, action) + '</div></fieldset>';
+    calGpDrawerHtml(filterBar, directive) + '<div class="gp-include-body">' + calEnumBodyHtml(items, layout, action) + '</div></fieldset>';
 }
 function calGpEnumRerender(box, parsed) {
   if (!box) return;
@@ -4181,7 +4218,7 @@ function calGpTermListBoxHtml(list, showCount, directive, folded, pattern, showD
   return '<fieldset class="gp-include-box gp-name-list-box gp-term-list-box" data-gp-term-list="1"' +
     ' data-gp-list-pattern="' + escapeHtml(pattern || '') + '"' +
     (onlyFenced ? ' data-gp-only-fenced="1"' : '') + '>' + legend +
-    '<div class="gp-include-directive"' + (showDir ? '' : ' hidden') + '>' + escapeHtml(directive || '') + '</div>' + calGpExecDirectiveHtml(showDir) + calGpDrawerHtml(filterBar) +
+    '<div class="gp-include-directive"' + (showDir ? '' : ' hidden') + '>' + escapeHtml(directive || '') + '</div>' + calGpExecDirectiveHtml(showDir) + calGpDrawerHtml(filterBar, directive) +
     '<div class="gp-include-body">' + body + '</div></fieldset>';
 }
 function calExpandGpTermLists(text, renderInsert) {
@@ -4579,7 +4616,7 @@ function calGpBreakdownBoxHtml(tree, directive, showCount, folded, showDirective
   const dirHtml = '<div class="gp-include-directive"' + (showDir ? '' : ' hidden') + '>' + escapeHtml(directive || '') + '</div>' + calGpExecDirectiveHtml(showDir);
   return '<fieldset class="gp-include-box gp-name-list-box gp-breakdown-box" data-gp-breakdown="' + escapeHtml(t.term || '') + '"' +
     (Number.isFinite(+srcLine) ? ' data-gp-src-line="' + (+srcLine) + '"' : '') + '>' +
-    legend + dirHtml + calGpDrawerHtml(filterBar) + '<div class="gp-include-body">' + calBreakdownTreeHtml(t, showCount) + '</div></fieldset>';
+    legend + dirHtml + calGpDrawerHtml(filterBar, directive) + '<div class="gp-include-body">' + calBreakdownTreeHtml(t, showCount) + '</div></fieldset>';
 }
 function calGpBreakdownRerender(box, term) {
   if (!box) return;
@@ -4656,7 +4693,7 @@ function calGpWhereuseBoxHtml(term, hits, showCount, directive, folded, showDire
     ? ' data-gp-src-line="' + srcLine + '"' : '';
   return '<fieldset class="' + fieldsetClass + '" data-gp-whereuse="' + escapeHtml(term) + '" data-gp-whereuse-kind="' + k + '" data-gp-whereuse-box="' + (+boxNo || 0) + '"' + srcAttr + '>' +
     legend + '<div class="gp-include-directive"' + (showDir ? '' : ' hidden') + '>' + escapeHtml(directive || '') + '</div>' +
-    calGpExecDirectiveHtml(showDir) + calGpDrawerHtml(filterBar) + '<div class="gp-include-body">' + body + '</div></fieldset>';
+    calGpExecDirectiveHtml(showDir) + calGpDrawerHtml(filterBar, directive) + '<div class="gp-include-body">' + body + '</div></fieldset>';
 }
 function calGpWhereuseJson(obj) {
   return JSON.stringify(obj || {}).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
@@ -4921,6 +4958,201 @@ function calCollectGpIncludeIndex() {
     });
   });
   return map;
+}
+// ========== 🆕 2026-12-20：{macro name="別名"} 宏调用（与桌面 tl* 宏族同口径） ==========
+//   语义：NAME="花刮号-宏定义库" 围栏存「"别名" : "完整花刮号指令源码"」映射；
+//   {macro} 在渲染前就地展开成原始花刮号指令，再交回既有解析器 → 与手写渲染 100% 一致。
+//   ⚠️ 双轨制：写回原文始终是 {macro ...}；gpMacroFrom/gpMacroNote/gpLoc* 只活在渲染层，⛔不写回 .md。
+//   ⚠️ 调用方 Caption 是宏自身的说明（记 gpMacroNote 供徽标显示），⛔不覆写内层指令原本的 Caption。
+const CAL_MACRO_RE_ANY = /\{macro\s[^}]*\}/i;
+const CAL_MACRO_RE_ONE = /\{macro\s[^}]*\}/gi;
+// 连字符规范化：资料里的「‑」U+2011 与 ASCII "-" 视为同一库名/别名（与桌面 tlMacroNorm 同口径）。
+function calMacroNorm(s) {
+  return String(s == null ? '' : s)
+    .replace(/[\u2010\u2011\u2012\u2013\u2014\u2015\u2212\uFF0D]/g, '-')
+    .replace(/\s+/g, '').toLowerCase();
+}
+const CAL_MACRO_LIB_KEYS = [calMacroNorm('花刮号-宏定义库'), calMacroNorm('花刮号指令-宏定义库')];
+// 读花刮号属性：兼容 ASCII/中文/全角引号与裸值（与 calParseIncludeToken 同口径）。
+function calMacroReadAttr(token, key) {
+  const s = String(token == null ? '' : token);
+  const m = s.match(new RegExp('(?:^|\\s)' + key + '\\s*=\\s*(?:"([^"\\n]*)"|\'([^\'\\n]*)\'|“([^”\\n]*)”|‘([^’\\n]*)’|([^\\s}]+))', 'i'));
+  if (!m) return '';
+  for (let i = 1; i < m.length; i++) if (m[i] != null) return String(m[i]).trim();
+  return '';
+}
+// 扫 state.calEvents（已含 include 档事件，uid=ro-<i>-…）全部具名围栏，收集宏定义库别名映射。
+//   同名别名内容不同 → 记 variants 全部来源，展开时报冲突错而非静默择一；完全相同只累加次数。
+function calCollectGpMacroTable() {
+  const table = new Map();
+  const normDir = (s) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim().toLowerCase();
+  (state.calEvents || []).forEach((ev) => {
+    if (!ev || !ev.notes) return;
+    const evTitle = String((ev && ev.title) || '').replace(/<[^>]*>/g, '').trim() || '(未命名行程)';
+    const evDate = String((ev && ev.date) || '');
+    const lines = String(ev.notes).replace(/\r\n/g, '\n').split('\n');
+    const scan = (typeof calGpFenceScan === 'function') ? calGpFenceScan(lines) : { ranges: [] };
+    (scan.ranges || []).forEach((r) => {
+      if (CAL_MACRO_LIB_KEYS.indexOf(calMacroNorm(r.name)) < 0) return;
+      const body = lines.slice((+r.start || 0) + 1, +r.end || 0).join('\n');
+      body.split('\n').forEach((ln, lnIdx) => {
+        const line = String(ln == null ? '' : ln).trim().replace(/^[-*+]\s+/, '').trim();
+        const m = line.match(/^(?:"([^"\n]+)"|'([^'\n]+)'|“([^”\n]+)”)\s*(?::|→|=>)\s*"(.*)"\s*$/);
+        if (!m) return;
+        let alias = '';
+        for (let i = 1; i <= 3; i++) if (m[i] != null) { alias = String(m[i]).trim(); break; }
+        const directive = String(m[4] || '').trim();
+        if (!alias || !directive) return;
+        const key = calMacroNorm(alias);
+        // 定义行的 1-based 行号（与 calLocateByFields 的 line 同口径）＝围栏起始行(0-based)+1(body首行)+lnIdx+1
+        const defLine = (+r.start || 0) + 1 + lnIdx + 1;
+        const source = evTitle + (evDate ? ' · ' + evDate : '') + ' · 第' + defLine + '行';
+        const locate = { title: evTitle, date: evDate, line: defLine, uid: String((ev && ev.uid) || '') };
+        let entry = table.get(key);
+        if (!entry) {
+          entry = { alias: alias, directive: directive, variants: [{ directive: directive, sources: [source], count: 1, locate: locate }] };
+          table.set(key, entry);
+          return;
+        }
+        const nd = normDir(directive);
+        const same = (entry.variants || []).find((v) => normDir(v.directive) === nd);
+        if (same) {
+          same.count = (same.count || 1) + 1;
+          if ((same.sources || []).length < 3) same.sources.push(source);
+          if (!same.locate) same.locate = locate;
+        } else {
+          if (!entry.variants) entry.variants = [{ directive: entry.directive, sources: [], count: 1 }];
+          entry.variants.push({ directive: directive, sources: [source], count: 1, locate: locate });
+        }
+      });
+    });
+  });
+  return table;
+}
+// 调用方参数覆写：同名参数替换、新参数追加（调用方优先于宏定义内部参数）。
+function calMacroApplyOverrides(directive, overrides) {
+  let s = String(directive == null ? '' : directive).trim();
+  const keys = Object.keys(overrides || {});
+  if (!keys.length) return s;
+  keys.forEach((k) => {
+    const v = String(overrides[k]);
+    const re = new RegExp('(?:^|\\s)' + k + '\\s*=\\s*(?:"[^"\\n]*"|\'[^\'\\n]*\'|“[^”\\n]*”|‘[^’\\n]*’|[^\\s}]+)', 'i');
+    if (re.test(s)) s = s.replace(re, ' ' + k + '="' + v + '"');
+    else s = s.replace(/\s*\}\s*$/, ' ' + k + '="' + v + '" }');
+  });
+  return s;
+}
+// 就地展开：跳过代码围栏；展开链防递归；错误产占位符（渲染后还原成错误框）。
+function calExpandMacros(text, table) {
+  const src = String(text == null ? '' : text);
+  if (!src || !CAL_MACRO_RE_ANY.test(src)) return { text: src, errors: [] };
+  const errors = [];
+  const tableMap = table && typeof table.get === 'function' ? table : new Map();
+  const expand = (s, chain) => String(s).replace(CAL_MACRO_RE_ONE, (m) => {
+    const alias = calMacroReadAttr(m, 'name');
+    const key = calMacroNorm(alias);
+    if (!key) return m;
+    if (chain.has(key) || errors.some((e) => e.kind === 'recursion' && e.alias === alias)) {
+      errors.push({ token: m, alias: alias, kind: 'recursion' });
+      return '%%TLMACROERR' + (errors.length - 1) + '_ZZ%%';
+    }
+    const hit = tableMap.get(key);
+    if (!hit) {
+      errors.push({ token: m, alias: alias, kind: 'missing' });
+      return '%%TLMACROERR' + (errors.length - 1) + '_ZZ%%';
+    }
+    if ((hit.variants || []).length > 1) {
+      errors.push({ token: m, alias: alias, kind: 'conflict', variants: hit.variants });
+      return '%%TLMACROERR' + (errors.length - 1) + '_ZZ%%';
+    }
+    // name / Caption 都不进 overrides：name 是宏标识，Caption 是宏调用自身说明。
+    //   ⚠️ 用 GpCaption.read（/vsr.js 全局，引号感知），⛔不另写解析器。
+    const macroCaption = (typeof GpCaption !== 'undefined' && GpCaption.read)
+      ? GpCaption.read(m) : calMacroReadAttr(m, 'Caption');
+    const overrides = {};
+    const attrRe = /([A-Za-z_][\w-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s}]+))/g;
+    let a;
+    while ((a = attrRe.exec(m))) {
+      const k = a[1];
+      if (/^(name|Caption)$/i.test(k)) continue;
+      overrides[k] = String(a[2] != null ? a[2] : (a[3] != null ? a[3] : (a[4] != null ? a[4] : ''))).trim();
+    }
+    let expanded = calMacroApplyOverrides(hit.directive, overrides);
+    expanded = expand(expanded, new Set(chain).add(key));
+    // 来源标记：gpMacroNote 存宏调用 caption（经 escapeHtml）；gpLoc* 供徽标跳定义。
+    //   ⚠️ 属性名不得含 Caption/emoji 子串 —— GpCaption.read 无词边界会误读（桌面 gpMacroCaption 踩过）。
+    const defLoc = (hit.variants || []).find((v) => v && v.locate) || {};
+    const loc = defLoc.locate || null;
+    const locAttr = (loc && /^\d{4}-\d{2}-\d{2}$/.test(String(loc.date || '')) && Number.isInteger(loc.line) && loc.line > 0)
+      ? ' gpLocTitle="' + escapeHtml(loc.title || '') + '" gpLocDate="' + escapeHtml(loc.date) + '"' +
+        ' gpLocLine="' + loc.line + '" gpLocUid="' + escapeHtml(loc.uid || '') + '"'
+      : '';
+    expanded = expanded.replace(/\{([^{}]*)\}/g, (tok, inner) => {
+      const body = inner.replace(/\s*\}\s*$/, '');
+      // ★ 2026-12-20：与桌面 tlExpandMacros 同口径——嵌套宏时最外层调用优先。
+      //   内层宏先展开已写下 gpMacroFrom/gpMacroNote/gpLoc*；旧版守卫直接 return，
+      //   导致最外层调用的 Caption 被内层覆盖。来源名、说明、定位都改成本次调用，
+      //   否则徽标写 macro-demo 却跳到内层定义。
+      if (/\bgpMacroFrom\s*=/.test(inner)) {
+        let out = body;
+        out = out.replace(/\bgpMacroFrom\s*=\s*"[^"]*"/i, ' gpMacroFrom="macro name=' + alias + '"');
+        if (macroCaption) {
+          const note = ' gpMacroNote="' + escapeHtml(macroCaption) + '"';
+          out = /\bgpMacroNote\s*=/.test(out)
+            ? out.replace(/\bgpMacroNote\s*=\s*"[^"]*"/i, note)
+            : out + note;
+        } else {
+          out = out.replace(/\s+gpMacroNote\s*=\s*"[^"]*"/i, '');
+        }
+        // 定位同步换成最外层宏自己的定义位置；外层无定位就清掉，避免误跳内层定义
+        ['gpLocTitle', 'gpLocDate', 'gpLocLine', 'gpLocUid'].forEach((k) => {
+          out = out.replace(new RegExp('\\s+' + k + '\\s*=\\s*"[^"]*"', 'i'), '');
+        });
+        out += locAttr;
+        return '{' + out + ' }';
+      }
+      const capAttr = macroCaption ? ' gpMacroNote="' + escapeHtml(macroCaption) + '"' : '';
+      return '{' + body + ' gpMacroFrom="macro name=' + alias + '"' + capAttr + locAttr + ' }';
+    });
+    return expanded;
+  });
+  let inFence = false;
+  const out = src.split('\n').map((ln) => {
+    if (/^\s*(```|~~~)/.test(ln)) { inFence = !inFence; return ln; }
+    if (inFence) return ln;
+    return expand(ln, new Set());
+  }).join('\n');
+  return { text: out, errors: errors };
+}
+function calGpMacroErrorHtml(e) {
+  const kind = e && e.kind;
+  let msg = '宏别名「' + ((e && e.alias) || '') + '」未在宏定义库找到。';
+  if (kind === 'recursion') msg = '宏递归已中止：别名「' + (e.alias || '') + '」形成循环引用。';
+  if (kind === 'conflict') msg = '宏别名「' + (e.alias || '') + '」有 ' + ((e.variants || []).length) + ' 份内容不同的定义，已停止展开（避免用错版本）。请删除重复定义、只留一份。';
+  let detail = '';
+  if (kind === 'conflict') {
+    detail = (e.variants || []).map((v, i) => {
+      const srcs = (v.sources || []);
+      const srcTxt = srcs.join('；') + ((v.count || 1) > srcs.length ? '；及其他 ' + ((v.count || 1) - srcs.length) + ' 处' : '');
+      return '<div style="margin:.5em 0;padding:.5em .7em;border-left:3px solid #c0392b;background:rgba(192,57,43,.06)">' +
+        '<div style="font-weight:600">定义 ' + (i + 1) + '（共 ' + (v.count || 1) + ' 处相同内容）：</div>' +
+        '<div><code>' + escapeHtml(v.directive || '') + '</code></div>' +
+        '<div style="opacity:.8;font-size:.9em">位置：' + escapeHtml(srcTxt) + '</div></div>';
+    }).join('');
+  }
+  return '<fieldset class="gp-include-box gp-macro-error" data-gp-macro-error="' + escapeHtml((e && e.alias) || '') + '"' +
+    ' style="border-color:#c0392b;color:#c0392b">' +
+    '<legend class="gp-include-label"><span class="gp-include-badge">macro</span>' + (kind === 'conflict' ? '宏定义冲突' : '宏展开错误') + '</legend>' +
+    '<div class="gp-include-body"><div style="color:#c0392b;font-weight:600">' + escapeHtml(msg) + '</div>' +
+    detail +
+    '<div class="gp-include-directive">' + escapeHtml((e && e.token) || '') + '</div></div></fieldset>';
+}
+function calMacroRestoreErrors(html, errors) {
+  let out = String(html == null ? '' : html);
+  (errors || []).forEach((e, n) => {
+    out = out.split('%%TLMACROERR' + n + '_ZZ%%').join(calGpMacroErrorHtml(e));
+  });
+  return out;
 }
 // ── 從 block.fg / block.bg 生成 .md-unit.is-gp 的 inline style（2026-11-09，與桌面 tlGpInlineStyle 同口徑） ──
 function calGpInlineStyle(b) {
@@ -9550,14 +9782,17 @@ function calLocateByFields(fields, sourceEl, retried, opts) {
 if (typeof window !== 'undefined' && !window.__calLocateBound) {
   window.__calLocateBound = true;
   document.addEventListener('click', function (e) {
-    const go = e.target && e.target.closest && e.target.closest('.gp-locate-go[data-gp-locate-title]');
+    // 🆕 2026-12-20：宏定义徽标用专属 gp-macro-jump（不混进 gp-locate-go 的 box 序扫描），在此纳入同一委托。
+    const go = e.target && e.target.closest && e.target.closest('.gp-locate-go[data-gp-locate-title], .gp-macro-jump[data-gp-locate-title]');
     if (!go) return;
     e.preventDefault();
     e.stopPropagation();
     const fields = {
       title: String(go.getAttribute('data-gp-locate-title') || '').trim(),
       date: String(go.getAttribute('data-gp-locate-date') || '').trim(),
-      line: Number(go.getAttribute('data-gp-locate-line'))
+      line: Number(go.getAttribute('data-gp-locate-line')),
+      // 🆕 宏调用带 gpLocUid → 同名同日多份定义时精确落到那份（calLocateByFields 已认 fields.uid）。
+      uid: String(go.getAttribute('data-gp-locate-uid') || '').trim()
     };
     calGpHistoryRecord(fields);
     calReturnJumpWith(go, 'locate', () => calLocateByFields(fields, go));

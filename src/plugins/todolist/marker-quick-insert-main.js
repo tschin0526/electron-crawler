@@ -1072,14 +1072,22 @@ TL_MK_DEFS.forEach((def) => {
 const tlMkDetectFromSelectionBase = tlMkDetectFromSelection;
 tlMkDetectFromSelection = function (raw) {
   const hit = tlMkDetectFromSelectionBase(raw);
-  if (!hit || !hit.def || !hit.def.fields.some((f) => f.key === 'emoji')) return hit;
-  const short = tlMkEmojiRead(raw);
-  if (short) {
-    hit.preset = hit.preset || {};
-    hit.preset.emoji = short;
-    hit.preset.emojiOpen = tlMkEmojiOpenRead(raw) ? 'true' : 'false';
+  if (!hit || !hit.def) return hit;
+  // ★ 2026-12-20：emoji 与 Caption 是两条独立通道。
+  //   旧版拿「有 emoji 字段」当总开关，导致 {macro}（不在 TL_MK_EMOJI_IDS）读不到 Caption。
+  //   Caption 字段是第 1061 行统一加给所有指令的，必须按 caption 字段单独判定。
+  const hasEmoji = hit.def.fields.some((f) => f.key === 'emoji');
+  const hasCaption = hit.def.fields.some((f) => f.key === 'caption');
+  if (!hasEmoji && !hasCaption) return hit;
+  if (hasEmoji) {
+    const short = tlMkEmojiRead(raw);
+    if (short) {
+      hit.preset = hit.preset || {};
+      hit.preset.emoji = short;
+      hit.preset.emojiOpen = tlMkEmojiOpenRead(raw) ? 'true' : 'false';
+    }
   }
-  if (typeof GpCaption !== 'undefined' && GpCaption.read) {
+  if (hasCaption && typeof GpCaption !== 'undefined' && GpCaption.read) {
     const cap = GpCaption.read(raw);
     if (cap) { hit.preset = hit.preset || {}; hit.preset.caption = cap; }
   }

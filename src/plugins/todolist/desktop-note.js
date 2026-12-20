@@ -7607,6 +7607,16 @@ function noteFindUnitElement(unit) {
   //   顺序：输入行 → 向前回退候选行 → 文字 → 围栏 name。
   if (unit.focus === 'content') {
     const lineHit = noteManualLineUnit(body, unit.line, unit.gpManualLines);
+    // ★ 2026-12-21：宏定义行没有独立行候选，行序映射会停上一行。
+    //   主窗带来 macroDefText 时，先校验命中节点文本；对不上就按原文精确匹配。
+    if (lineHit && unit.macroDefText) {
+      const want = noteLineCompact(unit.macroDefText);
+      const got = noteLineCompact(lineHit.textContent || '');
+      if (!want || got.indexOf(want) < 0) {
+        const byText = noteFindContentByText(body, unit.macroDefText);
+        if (byText) return noteConcreteLineEl(byText);
+      }
+    }
     if (lineHit) return lineHit;
     if (Array.isArray(unit.gpManualPrevLines) && !unit.__gpPrevProbe) {
       for (let i = 0; i < unit.gpManualPrevLines.length; i += 1) {
@@ -11351,14 +11361,22 @@ NOTE_MARKER_DEFS.forEach((def) => {
 const noteMarkerDetectFromSelectionBase = noteMarkerDetectFromSelection;
 noteMarkerDetectFromSelection = function (raw) {
   const hit = noteMarkerDetectFromSelectionBase(raw);
-  if (!hit || !hit.def || !hit.def.fields.some((f) => f.key === 'emoji')) return hit;
-  const short = noteMarkerEmojiRead(raw);
-  if (short) {
-    hit.preset = hit.preset || {};
-    hit.preset.emoji = short;
-    hit.preset.emojiOpen = noteMarkerEmojiOpenRead(raw) ? 'true' : 'false';
+  if (!hit || !hit.def) return hit;
+  // ★ 2026-12-20：与 marker-quick-insert-main.js 的 tlMkDetectFromSelection 同口径。
+  //   emoji 与 Caption 是两条独立通道；旧版拿「有 emoji 字段」当总开关，
+  //   导致便利贴里的 {macro}（不在 emoji 白名单）读不到原文 Caption。
+  const hasEmoji = hit.def.fields.some((f) => f.key === 'emoji');
+  const hasCaption = hit.def.fields.some((f) => f.key === 'caption');
+  if (!hasEmoji && !hasCaption) return hit;
+  if (hasEmoji) {
+    const short = noteMarkerEmojiRead(raw);
+    if (short) {
+      hit.preset = hit.preset || {};
+      hit.preset.emoji = short;
+      hit.preset.emojiOpen = noteMarkerEmojiOpenRead(raw) ? 'true' : 'false';
+    }
   }
-  if (typeof GpCaption !== 'undefined' && GpCaption.read) {
+  if (hasCaption && typeof GpCaption !== 'undefined' && GpCaption.read) {
     const cap = GpCaption.read(raw);
     if (cap) { hit.preset = hit.preset || {}; hit.preset.caption = cap; }
   }
