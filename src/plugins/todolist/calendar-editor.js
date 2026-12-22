@@ -4493,6 +4493,8 @@
         return String(s).split('\n').map((line) => {
           if (/^\s*(```|~~~)/.test(line)) { inFence = !inFence; return line; }
           if (inFence || !RE_ANY.test(line)) return line;
+          // ★ 2026-12-23：宏定义行里的 {include …} 只作文本展示（含宏调用/include 展开出来的库正文）。
+          if (tlIsMacroDefLine(line)) return line;
           return line.replace(RE_ONE, function (m) {
             const p = tlParseIncludeToken(m);
             const nm = p.name;
@@ -4501,7 +4503,7 @@
             if (p.kind === 'picture') return render('', nm, p.showLabel, m, p.showDirective, p.kind, p.folded);
             const key = p.lookupKey;                        // name= → 裸小写；TERM= → 'term:' 前缀
             if (chain.has(key)) return '';                  // 环：吞掉标记，不再展开
-            const contents = index.get(key);
+            const contents = index && typeof index.get === 'function' ? index.get(key) : null;
             // 找不到：仍走结果框，正文区显示找不到资料（⛔不能再退回裸指令文字）
             if (!contents || !contents.length) return render('', nm, p.showLabel, m, p.showDirective, p.kind, p.folded, true);
             return contents.map((raw) => {
@@ -5140,7 +5142,7 @@
       const bodies = {};
       if (index && typeof index.forEach === 'function') {
         index.forEach((v, k) => {
-          if (Array.isArray(v)) bodies[k] = v.map((raw) => tlGpIncludeTextBodyHtml(raw)).join('');
+          if (Array.isArray(v)) bodies[k] = v.map((raw) => tlGpIncludeTextBodyPlainHtml(raw)).join('');
         });
       }
       const json = JSON.stringify(bodies).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
@@ -5169,7 +5171,7 @@
       if (body && bodies && typeof bodies[key] === 'string') {
         body.innerHTML = bodies[key];
       } else if (body && contents && contents.length) {
-        body.innerHTML = contents.map((raw) => tlGpIncludeTextBodyHtml(raw)).join('');
+        body.innerHTML = contents.map((raw) => tlGpIncludeTextBodyPlainHtml(raw)).join('');
       }
       const label = box.querySelector('.gp-include-label-text');
       if (label) label.textContent = String(name);
@@ -5446,16 +5448,30 @@
     //   · 其余行 → 走与外层相同的 term/marker/nameRef/markdown 管线，术语胶囊与日期标记一致。
     //   · 整包塞进 <div class="gp-include-box">（块级！能合法包住 <p>/<ul>；用 <span> 会被浏览器把块级内容挤出框外），
     //     CSS display:block ＋ dashed 边框做视觉区隔。
-    function tlGpIncludeTextBodyHtml(raw) {
-      const CHK_RE = /^\s*-\s+\[[ xX]\]\s?/;
-      const prepared = String(raw == null ? '' : raw).split('\n').map((l) =>
-        (CHK_RE.test(l) && typeof tlTaskLineHtml === 'function')
-          ? tlTaskLineHtml(l, null, 0, false, {}) : l).join('\n');
+    // 纯 markdown 正文：只供隐藏 payload / 抽屉改名回填使用，⛔不跑指令展开链（防 index 全量预渲染递归爆炸）。
+    function tlGpIncludeTextBodyPlainHtml(prepared) {
       let html = renderMarkdown(tlRenderNameRefs(tlRenderTermDefs(tlRenderNoteMarkersLines(prepared))));
       if (/^<p>[\s\S]*<\/p>$/.test(html) && !/<\/p>\s*<p>/.test(html) && !/<ul[\s>]/.test(html) && !/<ol[\s>]/.test(html)) {
         html = html.replace(/^<p>([\s\S]*?)<\/p>\s*$/, '$1').trim();
       }
       return html;
+    }
+    let _tlIncludeBodyDepth = 0;
+    function tlGpIncludeTextBodyHtml(raw, indexArg) {
+      const CHK_RE = /^\s*-\s+\[[ xX]\]\s?/;
+      const prepared = String(raw == null ? '' : raw).split('\n').map((l) =>
+        (CHK_RE.test(l) && typeof tlTaskLineHtml === 'function')
+          ? tlTaskLineHtml(l, null, 0, false, {}) : l).join('\n');
+      // ★ 2026-12-23：include 正文里也可能有「宏的使用」等非定义行花刮号指令，交回完整展开链；
+      //   定义行由 tlProtectMacroDefLines 保护仍只显示文本。深度上限防自引用 include 无限递归。
+      if (typeof tlRenderWithIncludes === 'function' && _tlIncludeBodyDepth < 4) {
+        const idx = (indexArg && typeof indexArg.get === 'function')
+          ? indexArg : (typeof tlCollectGpIncludeIndex === 'function' ? tlCollectGpIncludeIndex() : null);
+        _tlIncludeBodyDepth++;
+        try { return tlRenderWithIncludes(prepared, idx); }
+        finally { _tlIncludeBodyDepth--; }
+      }
+      return tlGpIncludeTextBodyPlainHtml(prepared);
     }
     function tlGpIncludeMissingHtml(name, kind) {
       const label = kind === 'term' ? '术语围栏' : (kind === 'picture' ? '图片' : '围栏小事件群');
@@ -5474,7 +5490,7 @@
         const pic = tlEscapeHtml(name || '');
         html = '<img class="gp-include-picture" data-gp-pic="' + pic + '" alt="' + pic + '">';
       } else {
-        html = tlGpIncludeTextBodyHtml(raw);
+        html = tlGpIncludeTextBodyHtml(raw, indexArg);
       }
       // <fieldset> 的 <legend> 天然骑在虚线边框顶部左上角。
       //   用 div 时 legend 无效，故整包改用 fieldset（display:block，能合法包 <p>/<ul>）。
@@ -5514,6 +5530,40 @@
     // 要点：存源码不存 DOM（改定义后所有引用点刷新即同步）；调用方可覆写参数；递归/找不到即报错框。
     const TL_MACRO_RE_ANY = /\{macro\s[^}]*\}/i;
     const TL_MACRO_RE_ONE = /\{macro\s[^}]*\}/gi;
+    // ★ 2026-12-23：宏定义行 `"别名" : "指令源码"` 只作说明文本展示，渲染时不展开其中的花刮号指令。
+    //   判据与 tlCollectGpMacroTable 完全同口径（仅多允许行首 -/+/* 列表符），值贪婪到行尾最后一个引号。
+    const TL_MACRO_DEF_LINE_RE = /^(\s*(?:[-*+]\s+)?)((?:"[^"\n]+"|'[^'\n]+'|“[^”\n]+”)\s*(?::|→|=>)\s*)"(.*)"(\s*)$/;
+    function tlIsMacroDefLine(line) {
+      return TL_MACRO_DEF_LINE_RE.test(String(line == null ? '' : line));
+    }
+    function tlIsMacroDefLineAt(src, index) {
+      const lines = String(src == null ? '' : src).split('\n');
+      let pos = 0;
+      for (let i = 0; i < lines.length; i++) {
+        const next = pos + lines[i].length + 1;
+        if (index < next) return tlIsMacroDefLine(lines[i]);
+        pos = next;
+      }
+      return false;
+    }
+    function tlProtectMacroDefLines(text) {
+      const payloads = [];
+      const out = String(text == null ? '' : text).split('\n').map((ln) => {
+        const m = String(ln).match(TL_MACRO_DEF_LINE_RE);
+        if (!m) return ln;
+        const tok = '%%TLMACRODEF_' + (payloads.length) + '_ZZ%%';
+        payloads.push('"' + m[3] + '"');   // 值含外层引号，还原时一并显示
+        return m[1] + m[2] + tok + m[4];
+      }).join('\n');
+      return { text: out, payloads: payloads };
+    }
+    function tlRestoreMacroDefLines(html, payloads) {
+      let out = String(html == null ? '' : html);
+      (payloads || []).forEach((p, n) => {
+        out = out.split('%%TLMACRODEF_' + n + '_ZZ%%').join(tlEscapeHtml(p));
+      });
+      return out;
+    }
     // 连字符规范化：用户资料里「‑」是 U+2011 非断字连字符，与 ASCII "-" 视为同一库名/别名。
     function tlMacroNorm(s) {
       return String(s == null ? '' : s)
@@ -5682,7 +5732,7 @@
       let inFence = false;
       const out = src.split('\n').map((ln) => {
         if (/^\s*(```|~~~)/.test(ln)) { inFence = !inFence; return ln; }
-        if (inFence) return ln;
+        if (inFence || tlIsMacroDefLine(ln)) return ln;   // ★ 2026-12-23：定义行不展开 {macro}
         return expand(ln, new Set());
       }).join('\n');
       return { text: out, errors: errors };
@@ -5721,6 +5771,9 @@
     //   ⚠️ 不能先预渲染 box 再交给外层 renderMarkdown —— 那会把 div 里的 <p>/<ul> 二次解析成 <p>…</p></p> 破碎结构，
     //      且 inline span 装块级会被浏览器挤出 → 框空、内容外溢（2026-11-16 用户回报）。
     function tlRenderWithIncludes(text, index) {
+      // ★ 2026-12-23：先保护宏定义行 `"别名" : "指令源码"`，其中的花刮号指令只作文本展示、不参与展开。
+      const macroDefProtect = tlProtectMacroDefLines(text);
+      text = macroDefProtect.text;
       // 🆕 2026-12-15：先展开 {macro}，再用展开后的文本判定/扫描各类指令——
       //    宏体是完整花刮号源码，必须交回既有解析器二次解析才能与手写渲染 100% 一致。
       //    宏体可能含 {include}，而原文本未必有 → 索引缺失时补建，避免空表/报错。
@@ -5740,7 +5793,7 @@
       const hasEnum = TL_ENUM_RE_ANY.test(srcText);
       const hasMenu = tlScanMenuTokens(srcText).length > 0;
       if (!hasList && !hasPmenu && !hasEnum && !hasMenu && !hasTermList && !hasWhereuse && !hasWhereuseName && !hasWhereuseText && !hasBreakdown && !hasLocate && !/\{include\s+(?:name|TERM|picture)\s*=/i.test(srcText)) {
-        return tlMacroRestoreErrors(renderMarkdown(tlRenderNameRefs(tlRenderTermDefs(tlRenderNoteMarkersLines(prepared)))), macroExp.errors);
+        return tlRestoreMacroDefLines(tlMacroRestoreErrors(renderMarkdown(tlRenderNameRefs(tlRenderTermDefs(tlRenderNoteMarkersLines(prepared)))), macroExp.errors), macroDefProtect.payloads);
       }
       // ⚠️ 占位符必须是普通 ASCII：真实 renderMarkdown 的后处理会剥离 NUL(\u0000) 控制字符，
       //    若用 NUL 包裹会只剩 'GI0' 裸露、split 匹配不到 → box 永不注入（2026-11-16 用户回报）。
@@ -5847,11 +5900,13 @@
         if (v.isWhereuse || v.isWhereuseName || v.isWhereuseText) whereuseHits[v.boxNo] = v.hits;
         html = html.split(tok).join(box);
       });
-      return tlMacroRestoreErrors(html + tlGpDrawerBodiesPayload(index) + tlGpWhereusePayload(whereuseHits), macroExp.errors);
+      return tlRestoreMacroDefLines(tlMacroRestoreErrors(html + tlGpDrawerBodiesPayload(index) + tlGpWhereusePayload(whereuseHits), macroExp.errors), macroDefProtect.payloads);
     }
     // 独立 task 行里的 {include}：同样用占位符法在原文层展开、checkbox 行渲染后注入 box。
     //   （blocks.forEach 的 task 分支不走 tlRenderWithIncludes，需单独覆盖；gp 块内行已在 inner 链处理。）
     function tlTaskLineWithIncludes(line, index, uid, i, forceEditable, payloadSink, seqByLine) {
+      const macroDefProtect = tlProtectMacroDefLines(line);
+      line = macroDefProtect.text;
       const seqOpts = seqByLine ? { seqByLine: seqByLine } : undefined;
       // 🆕 2026-12-15：与整篇链同口径——先展开 {macro} 再扫描，宏体交回既有解析器二次解析。
       if (TL_MACRO_RE_ANY.test(String(line == null ? '' : line)) && !index) index = tlCollectGpIncludeIndex();
@@ -5869,7 +5924,7 @@
       const hasEnum = TL_ENUM_RE_ANY.test(String(line));
       const hasMenu = tlScanMenuTokens(line).length > 0;
       if (!hasList && !hasPmenu && !hasEnum && !hasMenu && !hasTermList && !hasWhereuse && !hasWhereuseName && !hasWhereuseText && !hasBreakdown && !hasLocate && !/\{include\s/.test(String(line))) {
-        return tlMacroRestoreErrors(tlTaskLineHtml(line, uid, i, forceEditable, seqOpts), macroExp.errors);
+        return tlRestoreMacroDefLines(tlMacroRestoreErrors(tlTaskLineHtml(line, uid, i, forceEditable, seqOpts), macroExp.errors), macroDefProtect.payloads);
       }
       let seq = 0;
       const ph = new Map();
@@ -5979,9 +6034,9 @@
       const payload = tlGpDrawerBodiesPayload(index) + tlGpWhereusePayload(whereuseHits);
       if (Array.isArray(payloadSink)) {
         payloadSink.push(payload);
-        return tlMacroRestoreErrors(html, macroExp.errors) + '%%TLGPPAYLOAD' + (payloadSink.length - 1) + '_ZZ%%';
+        return tlRestoreMacroDefLines(tlMacroRestoreErrors(html, macroExp.errors), macroDefProtect.payloads) + '%%TLGPPAYLOAD' + (payloadSink.length - 1) + '_ZZ%%';
       }
-      return tlMacroRestoreErrors(html + payload, macroExp.errors);
+      return tlRestoreMacroDefLines(tlMacroRestoreErrors(html + payload, macroExp.errors), macroDefProtect.payloads);
     }
     // ========== 🆕 2026-11-30：{locate} 手动定位花刮号指令 ==========
     // 语义：把 combo button「手动定位」的三项设定写进花刮号，点击执行结果标示即按同一核心定位。
@@ -6613,7 +6668,8 @@
     //   行号/分块结构不变；渲染完成后再统一注入 menu 框。
     function tlProtectMenuTokensForNotes(raw, index) {
       const src = String(raw == null ? '' : raw);
-      const tokens = tlScanMenuTokens(src);
+      // ★ 2026-12-23：宏定义行里的 {menu …} 只作文本展示，不能被保护成菜单框（否则还原后露出占位符或结果框）。
+      const tokens = tlScanMenuTokens(src).filter((t) => !tlIsMacroDefLineAt(src, t.index));
       if (!tokens.length) return { text: src, boxes: [] };
       const boxes = [];
       let out = '', pos = 0;

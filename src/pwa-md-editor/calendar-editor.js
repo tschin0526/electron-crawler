@@ -1533,13 +1533,15 @@ function calExpandGpIncludes(text, index, renderInsert) {
     return String(s).split('\n').map((line) => {
       if (/^\s*(```|~~~)/.test(line)) { inFence = !inFence; return line; }
       if (inFence || !RE_ANY.test(line)) return line;
+      // ★ 2026-12-23：宏定义行里的 {include …} 只作文本展示（含宏调用/include 展开出来的库正文）。
+      if (calIsMacroDefLine(line)) return line;
       return line.replace(RE_ONE, function (m) {
         const p = calParseIncludeToken(m);
         const nm = p.name;
         if (!nm) return m;
         const key = p.lookupKey;
         if (chain.has(key)) return '';
-        const contents = index.get(key);
+        const contents = index && typeof index.get === 'function' ? index.get(key) : null;
         if (!contents || !contents.length) return render('', nm, p.showLabel, m, p.showDirective, p.folded, true);
         return contents.map((raw) => {
           const sub = expand(raw, depth + 1, new Set(chain).add(key));
@@ -2238,7 +2240,7 @@ function calDrawerBodiesPayload(index) {
   const bodies = {};
   if (index && typeof index.forEach === 'function') {
     index.forEach((v, k) => {
-      if (Array.isArray(v)) bodies[k] = v.map((raw) => calGpIncludeTextBodyHtml(raw)).join('');
+      if (Array.isArray(v)) bodies[k] = v.map((raw) => calGpIncludeTextBodyPlainHtml(raw)).join('');
     });
   }
   const json = JSON.stringify(bodies).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
@@ -2266,7 +2268,7 @@ function calDrawerApplyName(box, name) {
   if (body && bodies && typeof bodies[key] === 'string') {
     body.innerHTML = bodies[key];
   } else if (body && contents && contents.length) {
-    body.innerHTML = contents.map((raw) => calGpIncludeTextBodyHtml(raw)).join('');
+    body.innerHTML = contents.map((raw) => calGpIncludeTextBodyPlainHtml(raw)).join('');
   }
   const label = box.querySelector('.gp-include-label-text');
   if (label) label.textContent = String(name);
@@ -2543,16 +2545,30 @@ function calApplyGpParams(box, params) {
   else if (box.classList && box.classList.contains('gp-name-list-box')) calApplyListFilter(box, p.pattern || '', p.onlyFenced === true, p.onlySticky === true);
 }
 // 把 {include} 命中的围栏内部 markdown 预渲染成「只读 HTML ＋ 淡化虚线外框」（与桌面 tlGpIncludeBoxHtml 同口径）。
-function calGpIncludeTextBodyHtml(raw) {
-  const CHK_RE = /^\s*[-*+]\s+\[[ xX]\]\s?/;
-  const prepared = String(raw == null ? '' : raw).split('\n').map((l) =>
-    (CHK_RE.test(l) && typeof calNoteCheckLineHtml === 'function')
-      ? calNoteCheckLineHtml(l, null, 0, false, {}) : calRenderNoteMarkers(l)).join('\n');
+// 纯 markdown 正文：只供隐藏 payload / 抽屉改名回填使用，⛔不跑指令展开链（防 index 全量预渲染递归爆炸）。
+function calGpIncludeTextBodyPlainHtml(prepared) {
   let html = renderMarkdown(calRenderNameRefs(calRenderTermDefs(calRenderNoteMarkersLines(prepared))));
   if (/^<p>[\s\S]*<\/p>$/.test(html) && !/<\/p>\s*<p>/.test(html) && !/<ul[\s>]/.test(html) && !/<ol[\s>]/.test(html)) {
     html = html.replace(/^<p>([\s\S]*?)<\/p>\s*$/, '$1').trim();
   }
   return html;
+}
+let _calIncludeBodyDepth = 0;
+function calGpIncludeTextBodyHtml(raw, indexArg) {
+  const CHK_RE = /^\s*[-*+]\s+\[[ xX]\]\s?/;
+  const prepared = String(raw == null ? '' : raw).split('\n').map((l) =>
+    (CHK_RE.test(l) && typeof calNoteCheckLineHtml === 'function')
+      ? calNoteCheckLineHtml(l, null, 0, false, {}) : calRenderNoteMarkers(l)).join('\n');
+  // ★ 2026-12-23：include 正文里的「宏的使用」等非定义行花刮号指令交回完整展开链；
+  //   定义行由 calProtectMacroDefLines 保护仍只显示文本。深度上限防自引用 include 无限递归。
+  if (typeof calRenderWithIncludes === 'function' && _calIncludeBodyDepth < 4) {
+    const idx = (indexArg && typeof indexArg.get === 'function')
+      ? indexArg : (typeof calCollectGpIncludeIndex === 'function' ? calCollectGpIncludeIndex() : null);
+    _calIncludeBodyDepth++;
+    try { return calRenderWithIncludes(prepared, idx, 0); }
+    finally { _calIncludeBodyDepth--; }
+  }
+  return calGpIncludeTextBodyPlainHtml(prepared);
 }
 function calGpIncludeMissingHtml(name, directive) {
   const label = /\{\s*include\s+TERM\b/i.test(directive || '') ? '术语围栏'
@@ -2562,7 +2578,7 @@ function calGpIncludeMissingHtml(name, directive) {
 function calGpIncludeBoxHtml(raw, name, showLabel, directive, showDirective, folded, indexArg, missing) {
   const nameChoices = indexArg && indexArg.nameChoices ? indexArg.nameChoices : indexArg;
   if (indexArg && typeof indexArg.get === 'function') window.calGpDrawerIndex = indexArg;
-  const html = missing ? calGpIncludeMissingHtml(name, directive) : calGpIncludeTextBodyHtml(raw);
+  const html = missing ? calGpIncludeMissingHtml(name, directive) : calGpIncludeTextBodyHtml(raw, indexArg);
   // <fieldset> 的 <legend> 骑在虚线边框顶部左上角。徽标常显（与 showLabel 无关，供视觉区分）：
   //   TERM → 📖 书徽标；NAME → 🏷️ 标签牌徽标。只显示徽标、不显示 "TERM" 文字；showLabel=true 时徽标后附名称。
   //   directive 即原始 {include …} token，据此判来源（不改传递链）。
@@ -2592,13 +2608,16 @@ function calGpIncludeBoxHtml(raw, name, showLabel, directive, showDirective, fol
 }
 // 包装整个 notes 渲染链：renderMarkdown 之前把 {include} token 换成占位符，渲染完成后再注入 box HTML（杜绝二次 render 拆散结构）。
 function calRenderWithIncludes(text, index, baseLine) {
-  const rawText = String(text == null ? '' : text);
+  // ★ 2026-12-23：先保护宏定义行 `"别名" : "指令源码"`，其中的花刮号指令只作文本展示、不参与展开。
+  const macroDefProtect = calProtectMacroDefLines(text);
+  const rawText = macroDefProtect.text;
   // 🆕 2026-12-20：先就地展开 {macro}，再用展开后的文本判定/扫描各类指令——
   //    宏体是完整花刮号源码，必须交回既有解析器二次解析才能与手写渲染一致。
   const wantMacro = CAL_MACRO_RE_ANY.test(rawText);
   if (wantMacro && !index) index = calCollectGpIncludeIndex();  // 宏体可能含 {include}，原文本未必有 → 补建索引
   const macroExp = calExpandMacros(rawText, wantMacro ? calCollectGpMacroTable() : new Map());
   const srcText = macroExp.text;
+  let prepared = srcText;   // ★ 2026-12-23：提前声明，早退分支也用它（原声明在早退之后，纯文本会 TDZ）
   const locateBaseLine = Number(baseLine) || 0;   // ★ v317：本块首行在整份 notes 里的 0-based 行号
   const hasList = CAL_LIST_RE_ANY.test(srcText);
   const hasPmenu = CAL_PMENU_RE_ANY.test(srcText);
@@ -2611,13 +2630,12 @@ function calRenderWithIncludes(text, index, baseLine) {
   const hasEnum = CAL_ENUM_RE_ANY.test(srcText);
   const hasMenu = calScanMenuTokens(srcText).length > 0;
   if (!hasList && !hasPmenu && !hasEnum && !hasMenu && !hasTermList && !hasWhereuse && !hasWhereuseName && !hasWhereuseText && !hasBreakdown && !hasLocate && !/\{include\s+(?:name|TERM)\s*=/i.test(srcText)) {
-    return calMacroRestoreErrors(renderMarkdown(calRenderNameRefs(
-      calRenderTermDefs(calRenderNoteMarkersLines(prepared), locateBaseLine), locateBaseLine)), macroExp.errors);
+    return calRestoreMacroDefLines(calMacroRestoreErrors(renderMarkdown(calRenderNameRefs(
+      calRenderTermDefs(calRenderNoteMarkersLines(prepared), locateBaseLine), locateBaseLine)), macroExp.errors), macroDefProtect.payloads);
   }
   // 占位符用普通 ASCII（真 renderer 会剥离 NUL 控制字符 → 裸露 GI0、注入失败）；%%TLINC_n_ZZ%% 已真引擎验证可原样穿过。
   let seq = 0;
   const ph = new Map();
-  let prepared = macroExp.text;
   // 🆕 {menu} 先展开，内层指令留作点选后的内容。
   if (hasMenu) {
     prepared = calExpandGpMenus(prepared, (parsed, items, directive, showDirective, folded, srcLine) => {
@@ -2716,10 +2734,12 @@ function calRenderWithIncludes(text, index, baseLine) {
     if (v.isWhereuse || v.isWhereuseName || v.isWhereuseText) whereuseHits[v.boxNo] = v.hits;
     html = html.split(tok).join(box);
   });
-  return calMacroRestoreErrors(html + calDrawerBodiesPayload(index) + calGpWhereusePayload(whereuseHits), macroExp.errors);
+  return calRestoreMacroDefLines(calMacroRestoreErrors(html + calDrawerBodiesPayload(index) + calGpWhereusePayload(whereuseHits), macroExp.errors), macroDefProtect.payloads);
 }
 // 独立 task 行里的 {include}：占位符法在原文层展开、checkbox 行渲染后注入 box（task 分支不走 calRenderWithIncludes）。
 function calTaskLineWithIncludes(line, index, uid, i, canEdit, opts) {
+  const macroDefProtect = calProtectMacroDefLines(line);
+  line = macroDefProtect.text;
   // 🆕 2026-12-20：与整篇链同口径——先展开 {macro} 再扫描（task 分支不走 calRenderWithIncludes）。
   if (CAL_MACRO_RE_ANY.test(String(line == null ? '' : line)) && !index) index = calCollectGpIncludeIndex();
   const macroExp = calExpandMacros(line, CAL_MACRO_RE_ANY.test(String(line == null ? '' : line)) ? calCollectGpMacroTable() : new Map());
@@ -2734,7 +2754,7 @@ function calTaskLineWithIncludes(line, index, uid, i, canEdit, opts) {
   const hasEnum = CAL_ENUM_RE_ANY.test(String(line));
   const hasMenu = calScanMenuTokens(line).length > 0;
   if (!hasList && !hasPmenu && !hasEnum && !hasMenu && !hasTermList && !hasWhereuse && !hasWhereuseName && !hasBreakdown && !hasLocate && !/\{include\s/.test(String(line))) {
-    return calMacroRestoreErrors(calNoteCheckLineHtml(line, uid, i, canEdit, opts), macroExp.errors);
+    return calRestoreMacroDefLines(calMacroRestoreErrors(calNoteCheckLineHtml(line, uid, i, canEdit, opts), macroExp.errors), macroDefProtect.payloads);
   }
   let seq = 0;
   const ph = new Map();
@@ -2825,7 +2845,7 @@ function calTaskLineWithIncludes(line, index, uid, i, canEdit, opts) {
     if (v.isWhereuse || v.isWhereuseName || v.isWhereuseText) whereuseHits[v.boxNo] = v.hits;
     html = html.split(tok).join(box);
   });
-  return calMacroRestoreErrors(html + calDrawerBodiesPayload(index) + calGpWhereusePayload(whereuseHits), macroExp.errors);
+  return calRestoreMacroDefLines(calMacroRestoreErrors(html + calDrawerBodiesPayload(index) + calGpWhereusePayload(whereuseHits), macroExp.errors), macroDefProtect.payloads);
 }
 // ========== 🆕 2026-11-20：{list NAME} 列出「所有具名围栏」的名称清单（与桌面 tl 同口径） ==========
 //   · {gpJ|NAME="X"} 算具名；{gpJ} 无 NAME 不算。每个名称是可点击 .gp-name-ref 胶囊，复用现有跳转委托。
@@ -3484,7 +3504,8 @@ function calExpandGpMenus(text, renderInsert, index, baseLine) {
 // ★ 跨行 {menu} 必须在 calSplitMdBlocks 之前先保护成占位符（保行数），否则 task 行只拿到半颗 token。
 function calProtectMenuTokensForNotes(raw, index) {
   const src = String(raw == null ? '' : raw);
-  const tokens = calScanMenuTokens(src);
+  // ★ 2026-12-23：宏定义行里的 {menu …} 只作文本展示，不能被保护成菜单框（否则还原后露出占位符或结果框）。
+  const tokens = calScanMenuTokens(src).filter((t) => !calIsMacroDefLineAt(src, t.index));
   if (!tokens.length) return { text: src, boxes: [] };
   const boxes = [];
   let out = '', pos = 0;
@@ -4973,6 +4994,40 @@ function calCollectGpIncludeIndex() {
 //   ⚠️ 调用方 Caption 是宏自身的说明（记 gpMacroNote 供徽标显示），⛔不覆写内层指令原本的 Caption。
 const CAL_MACRO_RE_ANY = /\{macro\s[^}]*\}/i;
 const CAL_MACRO_RE_ONE = /\{macro\s[^}]*\}/gi;
+// ★ 2026-12-23：宏定义行 `"别名" : "指令源码"` 只作说明文本展示，渲染时不展开其中的花刮号指令。
+//   判据与 calCollectGpMacroTable 完全同口径（仅多允许行首 -/+/* 列表符），值贪婪到行尾最后一个引号。
+const CAL_MACRO_DEF_LINE_RE = /^(\s*(?:[-*+]\s+)?)((?:"[^"\n]+"|'[^'\n]+'|“[^”\n]+”)\s*(?::|→|=>)\s*)"(.*)"(\s*)$/;
+function calIsMacroDefLine(line) {
+  return CAL_MACRO_DEF_LINE_RE.test(String(line == null ? '' : line));
+}
+function calIsMacroDefLineAt(src, index) {
+  const lines = String(src == null ? '' : src).split('\n');
+  let pos = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const next = pos + lines[i].length + 1;
+    if (index < next) return calIsMacroDefLine(lines[i]);
+    pos = next;
+  }
+  return false;
+}
+function calProtectMacroDefLines(text) {
+  const payloads = [];
+  const out = String(text == null ? '' : text).split('\n').map((ln) => {
+    const m = String(ln).match(CAL_MACRO_DEF_LINE_RE);
+    if (!m) return ln;
+    const tok = '%%CALMACRODEF_' + (payloads.length) + '_ZZ%%';
+    payloads.push('"' + m[3] + '"');   // 值含外层引号，还原时一并显示
+    return m[1] + m[2] + tok + m[4];
+  }).join('\n');
+  return { text: out, payloads: payloads };
+}
+function calRestoreMacroDefLines(html, payloads) {
+  let out = String(html == null ? '' : html);
+  (payloads || []).forEach((p, n) => {
+    out = out.split('%%CALMACRODEF_' + n + '_ZZ%%').join(escapeHtml(p));
+  });
+  return out;
+}
 // 连字符规范化：资料里的「‑」U+2011 与 ASCII "-" 视为同一库名/别名（与桌面 tlMacroNorm 同口径）。
 function calMacroNorm(s) {
   return String(s == null ? '' : s)
@@ -5126,7 +5181,7 @@ function calExpandMacros(text, table) {
   let inFence = false;
   const out = src.split('\n').map((ln) => {
     if (/^\s*(```|~~~)/.test(ln)) { inFence = !inFence; return ln; }
-    if (inFence) return ln;
+    if (inFence || calIsMacroDefLine(ln)) return ln;   // ★ 2026-12-23：定义行不展开 {macro}
     return expand(ln, new Set());
   }).join('\n');
   return { text: out, errors: errors };

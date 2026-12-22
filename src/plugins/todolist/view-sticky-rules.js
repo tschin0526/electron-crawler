@@ -1151,6 +1151,8 @@
     src.split('\n').forEach((line) => {
       if (FENCE_RE.test(line)) { inFence = !inFence; out.push(line); return; }
       if (inFence || !GP_INCLUDE_RE_ANY.test(line)) { out.push(line); return; }
+      // ★ 2026-12-23：宏定义行里的 {include …} 只作文本展示（含 include 展开出来的库正文）。
+      if (gpIsMacroDefLine(line)) { out.push(line); return; }
       out.push(line.replace(GP_INCLUDE_RE_ONE, function (m) {
         const p = gpParseIncludeToken(m);
         const nm = p.name;
@@ -1159,7 +1161,7 @@
         if (p.kind === 'picture') return render ? render('', nm, p.showLabel, m, p.showDirective, p.kind, p.folded) : m;
         const key = p.lookupKey;
         if (seen.has(key)) return '';
-        const contents = index.get(key);
+        const contents = index && typeof index.get === 'function' ? index.get(key) : null;
         if (!contents || !contents.length) return render ? render('', nm, p.showLabel, m, p.showDirective, p.kind, p.folded, true) : m;
         return contents.map((raw) => {
           const sub = gpExpandIncludesText(raw, index, d + 1, new Set(seen).add(key), renderInsert);
@@ -1750,7 +1752,7 @@
     const bodies = {};
     if (index && typeof index.forEach === 'function') {
       index.forEach((v, k) => {
-        if (Array.isArray(v)) bodies[k] = v.map((raw) => gpIncludeTextBodyHtml(raw, D)).join('');
+        if (Array.isArray(v)) bodies[k] = v.map((raw) => gpIncludeTextBodyPlainHtml(raw, D)).join('');
       });
     }
     const json = JSON.stringify(bodies).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
@@ -1779,7 +1781,7 @@
     if (body && bodies && typeof bodies[key] === 'string') {
       body.innerHTML = bodies[key];
     } else if (body && contents && contents.length && D) {
-      body.innerHTML = contents.map((raw) => gpIncludeTextBodyHtml(raw, D)).join('');
+      body.innerHTML = contents.map((raw) => gpIncludeTextBodyPlainHtml(raw, D)).join('');
     }
     const label = box.querySelector('.gp-include-label-text');
     if (label) label.textContent = String(name);
@@ -2070,6 +2072,16 @@
   // 单个 include 内容 → inline-safe 的 .gp-include-box HTML（就地替换 token 用）。
   //   与桌面 tlGpIncludeBoxHtml 同口径：checkbox 行先转只读 .ev-md-check（不挂 uid/onclick/data-line），
   //   再走 noteMarkers → termDefs → nameRefs → markdown，剥最外层 <p> 后包虚线框，避免二次 render 拆 <ul>／巢状 <p>。
+  // 纯 markdown 正文：只供隐藏 payload / 抽屉改名回填使用，⛔不跑指令展开链（防 index 全量预渲染递归爆炸）。
+  function gpIncludeTextBodyPlainHtml(prepared, D) {
+    const marked = noteMarkersLines(String(prepared == null ? '' : prepared), D);
+    let html = D.markdown(D.nameRefs(D.termDefs(marked)));
+    if (/^<p>[\s\S]*<\/p>$/.test(html) && !/<\/p>\s*<p>/.test(html) && !/<ul[\s>]/.test(html) && !/<ol[\s>]/.test(html)) {
+      html = html.replace(/^<p>([\s\S]*?)<\/p>\s*$/, '$1').trim();
+    }
+    return html;
+  }
+  let _gpIncludeBodyDepth = 0;
   function gpIncludeTextBodyHtml(raw, D) {
     const prepared = String(raw == null ? '' : raw).split('\n').map((l) => {
       const m = String(l || '').match(TASK_LINE_RE);
@@ -2080,12 +2092,14 @@
         '<span class="ev-cb">' + (done ? '\u2713' : '') + '</span>' +
         '<span class="ev-md-check-text">' + textProcessed + '</span></span>';
     }).join('\n');
-    const marked = noteMarkersLines(prepared, D);
-    let html = D.markdown(D.nameRefs(D.termDefs(marked)));
-    if (/^<p>[\s\S]*<\/p>$/.test(html) && !/<\/p>\s*<p>/.test(html) && !/<ul[\s>]/.test(html) && !/<ol[\s>]/.test(html)) {
-      html = html.replace(/^<p>([\s\S]*?)<\/p>\s*$/, '$1').trim();
+    // ★ 2026-12-23：include 正文里的非定义行花刮号指令交回完整展开链（与 tl/cal 同口径）；
+    //   定义行由 gpProtectMacroDefLines 保护仍只显示文本。深度上限防自引用 include 无限递归。
+    if (_gpIncludeBodyDepth < 4) {
+      _gpIncludeBodyDepth++;
+      try { return gpRenderWithIncludes(prepared, (s) => gpIncludeTextBodyPlainHtml(s, D), D); }
+      finally { _gpIncludeBodyDepth--; }
     }
-    return html;
+    return gpIncludeTextBodyPlainHtml(prepared, D);
   }
   function gpGpIncludeMissingHtml(name, kind, D) {
     const label = kind === 'term' ? '术语围栏' : (kind === 'picture' ? '图片' : '围栏小事件群');
@@ -2138,7 +2152,33 @@
   // 渲染前把 {include} 换成唯一占位符（此时引号尚未被 esc 成 &quot;），渲染后再把占位符换成 .gp-include-box HTML。
   //   ① 正则只在原始纯文本层匹配 → 不会误伤 data-text 属性里的转义语法（data-text 仍保留原文供「找出相同」）。
   //   ② 插入的 box HTML 在渲染完成后才注入 → 不会被 inline/marker/termDefs/markdown 二次处理、不会拆 <ul>／巢状 <p>。
+  // ★ 2026-12-23：宏定义行 `"别名" : "指令源码"` 只作说明文本展示，渲染时不展开其中的花刮号指令（与 tl/cal 同口径）。
+  const GP_MACRO_DEF_LINE_RE = /^(\s*(?:[-*+]\s+)?)((?:"[^"\n]+"|'[^'\n]+'|“[^”\n]+”)\s*(?::|→|=>)\s*)"(.*)"(\s*)$/;
+  function gpIsMacroDefLine(line) {
+    return GP_MACRO_DEF_LINE_RE.test(String(line == null ? '' : line));
+  }
+  function gpProtectMacroDefLines(text) {
+    const payloads = [];
+    const out = String(text == null ? '' : text).split('\n').map((ln) => {
+      const m = String(ln).match(GP_MACRO_DEF_LINE_RE);
+      if (!m) return ln;
+      const tok = '%%GPMACRODEF_' + (payloads.length) + '_ZZ%%';
+      payloads.push('"' + m[3] + '"');   // 值含外层引号，还原时一并显示
+      return m[1] + m[2] + tok + m[4];
+    }).join('\n');
+    return { text: out, payloads: payloads };
+  }
+  function gpRestoreMacroDefLines(html, payloads, D) {
+    const esc = (D && typeof D.esc === 'function') ? D.esc : (s) => String(s == null ? '' : s);
+    let out = String(html == null ? '' : html);
+    (payloads || []).forEach((p, n) => {
+      out = out.split('%%GPMACRODEF_' + n + '_ZZ%%').join(esc(p));
+    });
+    return out;
+  }
   function gpRenderWithIncludes(rawText, renderText, D) {
+    const macroDefProtect = gpProtectMacroDefLines(rawText);
+    rawText = macroDefProtect.text;
     const idx = D && D.gpIncludeIndex;
     const hasPicture = /\{include\s+picture\s*=/i.test(String(rawText || ''));
     const hasList = GP_LIST_RE_ANY.test(String(rawText || ''));
@@ -2151,7 +2191,7 @@
     const hasLocate = GP_LOCATE_RE_ANY.test(String(rawText || ''));
     const hasEnum = GP_ENUM_RE_ANY.test(String(rawText || ''));
     const hasMenu = gpScanMenuTokens(rawText).length > 0;
-    if (!hasList && !hasPmenu && !hasEnum && !hasMenu && !hasTermList && !hasWhereuse && !hasWhereuseName && !hasWhereuseText && !hasBreakdown && !hasLocate && !GP_INCLUDE_RE_ANY.test(rawText)) return renderText(rawText);
+    if (!hasList && !hasPmenu && !hasEnum && !hasMenu && !hasTermList && !hasWhereuse && !hasWhereuseName && !hasWhereuseText && !hasBreakdown && !hasLocate && !GP_INCLUDE_RE_ANY.test(rawText)) return gpRestoreMacroDefLines(renderText(rawText), macroDefProtect.payloads, D);
     // 占位符用普通 ASCII（真 renderer 剥 NUL 控制字符 → 裸露标记、注入失败）；%%TLINC_n_ZZ%% 真引擎验证可原样穿过。
     let seq = 0;
     const ph = new Map();
@@ -2271,7 +2311,7 @@
       if (v.isWhereuse || v.isWhereuseName || v.isWhereuseText) whereuseHits[v.boxNo] = v.hits;
       out = out.split(tok).join(box);
     });
-    return out + gpDrawerBodiesPayload(idx, D) + gpWhereusePayload(whereuseHits, D);
+    return gpRestoreMacroDefLines(out + gpDrawerBodiesPayload(idx, D) + gpWhereusePayload(whereuseHits, D), macroDefProtect.payloads, D);
   }
   // ========== 🆕 2026-11-24：{whereuse TERM="..."} 全文位置清单（共享 VIEW 引擎，与桌面/LITE 同口径） ==========
   // 语义：搜纯文本 TERM 在档案中出现的所有位置；每条记录 = 事件识别 + 事件内锚点
