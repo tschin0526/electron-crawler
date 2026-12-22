@@ -2699,7 +2699,8 @@ function calRenderWithIncludes(text, index, baseLine) {
   let html = renderMarkdown(calRenderNameRefs(
     calRenderTermDefs(calRenderNoteMarkersLines(prepared), locateBaseLine), locateBaseLine));
   const whereuseHits = {};
-  ph.forEach((v, tok) => {
+  // ★ 2026-12-22：倒序还原（外层先、内层后），与 tlRenderWithIncludes 同口径，防嵌套 include 占位符裸露。
+  Array.from(ph).reverse().forEach(([tok, v]) => {
     const box = v.isLocate ? calGpLocateChipHtml(v)
       : v.isBreakdown ? calGpBreakdownBoxHtml(v.tree, v.directive, v.showCount, v.folded, v.showDirective, v.srcLine)
       : v.isWhereuseText ? calGpWhereuseBoxHtml(v.text, v.hits, v.showCount, v.directive, v.folded, v.showDirective, v.boxNo, 'TEXT', v.srcLine)
@@ -2810,7 +2811,8 @@ function calTaskLineWithIncludes(line, index, uid, i, canEdit, opts) {
   }
   let html = calNoteCheckLineHtml(prepared, uid, i, canEdit, opts);
   const whereuseHits = {};
-  ph.forEach((v, tok) => {
+  // ★ 2026-12-22：倒序还原（外层先、内层后），与 calRenderWithIncludes 同口径，防嵌套 include 占位符裸露。
+  Array.from(ph).reverse().forEach(([tok, v]) => {
     const box = v.isBreakdown ? calGpBreakdownBoxHtml(v.tree, v.directive, v.showCount, v.folded, v.showDirective, v.srcLine)
       : v.isWhereuseName ? calGpWhereuseBoxHtml(v.name, v.hits, v.showCount, v.directive, v.folded, v.showDirective, v.boxNo, 'NAME', v.srcLine)
       : v.isWhereuse ? calGpWhereuseBoxHtml(v.term, v.hits, v.showCount, v.directive, v.folded, v.showDirective, v.boxNo, undefined, v.srcLine)

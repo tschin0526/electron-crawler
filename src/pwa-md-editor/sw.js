@@ -1019,7 +1019,7 @@
 // v433（2026-12-20）：嵌套宏定位修正——徽标名字是最外层宏，gpLoc* 也要跟着换，
 //       不再跳到宏体里内层宏的定义（calendar-editor.js 两端同口径）。
 //       APP_VERSION/manifest 1.10.244→1.10.245。
-const CACHE_NAME = 'md-editor-lite-v434';
+const CACHE_NAME = 'md-editor-lite-v435';
 const ASSETS = [
   './',
   './index.html',
@@ -1029,7 +1029,7 @@ const ASSETS = [
   './app.js',
   './md-renderer.js',
   './md-table-grid.js',
-  './calendar-editor.js?v=lite-menu-cycle-fix-20261222',
+  './calendar-editor.js?v=lite-nested-include-restore-20261222',
   '/vsr.js?v=lite-macro-20261220',
   './marker-quick-insert-lite.js',
   './sticky-settings.js',

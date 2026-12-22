@@ -2254,7 +2254,8 @@
     }
     let out = renderText(prepared);
     const whereuseHits = {};
-    ph.forEach((v, tok) => {
+    // ★ 2026-12-22：倒序还原（外层先、内层后），与 tl/cal 同口径，防嵌套 include 占位符裸露。
+    Array.from(ph).reverse().forEach(([tok, v]) => {
       const box = v.isLocate ? gpLocateChipHtml(v, D)
         : v.isBreakdown ? gpGpBreakdownBoxHtml(v.tree, v.directive, v.showCount, v.folded, v.showDirective, D)
         : v.isWhereuseText ? gpGpWhereuseBoxHtml(v.text, v.hits, v.showCount, v.directive, v.folded, v.showDirective, v.boxNo, D, 'TEXT')

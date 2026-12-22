@@ -5828,7 +5828,10 @@
       }
       let html = renderMarkdown(tlRenderNameRefs(tlRenderTermDefs(tlRenderNoteMarkersLines(prepared))));
       const whereuseHits = {};
-      ph.forEach((v, tok) => {
+      // ★ 2026-12-22：必须「外层先、内层后」还原——嵌套 {include} 时递归先展开内层、
+      //   内层占位符先登记进 ph，外层后登记；若按 Map 插入序还原，轮到内层时外层框尚未注入，
+      //   html 里根本没有内层 token → 空转，之后该 token 随外层框正文裸露成 %%TLINC_n_ZZ%%。
+      Array.from(ph).reverse().forEach(([tok, v]) => {
         const box = v.isLocate ? tlGpLocateChipHtml(v)
           : v.isBreakdown ? tlGpBreakdownBoxHtml(v.tree, v.directive, v.showCount, v.folded, v.showDirective)
           : v.isWhereuseText ? tlGpWhereuseBoxHtml(v.text, v.hits, v.showCount, v.directive, v.folded, v.showDirective, v.boxNo, 'TEXT')
@@ -5950,7 +5953,8 @@
       }
       let html = tlTaskLineHtml(prepared, uid, i, forceEditable, seqOpts);
       const whereuseHits = {};
-      ph.forEach((v, tok) => {
+      // ★ 2026-12-22：倒序还原（外层先、内层后），与 tlRenderWithIncludes 同口径，防嵌套 include 占位符裸露。
+      Array.from(ph).reverse().forEach(([tok, v]) => {
         const box = v.isLocate ? tlGpLocateChipHtml(v)
           : v.isBreakdown ? tlGpBreakdownBoxHtml(v.tree, v.directive, v.showCount, v.folded, v.showDirective)
           : v.isWhereuseText ? tlGpWhereuseBoxHtml(v.text, v.hits, v.showCount, v.directive, v.folded, v.showDirective, v.boxNo, 'TEXT')
