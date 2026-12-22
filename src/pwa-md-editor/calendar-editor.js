@@ -2445,8 +2445,13 @@ function calGpDrawerInstall() {
   const start = () => {
     calGpDrawerHydrate(document);
     if (typeof MutationObserver !== 'undefined' && document.body) {
-      new MutationObserver(() => calGpDrawerHydrate(document))
-        .observe(document.body, { childList: true, subtree: true });
+      const obs = new MutationObserver(() => {
+        // ★ 2026-12-22：hydrate 自身会改 DOM；先断开 observer，避免自激死循环（与 gp/tl 同口径）。
+        obs.disconnect();
+        try { calGpDrawerHydrate(document); }
+        finally { obs.observe(document.body, { childList: true, subtree: true }); }
+      });
+      obs.observe(document.body, { childList: true, subtree: true });
     }
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);

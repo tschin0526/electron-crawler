@@ -1957,8 +1957,14 @@
     const start = () => {
       gpGpDrawerHydrate(document);
       if (typeof MutationObserver !== 'undefined' && document.body) {
-        new MutationObserver(() => gpGpDrawerHydrate(document))
-          .observe(document.body, { childList: true, subtree: true });
+        const obs = new MutationObserver(() => {
+          // ★ 2026-12-22：hydrate 自身会改 DOM（emoji toggle 增删 / caption 增删 / drawer 文本），
+          //   若不断开 observer，这些 mutation 会再次触发 hydrate → 自激死循环（真实数据下 5 秒 5683 次）。
+          obs.disconnect();
+          try { gpGpDrawerHydrate(document); }
+          finally { obs.observe(document.body, { childList: true, subtree: true }); }
+        });
+        obs.observe(document.body, { childList: true, subtree: true });
       }
     };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);

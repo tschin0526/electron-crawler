@@ -1914,14 +1914,32 @@
       tlLocateBeaconDismissed = false;   // 新一轮定位：允许显示
       tlBindLocateBeaconDismiss();
       tlMarkLocateFlashing(el, 5200);   // 仍记锚点，供重建后重画信标
-      setTimeout(() => {
+      // ★ 2026-12-21：与便利贴 flashOnce（7914）同口径——每次绘制都「重查目标」，
+      //   ⛔不再依赖捕获的 el：宏定义行命中的 .gp-include-box 在 260/700ms 固定瞬间
+      //   若被 innerHTML 重建，el 变 detached → tlRefindFlashTarget 因 lineAttr=null 且
+      //   结果框文本被排除而反查失败 → 旧写法把 null 交给 tlShowLocateBeaconAt 静默 return，
+      //   信标完全不画（定位本身已正确，只是框没出现）。
+      const drawBeacon = () => {
         const u = tlActiveFlashUnit;
-        tlShowLocateBeaconAt((el && el.isConnected) ? el : (u ? tlRefindFlashTarget(u) : null));
-      }, 260);
-      setTimeout(() => {
-        const u = tlActiveFlashUnit;
-        tlShowLocateBeaconAt((el && el.isConnected) ? el : (u ? tlRefindFlashTarget(u) : null));
-      }, 700);
+        if (!u) return;
+        let fresh = (el && el.isConnected) ? el : tlRefindFlashTarget(u);
+        // ★ 兜底：目标反查不到时框住同一事件卡（对标便利贴 noteFlashWholePage 框整张贴），
+        //   保证信标一定出现，不再静默消失。
+        if (!fresh && u.uid) {
+          const scope = (typeof tlActiveDetailList === 'function' ? tlActiveDetailList() : null) || document;
+          const cards = Array.prototype.slice.call(scope.querySelectorAll('.ev-item[data-uid]'));
+          fresh = cards.find((c) => String(c.getAttribute('data-uid') || '') === u.uid && c.offsetParent) || null;
+        }
+        tlShowLocateBeaconAt(fresh);
+      };
+      // ★ 双 rAF + 260/700/1200ms 多次补画：对齐便利贴双 rAF + 240ms 补闪，
+      //   1200ms 覆盖 smooth scroll 长距离尚未落位的情形，减少固定定时器撞重建的概率。
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => requestAnimationFrame(drawBeacon));
+      }
+      setTimeout(drawBeacon, 260);
+      setTimeout(drawBeacon, 700);
+      setTimeout(drawBeacon, 1200);
     }
     // 🆕 重写：分 pending / done 两个 tab，两个都支持定位+闪烁
     function tlRenderAlarmPreview() {
@@ -5315,8 +5333,13 @@
         // 🆕 2026-12-09：{enum} 选中项在整页重绘后要静默回填（本次运行内保持，重启才清）。
         tlEnumRestoreAll(document);
         if (typeof MutationObserver !== 'undefined' && document.body) {
-          new MutationObserver(() => { tlGpDrawerHydrate(document); tlEnumRestoreAll(document); })
-            .observe(document.body, { childList: true, subtree: true });
+          const obs = new MutationObserver(() => {
+            // ★ 2026-12-22：hydrate/restore 自身会改 DOM；先断开 observer，避免自激死循环（与 gp/cal 同口径）。
+            obs.disconnect();
+            try { tlGpDrawerHydrate(document); tlEnumRestoreAll(document); }
+            finally { obs.observe(document.body, { childList: true, subtree: true }); }
+          });
+          obs.observe(document.body, { childList: true, subtree: true });
         }
       };
       if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
