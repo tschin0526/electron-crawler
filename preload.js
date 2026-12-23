@@ -140,6 +140,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('emoji-pick-request', (event, payload) => callback(payload));
   },
 
+  // 🆕 --sticky 启动时主窗 show:false，主窗真正显示后通知渲染端补一次完整日历渲染
+  onMainWindowShown: (callback) => {
+    ipcRenderer.on('main-window-shown', (event, payload) => callback(payload));
+  },
+
   // 桌面便利贴「在主程式打开」：主进程转发事件 key
   onStickyOpenEvent: (callback) => {
     ipcRenderer.on('open-sticky-event', (event, payload) => callback(payload));

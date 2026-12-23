@@ -221,6 +221,13 @@ function createWindow(options = {}) {
     }
   });
 
+  // ★ 2026-12-23：若主窗在页面载入完成前就已显示，补发一次「主窗已显示」（幂等）
+  mainWindow.webContents.once('did-finish-load', () => {
+    if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.webContents.isDestroyed()) {
+      mainWindow.webContents.send('main-window-shown');
+    }
+  });
+
   if (process.argv.includes('--dev')) {
     mainWindow.webContents.openDevTools();
   }
@@ -275,6 +282,11 @@ function showMainWindow(options) {
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
+  // ★ 2026-12-23：--sticky 启动的隐藏主窗在 tlRenderEventsContent 里短路了整档 DOM 渲染；
+  //   真正显示时通知 renderer 补一次完整渲染（只补一次，幂等）。
+  if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+    mainWindow.webContents.send('main-window-shown');
+  }
   return mainWindow;
 }
 

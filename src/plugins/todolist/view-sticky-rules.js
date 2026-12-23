@@ -2176,7 +2176,26 @@
     });
     return out;
   }
+  // ★ 2026-12-23：与桌面 tl 同口径——全局隐藏 payload 按「单张 VIEW 便利贴」只附加一次。
+  let _gpPass = null;
+  function gpPassEnter() {
+    if (!_gpPass) _gpPass = { hits: {}, index: null, depth: 0 };
+    _gpPass.depth++;
+    return _gpPass.depth === 1;
+  }
+  function gpPassLeave() {
+    if (_gpPass) { _gpPass.depth--; if (_gpPass.depth <= 0) _gpPass = null; }
+  }
+  function gpPassHits() { return _gpPass ? _gpPass.hits : {}; }
+  function gpPassNoteIndex(idx) { if (_gpPass && idx && !_gpPass.index) _gpPass.index = idx; }
+  function gpPassPayload(top, D) {
+    if (!top || !_gpPass) return '';
+    const hits = _gpPass.hits;
+    return (_gpPass.index ? gpDrawerBodiesPayload(_gpPass.index, D) : '')
+      + (Object.keys(hits).length ? gpWhereusePayload(hits, D) : '');
+  }
   function gpRenderWithIncludes(rawText, renderText, D) {
+    gpPassNoteIndex(D && D.gpIncludeIndex);
     const macroDefProtect = gpProtectMacroDefLines(rawText);
     rawText = macroDefProtect.text;
     const idx = D && D.gpIncludeIndex;
@@ -2293,7 +2312,7 @@
       });
     }
     let out = renderText(prepared);
-    const whereuseHits = {};
+    const whereuseHits = gpPassHits();
     // ★ 2026-12-22：倒序还原（外层先、内层后），与 tl/cal 同口径，防嵌套 include 占位符裸露。
     Array.from(ph).reverse().forEach(([tok, v]) => {
       const box = v.isLocate ? gpLocateChipHtml(v, D)
@@ -2311,7 +2330,7 @@
       if (v.isWhereuse || v.isWhereuseName || v.isWhereuseText) whereuseHits[v.boxNo] = v.hits;
       out = out.split(tok).join(box);
     });
-    return gpRestoreMacroDefLines(out + gpDrawerBodiesPayload(idx, D) + gpWhereusePayload(whereuseHits, D), macroDefProtect.payloads, D);
+    return gpRestoreMacroDefLines(out, macroDefProtect.payloads, D);
   }
   // ========== 🆕 2026-11-24：{whereuse TERM="..."} 全文位置清单（共享 VIEW 引擎，与桌面/LITE 同口径） ==========
   // 语义：搜纯文本 TERM 在档案中出现的所有位置；每条记录 = 事件识别 + 事件内锚点
@@ -4656,7 +4675,7 @@
   //   有条件但 0 命中 → 照建一张，贴面写明原因（见 EMPTY_NOTES）。
   //   🆕 多段落：每段各是一个完整搜索，按 segments 顺序显示为多个「段落 N」区块；
   //      单段落（含 🔔 内置、旧版自定义）外观与旧版完全一致（不加标题）。
-  function buildRef(rule, events, deps) {
+  function buildRefCore(rule, events, deps) {
     const D = makeDeps(deps);
     // 🆕 2026-11-16：{include} 索引按本次 events 建一次，挂在 D 上供 taskLineHtml/nonTaskUnitHtml 共用。
     D.gpIncludeIndex = gpIncludeIndexFromEvents(events);
@@ -4753,6 +4772,14 @@
         toggle + '\n' + tabs + '\n' + '<div class="vsr-segs">\n' + segsHtml + '\n</div></div>';
     }
     return Object.assign(base, { notes, html });
+  }
+  function buildRef(rule, events, deps) {
+    const _top = gpPassEnter();
+    try {
+      const ref = buildRefCore(rule, events, deps);
+      if (ref && _top) ref.html = String(ref.html || '') + gpPassPayload(true, makeDeps(deps));
+      return ref;
+    } finally { gpPassLeave(); }
   }
   function buildRefs(rules, events, deps) {
     const D = makeDeps(deps);

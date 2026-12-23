@@ -8190,9 +8190,9 @@
     function tlUpdateStickyBadge() {
       const el = document.getElementById('tlStickyBadge');
       if (!el) return;
-      const refs = (typeof tlStickyNoteRefs === 'function') ? tlStickyNoteRefs() : [];
-      // 🔔「VIEW 便利贴」是现算的投影、不占设定数 → 角标只数真正设了张数的贴
-      const n = refs.filter((r) => !r || (!r.view && !r.temp)).length;
+      // ★ 2026-12-23：角标只需张数，不必渲染 14 份完整 HTML（真实资料可达 10MB+，拖死启动链）
+      const list = (typeof tlLiveCalEvents === 'function') ? tlLiveCalEvents() : (tlCalEvents || []);
+      const n = list.reduce((s, ev) => s + Math.max(0, parseInt(ev && ev.sticky, 10) || 0), 0);
       el.textContent = n > 99 ? '99+' : String(n);
       el.style.display = n > 0 ? '' : 'none';
     }
@@ -8331,6 +8331,17 @@
     }
     if (window.electronAPI && typeof window.electronAPI.onStickyOpenEvent === 'function') {
       window.electronAPI.onStickyOpenEvent(function (p) { tlOnStickyOpenEvent(p); });
+    }
+    // ★ 2026-12-23：--sticky 启动时主窗 show:false，tlRenderEventsContent 短路跳过整档 DOM 渲染；
+    //   主窗真正显示后主进程广播 main-window-shown，这里补一次完整日历渲染（仅一次）。
+    function tlOnMainWindowShown() {
+      if (!window.__todoOpenSticky || window.__todoMainShown) return;
+      window.__todoMainShown = true;
+      try { if (typeof tlRenderEventsContent === 'function') tlRenderEventsContent(); }
+      catch (e) { console.warn('[TodoList] 主窗显示后补渲染失败:', e); }
+    }
+    if (window.electronAPI && typeof window.electronAPI.onMainWindowShown === 'function') {
+      window.electronAPI.onMainWindowShown(function () { tlOnMainWindowShown(); });
     }
     // 🆕 便利贴菜单「滚动」：唤起主程式后滚动定位到该行程（不打开编辑框）
     //    两件事：① 用便利贴 key 解析出 uid；② 交给 calendar-editor.js::tlScrollToEventByUid 统一定位。

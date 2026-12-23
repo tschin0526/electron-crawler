@@ -1019,7 +1019,11 @@
 // v433（2026-12-20）：嵌套宏定位修正——徽标名字是最外层宏，gpLoc* 也要跟着换，
 //       不再跳到宏体里内层宏的定义（calendar-editor.js 两端同口径）。
 //       APP_VERSION/manifest 1.10.244→1.10.245。
-const CACHE_NAME = 'md-editor-lite-v436';
+// v437（2026-12-23）：简写 {宏="别名"} ≡ {macro NAME="别名"}，渲染前归一（calendar-editor.js 两端同口径）。
+//       APP_VERSION/manifest 1.10.248→1.10.249。
+// v438（2026-12-23）：{menu} 选项预览区内的嵌套 menu 禁止被同 key 记忆跨位置自动回填（calendar-editor.js 两端同口径）。
+//       APP_VERSION/manifest 1.10.249→1.10.250。
+const CACHE_NAME = 'md-editor-lite-v439';
 const ASSETS = [
   './',
   './index.html',
@@ -1029,7 +1033,7 @@ const ASSETS = [
   './app.js',
   './md-renderer.js',
   './md-table-grid.js',
-  './calendar-editor.js?v=lite-macrodef-text-20261223',
+  './calendar-editor.js?v=lite-gp-payload-pass-20261223',
   '/vsr.js?v=lite-macro-20261220',
   './marker-quick-insert-lite.js',
   './sticky-settings.js',

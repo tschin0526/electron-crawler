@@ -3883,7 +3883,7 @@
       });
       return lines.join('\n');
     }
-    function tlRenderNotes(notes, uid, forceEditable, evOverride) {
+    function tlRenderNotesCore(notes, uid, forceEditable, evOverride) {
       if (!notes) return '';
       const raw = String(notes);
       // 🆕 2026-11-16：整份 notes 只建一次 {include} 索引，供所有 chunk 共用；无语法时不扫描。
@@ -4030,6 +4030,13 @@
       //   payload JSON 里的 [[…]] 不会再被当 Markdown 渲染，data 属性引号保持完整。
       payloadSink.forEach((p, n) => { out = out.split('%%TLGPPAYLOAD' + n + '_ZZ%%').join(p); });
       return injectMenus(out);
+    }
+    function tlRenderNotes(notes, uid, forceEditable, evOverride) {
+      const _top = tlGpPassEnter();
+      try {
+        const result = tlRenderNotesCore(notes, uid, forceEditable, evOverride);
+        return _top ? String(result || '') + tlGpPassPayload(true) : result;
+      } finally { tlGpPassLeave(); }
     }
     // 🆕「最小的 MD 表達單元」切分：回傳 [{start,end,type}]（行索引含頭尾）。
     //   type：gp 分組（連續同名 {gp} 標記行，整段原子，覆蓋其內的 task/list/para 等型態）/ code 代碼圍欄（整塊原子）/
@@ -5530,6 +5537,10 @@
     // 要点：存源码不存 DOM（改定义后所有引用点刷新即同步）；调用方可覆写参数；递归/找不到即报错框。
     const TL_MACRO_RE_ANY = /\{macro\s[^}]*\}/i;
     const TL_MACRO_RE_ONE = /\{macro\s[^}]*\}/gi;
+    // ★ 2026-12-23：简写 {宏="别名"} ≡ {macro NAME="别名"}——渲染前就地归一，后续宏链零改动。
+    function tlMacroShortNormalize(text) {
+      return String(text == null ? '' : text).replace(/\{\s*宏\s*=/g, '{macro NAME=');
+    }
     // ★ 2026-12-23：宏定义行 `"别名" : "指令源码"` 只作说明文本展示，渲染时不展开其中的花刮号指令。
     //   判据与 tlCollectGpMacroTable 完全同口径（仅多允许行首 -/+/* 列表符），值贪婪到行尾最后一个引号。
     const TL_MACRO_DEF_LINE_RE = /^(\s*(?:[-*+]\s+)?)((?:"[^"\n]+"|'[^'\n]+'|“[^”\n]+”)\s*(?::|→|=>)\s*)"(.*)"(\s*)$/;
@@ -5650,11 +5661,11 @@
     }
     // 就地展开：跳过代码围栏；展开链防递归；错误产红色错误框占位（渲染后还原）。
     function tlExpandMacros(text, table) {
-      const src = String(text == null ? '' : text);
+      const src = tlMacroShortNormalize(text);
       if (!src || !TL_MACRO_RE_ANY.test(src)) return { text: src, errors: [] };
       const errors = [];
       const tableMap = table && typeof table.get === 'function' ? table : new Map();
-      const expand = (s, chain) => String(s).replace(TL_MACRO_RE_ONE, (m) => {
+      const expand = (s, chain) => tlMacroShortNormalize(s).replace(TL_MACRO_RE_ONE, (m) => {
         const alias = tlMacroReadAttr(m, 'name');
         const key = tlMacroNorm(alias);
         if (!key) return m;
@@ -5770,10 +5781,30 @@
     // 包装整个 notes 渲染链：在 renderMarkdown 之前把 {include} token 换成唯一占位符，渲染完成后再注入 box HTML。
     //   ⚠️ 不能先预渲染 box 再交给外层 renderMarkdown —— 那会把 div 里的 <p>/<ul> 二次解析成 <p>…</p></p> 破碎结构，
     //      且 inline span 装块级会被浏览器挤出 → 框空、内容外溢（2026-11-16 用户回报）。
+    // ★ 2026-12-23：全局隐藏 payload（抽屉正文表 + whereuse 语料/命中）按「单次渲染文档」只附加一次。
+    //   嵌套 include/menu 递归与同一 notes 内的多个块共享命中收集器，避免逐层/逐块重复序列化全档语料。
+    let _tlGpPass = null;
+    function tlGpPassEnter() {
+      if (!_tlGpPass) _tlGpPass = { hits: {}, index: null, depth: 0 };
+      _tlGpPass.depth++;
+      return _tlGpPass.depth === 1;
+    }
+    function tlGpPassLeave() {
+      if (_tlGpPass) { _tlGpPass.depth--; if (_tlGpPass.depth <= 0) _tlGpPass = null; }
+    }
+    function tlGpPassHits() { return _tlGpPass ? _tlGpPass.hits : {}; }
+    function tlGpPassNoteIndex(idx) { if (_tlGpPass && idx && !_tlGpPass.index) _tlGpPass.index = idx; }
+    function tlGpPassPayload(top) {
+      if (!top || !_tlGpPass) return '';
+      const hits = _tlGpPass.hits;
+      return (_tlGpPass.index && _tlGpPass.index.size ? tlGpDrawerBodiesPayload(_tlGpPass.index) : '')
+        + (Object.keys(hits).length ? tlGpWhereusePayload(hits) : '');
+    }
     function tlRenderWithIncludes(text, index) {
+      tlGpPassNoteIndex(index);
       // ★ 2026-12-23：先保护宏定义行 `"别名" : "指令源码"`，其中的花刮号指令只作文本展示、不参与展开。
       const macroDefProtect = tlProtectMacroDefLines(text);
-      text = macroDefProtect.text;
+      text = tlMacroShortNormalize(macroDefProtect.text);
       // 🆕 2026-12-15：先展开 {macro}，再用展开后的文本判定/扫描各类指令——
       //    宏体是完整花刮号源码，必须交回既有解析器二次解析才能与手写渲染 100% 一致。
       //    宏体可能含 {include}，而原文本未必有 → 索引缺失时补建，避免空表/报错。
@@ -5880,7 +5911,7 @@
         });
       }
       let html = renderMarkdown(tlRenderNameRefs(tlRenderTermDefs(tlRenderNoteMarkersLines(prepared))));
-      const whereuseHits = {};
+      const whereuseHits = tlGpPassHits();
       // ★ 2026-12-22：必须「外层先、内层后」还原——嵌套 {include} 时递归先展开内层、
       //   内层占位符先登记进 ph，外层后登记；若按 Map 插入序还原，轮到内层时外层框尚未注入，
       //   html 里根本没有内层 token → 空转，之后该 token 随外层框正文裸露成 %%TLINC_n_ZZ%%。
@@ -5900,13 +5931,14 @@
         if (v.isWhereuse || v.isWhereuseName || v.isWhereuseText) whereuseHits[v.boxNo] = v.hits;
         html = html.split(tok).join(box);
       });
-      return tlRestoreMacroDefLines(tlMacroRestoreErrors(html + tlGpDrawerBodiesPayload(index) + tlGpWhereusePayload(whereuseHits), macroExp.errors), macroDefProtect.payloads);
+      return tlRestoreMacroDefLines(tlMacroRestoreErrors(html, macroExp.errors), macroDefProtect.payloads);
     }
     // 独立 task 行里的 {include}：同样用占位符法在原文层展开、checkbox 行渲染后注入 box。
     //   （blocks.forEach 的 task 分支不走 tlRenderWithIncludes，需单独覆盖；gp 块内行已在 inner 链处理。）
     function tlTaskLineWithIncludes(line, index, uid, i, forceEditable, payloadSink, seqByLine) {
+      tlGpPassNoteIndex(index);
       const macroDefProtect = tlProtectMacroDefLines(line);
-      line = macroDefProtect.text;
+      line = tlMacroShortNormalize(macroDefProtect.text);
       const seqOpts = seqByLine ? { seqByLine: seqByLine } : undefined;
       // 🆕 2026-12-15：与整篇链同口径——先展开 {macro} 再扫描，宏体交回既有解析器二次解析。
       if (TL_MACRO_RE_ANY.test(String(line == null ? '' : line)) && !index) index = tlCollectGpIncludeIndex();
@@ -6007,7 +6039,7 @@
         });
       }
       let html = tlTaskLineHtml(prepared, uid, i, forceEditable, seqOpts);
-      const whereuseHits = {};
+      const whereuseHits = tlGpPassHits();
       // ★ 2026-12-22：倒序还原（外层先、内层后），与 tlRenderWithIncludes 同口径，防嵌套 include 占位符裸露。
       Array.from(ph).reverse().forEach(([tok, v]) => {
         const box = v.isLocate ? tlGpLocateChipHtml(v)
@@ -6031,12 +6063,7 @@
       //   使 data 属性值在 `class="…"` 处提前闭合 → 后半段 JSON 泄出成可见正文（2026-11-29 实测）。
       //   修法：payload 改由 sink 收集，返回纯占位符；调用方在 termDefs/nameRefs/renderMarkdown
       //   全部结束之后再统一还原（payload 是数据，绝不经过任何 Markdown/胶囊渲染）。
-      const payload = tlGpDrawerBodiesPayload(index) + tlGpWhereusePayload(whereuseHits);
-      if (Array.isArray(payloadSink)) {
-        payloadSink.push(payload);
-        return tlRestoreMacroDefLines(tlMacroRestoreErrors(html, macroExp.errors), macroDefProtect.payloads) + '%%TLGPPAYLOAD' + (payloadSink.length - 1) + '_ZZ%%';
-      }
-      return tlRestoreMacroDefLines(tlMacroRestoreErrors(html + payload, macroExp.errors), macroDefProtect.payloads);
+      return tlRestoreMacroDefLines(tlMacroRestoreErrors(html, macroExp.errors), macroDefProtect.payloads);
     }
     // ========== 🆕 2026-11-30：{locate} 手动定位花刮号指令 ==========
     // 语义：把 combo button「手动定位」的三项设定写进花刮号，点击执行结果标示即按同一核心定位。
@@ -7403,6 +7430,9 @@
         const boxes = scope.querySelectorAll ? scope.querySelectorAll('.gp-menu-box') : [];
         Array.prototype.forEach.call(boxes, (box) => {
           if (box.getAttribute && box.getAttribute('data-gp-menu-restored') === '1') return;
+          // ★ 2026-12-23：选项预览区(.gp-menu-content)里的嵌套 {menu} 只按预展开 data-content 显示，
+          //   ⛔不得被别处「同指令原文」的记忆跨位置自动回填（否则串显别项结果／冒出宏调用徽标）。
+          if (box.closest && box.closest('.gp-menu-content')) return;
           // ★ 翻页/重绘后 chip 若缺失先按真值重建，保证菜单项可见可选。
           tlGpMenuEnsureChips(box);
           const want = memory.get(keyOf(box));
@@ -11417,6 +11447,14 @@
     // ===== 渲染 =====
     function tlRenderEventsContent() {
       if (!calEventsView) return;
+      // ★ 2026-12-23：--sticky 启动主窗 show:false，把整档 701KB 草稿展开成数 MB DOM 会卡死隐藏渲染线程；
+      //   便利贴内容由 tlStickyNoteRefs 独立下发，不依赖此 DOM。仅保留 tlCalEvents 快照供指令索引使用。
+      //   ★ 主窗真正显示后 __todoMainShown 置 true，绕过本短路补一次完整渲染（否则唤醒后日历空白）。
+      if (window.__todoOpenSticky && !window.__todoMainShown) {
+        const ta = document.getElementById('taskText');
+        tlCalEvents = tlAllEvents(ta ? ta.value : '');
+        return;
+      }
       const mode = tlCalMode;
       const isMonth = mode === 'month';
       const isWeek = mode === 'week';

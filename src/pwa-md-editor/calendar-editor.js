@@ -2607,10 +2607,30 @@ function calGpIncludeBoxHtml(raw, name, showLabel, directive, showDirective, fol
     '<div class="gp-include-body">' + html + '</div></fieldset>';
 }
 // 包装整个 notes 渲染链：renderMarkdown 之前把 {include} token 换成占位符，渲染完成后再注入 box HTML（杜绝二次 render 拆散结构）。
+// ★ 2026-12-23：与桌面 tl / VIEW 同口径——全局隐藏 payload 按「单次渲染文档」只附加一次，
+//   嵌套 include/menu 递归与同一 notes 内的多个块共享 whereuse 命中收集器。
+let _calGpPass = null;
+function calGpPassEnter() {
+  if (!_calGpPass) _calGpPass = { hits: {}, index: null, depth: 0 };
+  _calGpPass.depth++;
+  return _calGpPass.depth === 1;
+}
+function calGpPassLeave() {
+  if (_calGpPass) { _calGpPass.depth--; if (_calGpPass.depth <= 0) _calGpPass = null; }
+}
+function calGpPassHits() { return _calGpPass ? _calGpPass.hits : {}; }
+function calGpPassNoteIndex(idx) { if (_calGpPass && idx && !_calGpPass.index) _calGpPass.index = idx; }
+function calGpPassPayload(top) {
+  if (!top || !_calGpPass) return '';
+  const hits = _calGpPass.hits;
+  return (_calGpPass.index && _calGpPass.index.size ? calDrawerBodiesPayload(_calGpPass.index) : '')
+    + (Object.keys(hits).length ? calGpWhereusePayload(hits) : '');
+}
 function calRenderWithIncludes(text, index, baseLine) {
+  calGpPassNoteIndex(index);
   // ★ 2026-12-23：先保护宏定义行 `"别名" : "指令源码"`，其中的花刮号指令只作文本展示、不参与展开。
   const macroDefProtect = calProtectMacroDefLines(text);
-  const rawText = macroDefProtect.text;
+  const rawText = calMacroShortNormalize(macroDefProtect.text);
   // 🆕 2026-12-20：先就地展开 {macro}，再用展开后的文本判定/扫描各类指令——
   //    宏体是完整花刮号源码，必须交回既有解析器二次解析才能与手写渲染一致。
   const wantMacro = CAL_MACRO_RE_ANY.test(rawText);
@@ -2716,7 +2736,7 @@ function calRenderWithIncludes(text, index, baseLine) {
   }
   let html = renderMarkdown(calRenderNameRefs(
     calRenderTermDefs(calRenderNoteMarkersLines(prepared), locateBaseLine), locateBaseLine));
-  const whereuseHits = {};
+  const whereuseHits = calGpPassHits();
   // ★ 2026-12-22：倒序还原（外层先、内层后），与 tlRenderWithIncludes 同口径，防嵌套 include 占位符裸露。
   Array.from(ph).reverse().forEach(([tok, v]) => {
     const box = v.isLocate ? calGpLocateChipHtml(v)
@@ -2734,12 +2754,13 @@ function calRenderWithIncludes(text, index, baseLine) {
     if (v.isWhereuse || v.isWhereuseName || v.isWhereuseText) whereuseHits[v.boxNo] = v.hits;
     html = html.split(tok).join(box);
   });
-  return calRestoreMacroDefLines(calMacroRestoreErrors(html + calDrawerBodiesPayload(index) + calGpWhereusePayload(whereuseHits), macroExp.errors), macroDefProtect.payloads);
+  return calRestoreMacroDefLines(calMacroRestoreErrors(html, macroExp.errors), macroDefProtect.payloads);
 }
 // 独立 task 行里的 {include}：占位符法在原文层展开、checkbox 行渲染后注入 box（task 分支不走 calRenderWithIncludes）。
 function calTaskLineWithIncludes(line, index, uid, i, canEdit, opts) {
+  calGpPassNoteIndex(index);
   const macroDefProtect = calProtectMacroDefLines(line);
-  line = macroDefProtect.text;
+  line = calMacroShortNormalize(macroDefProtect.text);
   // 🆕 2026-12-20：与整篇链同口径——先展开 {macro} 再扫描（task 分支不走 calRenderWithIncludes）。
   if (CAL_MACRO_RE_ANY.test(String(line == null ? '' : line)) && !index) index = calCollectGpIncludeIndex();
   const macroExp = calExpandMacros(line, CAL_MACRO_RE_ANY.test(String(line == null ? '' : line)) ? calCollectGpMacroTable() : new Map());
@@ -2830,7 +2851,7 @@ function calTaskLineWithIncludes(line, index, uid, i, canEdit, opts) {
     }, i);
   }
   let html = calNoteCheckLineHtml(prepared, uid, i, canEdit, opts);
-  const whereuseHits = {};
+  const whereuseHits = calGpPassHits();
   // ★ 2026-12-22：倒序还原（外层先、内层后），与 calRenderWithIncludes 同口径，防嵌套 include 占位符裸露。
   Array.from(ph).reverse().forEach(([tok, v]) => {
     const box = v.isBreakdown ? calGpBreakdownBoxHtml(v.tree, v.directive, v.showCount, v.folded, v.showDirective, v.srcLine)
@@ -2845,7 +2866,7 @@ function calTaskLineWithIncludes(line, index, uid, i, canEdit, opts) {
     if (v.isWhereuse || v.isWhereuseName || v.isWhereuseText) whereuseHits[v.boxNo] = v.hits;
     html = html.split(tok).join(box);
   });
-  return calRestoreMacroDefLines(calMacroRestoreErrors(html + calDrawerBodiesPayload(index) + calGpWhereusePayload(whereuseHits), macroExp.errors), macroDefProtect.payloads);
+  return calRestoreMacroDefLines(calMacroRestoreErrors(html, macroExp.errors), macroDefProtect.payloads);
 }
 // ========== 🆕 2026-11-20：{list NAME} 列出「所有具名围栏」的名称清单（与桌面 tl 同口径） ==========
 //   · {gpJ|NAME="X"} 算具名；{gpJ} 无 NAME 不算。每个名称是可点击 .gp-name-ref 胶囊，复用现有跳转委托。
@@ -4110,9 +4131,12 @@ function calGpMenuInstall() {
   const restoreAll = (root) => {
     const scope = root && root.querySelectorAll ? root : document;
     const boxes = scope.querySelectorAll ? scope.querySelectorAll('.gp-menu-box') : [];
-    Array.prototype.forEach.call(boxes, (box) => {
-      if (box.getAttribute && box.getAttribute('data-gp-menu-restored') === '1') return;
-      const want = memory.get(keyOf(box));
+      Array.prototype.forEach.call(boxes, (box) => {
+        if (box.getAttribute && box.getAttribute('data-gp-menu-restored') === '1') return;
+        // ★ 2026-12-23：选项预览区(.gp-menu-content)里的嵌套 {menu} 只按预展开 data-content 显示，
+        //   ⛔不得被别处「同指令原文」的记忆跨位置自动回填（与桌面 tlGpMenuInstall 同口径）。
+        if (box.closest && box.closest('.gp-menu-content')) return;
+        const want = memory.get(keyOf(box));
       if (!want) return;
       const chips = box.querySelectorAll ? box.querySelectorAll('.gp-menu-chip') : [];
       let pick = null;
@@ -4994,6 +5018,10 @@ function calCollectGpIncludeIndex() {
 //   ⚠️ 调用方 Caption 是宏自身的说明（记 gpMacroNote 供徽标显示），⛔不覆写内层指令原本的 Caption。
 const CAL_MACRO_RE_ANY = /\{macro\s[^}]*\}/i;
 const CAL_MACRO_RE_ONE = /\{macro\s[^}]*\}/gi;
+// ★ 2026-12-23：简写 {宏="别名"} ≡ {macro NAME="别名"}——渲染前就地归一，后续宏链零改动（与桌面 tlMacroShortNormalize 同口径）。
+function calMacroShortNormalize(text) {
+  return String(text == null ? '' : text).replace(/\{\s*宏\s*=/g, '{macro NAME=');
+}
 // ★ 2026-12-23：宏定义行 `"别名" : "指令源码"` 只作说明文本展示，渲染时不展开其中的花刮号指令。
 //   判据与 calCollectGpMacroTable 完全同口径（仅多允许行首 -/+/* 列表符），值贪婪到行尾最后一个引号。
 const CAL_MACRO_DEF_LINE_RE = /^(\s*(?:[-*+]\s+)?)((?:"[^"\n]+"|'[^'\n]+'|“[^”\n]+”)\s*(?::|→|=>)\s*)"(.*)"(\s*)$/;
@@ -5106,11 +5134,11 @@ function calMacroApplyOverrides(directive, overrides) {
 }
 // 就地展开：跳过代码围栏；展开链防递归；错误产占位符（渲染后还原成错误框）。
 function calExpandMacros(text, table) {
-  const src = String(text == null ? '' : text);
+  const src = calMacroShortNormalize(text);
   if (!src || !CAL_MACRO_RE_ANY.test(src)) return { text: src, errors: [] };
   const errors = [];
   const tableMap = table && typeof table.get === 'function' ? table : new Map();
-  const expand = (s, chain) => String(s).replace(CAL_MACRO_RE_ONE, (m) => {
+  const expand = (s, chain) => calMacroShortNormalize(s).replace(CAL_MACRO_RE_ONE, (m) => {
     const alias = calMacroReadAttr(m, 'name');
     const key = calMacroNorm(alias);
     if (!key) return m;
@@ -5474,7 +5502,7 @@ function calGroupMd(rawMd, fallback, fenceWrap) {
   return on ? calApplyGroupMarkers(rawMd, true)
     : (calGroupWasOn ? calApplyGroupMarkers(rawMd, false) : rawMd);
 }
-function calRenderNotes(notes, uid, forceEditable) {
+function calRenderNotesCore(notes, uid, forceEditable) {
   if (!notes) return '';
   const raw = String(notes).replace(/\r\n/g, '\n');
   // 🆕 2026-11-16：整份 notes 只建一次 {include} 索引，无语法时不扫描。
@@ -5585,6 +5613,13 @@ function calRenderNotes(notes, uid, forceEditable) {
       calRenderWithIncludes(prepared, gpIncludeIndex, b.start) + '</div>';
   });
   return injectMenus(out);
+}
+function calRenderNotes(notes, uid, forceEditable) {
+  const _top = calGpPassEnter();
+  try {
+    const result = calRenderNotesCore(notes, uid, forceEditable);
+    return _top ? String(result || '') + calGpPassPayload(true) : result;
+  } finally { calGpPassLeave(); }
 }
 // 最小 MD 表達單元切分（與桌面 tlSplitMdBlocks 同演算法）：回傳 [{start,end,type}]（行索引含頭尾，end 不是開區間）。
 //   code 代碼圍欄整塊原子 / table 表格 / heading 標題 / hr 分隔線 / quote 引用 / task 勾選行（逐行）/
