@@ -295,7 +295,20 @@
 
   .content a.ref-sup { font-size: .65em; vertical-align: super; }
   .content a.ref-sub { font-size: .65em; vertical-align: sub; }
+
+  /* 🆕 独立窗体显示 include 内容：尊重 [hidden] 且隐藏编辑器专用的属性抽屉（此窗体只读） */
+  [hidden] { display: none !important; }
+  .gp-param-drawer { display: none !important; }
+  /* 便利贴主题跟随（与 desktop-note.html 同一套 --note-bg / --note-fg，内容渲染交 gp-content.css） */
+  body.is-gp-include { background: var(--note-bg, #fffbe8); color: var(--note-fg, #33384a); }
+  body.is-gp-include .topbar,
+  body.is-gp-include .searchbar { background: var(--note-bg, #fffbe8); color: var(--note-fg, #33384a); border-color: rgba(212,175,55,.45); }
+  body.is-gp-include .searchbar input,
+  body.is-gp-include .searchbar button { background: rgba(255,255,255,.45); color: var(--note-fg, #33384a); border-color: rgba(212,175,55,.45); }
+  body.is-gp-include .searchbar button:hover { border-color: #D4AF37; color: #9a7b12; }
 </style>
+<!-- 🆕 与便利贴共用同一份内容渲染 CSS（.body / #body / .gp-* / .is-gp），避免两处渲染口径漂移 -->
+<link rel="stylesheet" href="gp-content.css">
 </head>
 <body>
   <div class="topbar" id="title">卡片</div>
@@ -329,7 +342,14 @@
       if (data.dark) document.body.classList.add('dark');
       document.getElementById('title').textContent = data.title || '卡片';
       document.title = data.title || '卡片';
-      document.getElementById('content').innerHTML = data.html || '';
+      const contentEl = document.getElementById('content');
+      contentEl.innerHTML = data.html || '';
+      // 🆕 include 选项内容自带 <div class="body" id="body"> 与便利贴主题变量：
+      //    去掉 .content 旧卡片样式避免串扰，整窗底色/顶栏跟随便利贴，内容完全由 gp-content.css 渲染。
+      if (contentEl.querySelector(':scope > #body')) {
+        contentEl.classList.remove('content');
+        document.body.classList.add('is-gp-include');
+      }
       reapplyDocSearch();
     } catch (e) {
       document.getElementById('content').textContent = '内容解析失败：' + e.message;

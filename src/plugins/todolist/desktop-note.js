@@ -3955,7 +3955,26 @@ function noteMenuIncludeOpen(e) {
   noteBlockMenuClose();
   vsrGotoMenuClose();
   noteTermMenuClose();
-  noteMenuIncludeTarget = { name: name, kind: kind, chip: chip };
+  //   data-content 存的是该选项已展开的 HTML（属性转义），getAttribute 自动反转义；
+  //   供「以独立窗体显示include内容」直接复用，⛔不重新解析原文或写回。
+  //   同时取当前便利贴的纸色/字色，使独立窗体与便利贴画面完全同色系。
+  const noteEl0 = document.getElementById('note');
+  const noteCs = noteEl0 ? getComputedStyle(noteEl0) : null;
+  const noteBg = (noteCs && noteCs.backgroundColor) || '#fffbe8';
+  const noteFg = (noteEl0 && noteEl0.style.getPropertyValue('--note-fg')) || (noteCs && noteCs.color) || '#33384a';
+  const bodyCs = document.getElementById('body') ? getComputedStyle(document.getElementById('body')) : null;
+  const noteFs = (bodyCs && bodyCs.fontSize) || '12px';
+  const noteFw = (bodyCs && bodyCs.fontWeight) || '400';
+  noteMenuIncludeTarget = {
+    name: name,
+    kind: kind,
+    chip: chip,
+    html: String(chip.getAttribute('data-content') || ''),
+    noteBg: noteBg,
+    noteFg: noteFg,
+    noteFs: noteFs,
+    noteFw: noteFw
+  };
   const menu = document.getElementById('noteMenuIncludeMenu');
   if (!menu) return;
   const info = menu.querySelector('.nami[data-act="line"]');
@@ -10207,8 +10226,31 @@ document.addEventListener('keydown', (e) => {
       if (!item || item.disabled) return;
       e.stopPropagation();
       const t = noteMenuIncludeTarget;
+      const act = item.getAttribute('data-act');
       noteMenuIncludeClose();       // 会清掉 target，故先存副本
-      if (!t || item.getAttribute('data-act') !== 'jump-include') return;
+      if (!t) return;
+      if (act === 'show-include-window') {
+        // 复用主进程既有 open-card-window（与 index.html::openDocWindow 同口径），⛔不新增 IPC
+        // 包一层 <div class="body" id="body"> 并带上便利贴主题变量 → 命中 gp-content.css 的同一套渲染规则，
+        // 与便利贴内 .gp-menu-content 的显示结果完全一致。
+        const dark = document.body.classList.contains('dark');
+        const safeColor = (v, fb) => (/^[a-zA-Z0-9#(),.%\s-]+$/.test(String(v || '')) ? String(v).trim() : fb);
+        const noteBg = safeColor(t.noteBg, '#fffbe8');
+        const noteFg = safeColor(t.noteFg, '#33384a');
+        const noteFs = safeColor(t.noteFs, '12px');
+        const noteFw = safeColor(t.noteFw, '400');
+        const html = '<style>:root{--note-bg:' + noteBg + ';--note-fg:' + noteFg + '}</style>' +
+          '<div class="body" id="body" style="font-size:' + noteFs + ';font-weight:' + noteFw + '">' +
+          (t.html || '<p>该选项暂无可显示内容</p>') + '</div>';
+        ipcRenderer.invoke('open-card-window', {
+          id: 'include:' + t.name,
+          title: t.name,
+          html: html,
+          dark: dark
+        }).catch(() => {});
+        return;
+      }
+      if (act !== 'jump-include') return;
       noteRecordGpJumpHistory(t.name, t.kind === 'term');
       const titleText = (document.getElementById('title') || {}).textContent || '';
       ipcRenderer.invoke('wake-main-from-note', {
