@@ -4486,6 +4486,30 @@
       const truthy = (key) => boolTri(key) === true;
       return { name, kind, lookupKey, showLabel: truthy('showLabel'), showDirective: truthy('showDirective'), folded: boolTri('folded') };
     }
+    // ★ 2026-12-24：{include} 递归展开时整颗保护行内 {menu ...} token ——
+    //   {menu} 的选项指令里允许写 {include}，若被外层 include 递归先吃掉，
+    //   会把结果框 HTML 塞进 menu 原文 → data-gp-menu-key 开标签断裂／串入别处内容／双 observer 死循环。
+    //   复用 tlScanMenuTokens 的「引号感知＋花括号配对」；占位符保留原 token 换行数防 inFence/行号漂移。
+    function tlProtectMenuTokensInIncludeExpand(src) {
+      const s = String(src == null ? '' : src);
+      const tokens = (typeof tlScanMenuTokens === 'function') ? tlScanMenuTokens(s) : [];
+      if (!tokens.length) return { text: s, payloads: [] };
+      const payloads = [];
+      let out = s;
+      for (let k = tokens.length - 1; k >= 0; k--) {
+        const t = tokens[k];
+        const nl = (String(t.token).match(/\n/g) || []).length;
+        const tok = '%%TLMENUPROTINC_' + payloads.length + '_ZZ%%' + (nl ? '\n'.repeat(nl) : '');
+        payloads.push({ tok: tok, value: t.token });
+        out = out.slice(0, t.index) + tok + out.slice(t.end);
+      }
+      return { text: out, payloads: payloads };
+    }
+    function tlRestoreMenuTokensInIncludeExpand(html, payloads) {
+      let out = String(html);
+      for (let i = 0; i < payloads.length; i++) out = out.split(payloads[i].tok).join(payloads[i].value);
+      return out;
+    }
     function tlExpandGpIncludes(text, index, renderInsert) {
       const src = String(text == null ? '' : text);
       // picture= 不依赖围栏索引：即使 index 为空也要展开。
@@ -4496,8 +4520,13 @@
       const render = typeof renderInsert === 'function' ? renderInsert : (raw) => raw;
       const expand = (s, depth, chain) => {
         if (depth > MAX_DEPTH) return s;
+        const prot = tlProtectMenuTokensInIncludeExpand(s);
+        // ★ 2026-12-24 定案：允许渲染 1～4 层，第 5 层（depth>=4）正文里的原始源码指令才转纯文本；
+        //   宏定义行任何深度都只作文本，宏展开产出的指令照常展开。
+        const protBody = (depth >= 4 && typeof tlProtectSourceDirectivesInBody === 'function')
+          ? tlProtectSourceDirectivesInBody(prot.text) : { text: prot.text, payloads: [] };
         let inFence = false;
-        return String(s).split('\n').map((line) => {
+        const expanded = String(protBody.text).split('\n').map((line) => {
           if (/^\s*(```|~~~)/.test(line)) { inFence = !inFence; return line; }
           if (inFence || !RE_ANY.test(line)) return line;
           // ★ 2026-12-23：宏定义行里的 {include …} 只作文本展示（含宏调用/include 展开出来的库正文）。
@@ -4519,6 +4548,9 @@
             }).join('');
           });
         }).join('\n');
+        let out = tlRestoreMenuTokensInIncludeExpand(expanded, prot.payloads);
+        if (protBody.payloads.length) out = tlRestoreSourceDirectivesInBody(out, protBody.payloads);
+        return out;
       };
       return expand(src, 0, new Set());
     }
@@ -4735,6 +4767,9 @@
       if (scope.classList && scope.classList.contains('gp-include-box')) boxes.push(scope);
       Array.prototype.forEach.call(scope.querySelectorAll('.gp-include-box') || [], (b) => boxes.push(b));
       Array.prototype.forEach.call(boxes, (box) => {
+        // ★ 2026-12-24：残缺框（开标签断裂导致无抽屉/无原文指令）不得参与 emoji 折叠按钮注入，
+        //   否则 tl/gp 双引擎 document Observer 会互相插入/移除按钮陷入死循环（主窗当机）。
+        if (!box.querySelector('.gp-param-drawer') && !box.querySelector('.gp-include-directive')) return;
         const dirEl = box.querySelector ? box.querySelector('.gp-include-directive') : null;
         const text = dirEl ? String(dirEl.textContent || '')
           : String(box.getAttribute && box.getAttribute('data-gp-menu-key') || '');
@@ -5413,7 +5448,10 @@
         const nameCtrl = tlGpDrawerCtrl(box, 'includeName');
         const chosen = String(p.includeName == null ? '' : p.includeName);
         if (nameCtrl) nameCtrl.value = chosen;
-        if (chosen) tlGpDrawerApplyName(box, chosen);
+        // ★ 2026-12-24：名称未变时⛔不可用 Plain payload 覆写正文（会抹掉 1～3 层已渲染的结果框）；
+        //   仅用户真的改了名称才从 payload 重渲染。
+        const cur = String(box.getAttribute('data-gp-include') || '').trim().toLowerCase();
+        if (chosen && chosen.trim().toLowerCase() !== cur) tlGpDrawerApplyName(box, chosen);
       }
       // ★ breakdown 的输入框是 TERM 本体：换词要重算关系树，⛔不能落进 gp-name-list-box 的 pattern 过滤。
       if (box.classList && box.classList.contains('gp-breakdown-box')) {
@@ -5455,28 +5493,99 @@
     //   · 其余行 → 走与外层相同的 term/marker/nameRef/markdown 管线，术语胶囊与日期标记一致。
     //   · 整包塞进 <div class="gp-include-box">（块级！能合法包住 <p>/<ul>；用 <span> 会被浏览器把块级内容挤出框外），
     //     CSS display:block ＋ dashed 边框做视觉区隔。
+    // ★ 2026-12-24：include 正文的 checkbox 行统一转成只读 .ev-md-check（不挂 uid/onclick/data-line），
+    //   Html 链与 Plain 链共用，避免点选菜单项与翻页返回时同一行出现 `<ul><li><input>` 与 `.ev-md-check` 两种口径。
+    function tlGpIncludeBodyCheckboxLines(raw) {
+      const CHK_RE = /^\s*-\s+\[[ xX]\]\s?/;
+      return String(raw == null ? '' : raw).split('\n').map((l) =>
+        (CHK_RE.test(l) && typeof tlTaskLineHtml === 'function')
+          ? tlTaskLineHtml(l, null, 0, false, {}) : l).join('\n');
+    }
+    // ★ 2026-12-24：裸 HTML 的 .ev-md-check 行若紧接 `---`/`===`，marked 会按 GFM setext 把它包成 <h2>
+    //   → 1.5em/700 且吞掉分割线（用户回报「翻页前字大」）。按 renderMarkdown 已有「内联 HTML 后插空行」同口径插入空行。
+    function tlGpIncludeBodyProtectSetext(src) {
+      const lines = String(src == null ? '' : src).split('\n');
+      for (let i = 0; i < lines.length - 1; i++) {
+        if (/^\s*<span class="ev-md-check\b/.test(lines[i]) && /^\s*(?:-{3,}|={3,})\s*$/.test(lines[i + 1])) {
+          lines.splice(i + 1, 0, '');
+          i++;
+        }
+      }
+      return lines.join('\n');
+    }
     // 纯 markdown 正文：只供隐藏 payload / 抽屉改名回填使用，⛔不跑指令展开链（防 index 全量预渲染递归爆炸）。
     function tlGpIncludeTextBodyPlainHtml(prepared) {
-      let html = renderMarkdown(tlRenderNameRefs(tlRenderTermDefs(tlRenderNoteMarkersLines(prepared))));
+      const safe = tlGpIncludeBodyProtectSetext(tlGpIncludeBodyCheckboxLines(prepared));
+      let html = renderMarkdown(tlRenderNameRefs(tlRenderTermDefs(tlRenderNoteMarkersLines(safe))));
       if (/^<p>[\s\S]*<\/p>$/.test(html) && !/<\/p>\s*<p>/.test(html) && !/<ul[\s>]/.test(html) && !/<ol[\s>]/.test(html)) {
         html = html.replace(/^<p>([\s\S]*?)<\/p>\s*$/, '$1').trim();
       }
       return html;
     }
+    // ★ 2026-12-24：第 5 层起正文里的原始源码 {menu ...} / {include ...} 只作文本展示；
+    //   前 4 层照常展开（用户要求「最多渲染四层，第 5 层才不渲染直接显示文本」）。
+    function tlProtectSourceDirectivesInBody(src) {
+      const s = String(src == null ? '' : src);
+      const spans = (typeof tlScanMenuTokens === 'function' ? tlScanMenuTokens(s) : [])
+        .map((t) => ({ index: t.index, end: t.end, token: t.token }));
+      const RE = /\{include\s[^}]*\}/gi;
+      let m;
+      while ((m = RE.exec(s))) {
+        if (spans.some((sp) => m.index >= sp.index && m.index < sp.end)) continue;
+        spans.push({ index: m.index, end: m.index + m[0].length, token: m[0] });
+      }
+      if (!spans.length) return { text: s, payloads: [] };
+      const payloads = [];
+      let out = s;
+      spans.sort((a, b) => b.index - a.index).forEach((sp, n) => {
+        const nl = (String(sp.token).match(/\n/g) || []).length;
+        const tok = '%%TLBODYLIT_' + n + '_ZZ%%' + (nl ? '\n'.repeat(nl) : '');
+        payloads.push({ tok: tok, value: sp.token });
+        out = out.slice(0, sp.index) + tok + out.slice(sp.end);
+      });
+      return { text: out, payloads: payloads };
+    }
+    // ★ 2026-12-24：受保护源码指令显示层仍要把 GFM emoji 短码转字符（与 Plain/payload 链同口径），
+    //   否则点击后 data-content 显示 emoji=:purple_heart:，翻页 hydrate 后显示 emoji=💜。
+    //   复用 GpEmojiShort（同源 gemoji-data），未知短码原样保留；⛔不写回原文。
+    function tlRestoreEmojiShortsInText(s) {
+      return String(s == null ? '' : s).replace(/:([a-z0-9_+-]+):/gi, (m, nm) => {
+        const key = nm.toLowerCase();
+        const glyph = (typeof GpEmojiShort !== 'undefined' && GpEmojiShort.glyphOf)
+          ? GpEmojiShort.glyphOf(':' + key + ':')
+          : (typeof window !== 'undefined' && window.gemojiData ? window.gemojiData[key] : '');
+        return glyph && glyph !== ':' + key + ':' ? glyph : m;
+      });
+    }
+    function tlRestoreSourceDirectivesInBody(html, payloads) {
+      let out = String(html);
+      // ⛔不可 tlEscapeHtml：结果 HTML 还要被 tlGpMenuBoxHtml 塞进 data-content 属性再转义一次，
+      //   双重转义会让用户看到 &quot; 字面量；与 *RestoreMenuTokensInIncludeExpand 同口径还原原文。
+      for (let i = 0; i < payloads.length; i++) {
+        out = out.split(payloads[i].tok).join(tlRestoreEmojiShortsInText(payloads[i].value));
+      }
+      return out;
+    }
     let _tlIncludeBodyDepth = 0;
+    // ★ 2026-12-24：第 5 层（_d>=4）快路径——所有花刮号指令只显示文本（emoji 短码转字符），⛔不生成结果框。
+    function tlGpRenderLayerText(text) {
+      const macroDefProtect = tlProtectMacroDefLines(text);
+      const prot = tlProtectSourceDirectivesInBody(macroDefProtect.text);
+      const html = renderMarkdown(tlRenderNameRefs(tlRenderTermDefs(tlRenderNoteMarkersLines(prot.text))));
+      return tlRestoreMacroDefLines(tlRestoreSourceDirectivesInBody(html, prot.payloads), macroDefProtect.payloads);
+    }
     function tlGpIncludeTextBodyHtml(raw, indexArg) {
-      const CHK_RE = /^\s*-\s+\[[ xX]\]\s?/;
-      const prepared = String(raw == null ? '' : raw).split('\n').map((l) =>
-        (CHK_RE.test(l) && typeof tlTaskLineHtml === 'function')
-          ? tlTaskLineHtml(l, null, 0, false, {}) : l).join('\n');
-      // ★ 2026-12-23：include 正文里也可能有「宏的使用」等非定义行花刮号指令，交回完整展开链；
-      //   定义行由 tlProtectMacroDefLines 保护仍只显示文本。深度上限防自引用 include 无限递归。
-      if (typeof tlRenderWithIncludes === 'function' && _tlIncludeBodyDepth < 4) {
+      const prepared = tlGpIncludeBodyProtectSetext(tlGpIncludeBodyCheckboxLines(raw));
+      // ★ 2026-12-24：1～4 层交回完整展开链；仅进入前 _d>=3（即第 5 层内容）先保护源码指令只作文本。
+      if (typeof tlRenderWithIncludes === 'function' && _tlIncludeBodyDepth < 5) {
         const idx = (indexArg && typeof indexArg.get === 'function')
           ? indexArg : (typeof tlCollectGpIncludeIndex === 'function' ? tlCollectGpIncludeIndex() : null);
+        const prot = (_tlIncludeBodyDepth >= 3) ? tlProtectSourceDirectivesInBody(prepared) : { text: prepared, payloads: [] };
         _tlIncludeBodyDepth++;
-        try { return tlRenderWithIncludes(prepared, idx); }
-        finally { _tlIncludeBodyDepth--; }
+        try {
+          const html = tlRenderWithIncludes(prot.text, idx);
+          return prot.payloads.length ? tlRestoreSourceDirectivesInBody(html, prot.payloads) : html;
+        } finally { _tlIncludeBodyDepth--; }
       }
       return tlGpIncludeTextBodyPlainHtml(prepared);
     }
@@ -5801,6 +5910,8 @@
         + (Object.keys(hits).length ? tlGpWhereusePayload(hits) : '');
     }
     function tlRenderWithIncludes(text, index) {
+      // ★ 2026-12-24：超过 4 层的内容（含 {menu} 选项预计算）一律只显示文本，⛔不再生成结果框。
+      if (_tlIncludeBodyDepth >= 4) return tlGpRenderLayerText(text);
       tlGpPassNoteIndex(index);
       // ★ 2026-12-23：先保护宏定义行 `"别名" : "指令源码"`，其中的花刮号指令只作文本展示、不参与展开。
       const macroDefProtect = tlProtectMacroDefLines(text);
@@ -6678,7 +6789,11 @@
         const parsed = tlParseMenuToken(t.token);
         const items = (parsed.items || []).map((it) => {
           let html = '';
-          try { html = tlRenderWithIncludes(it.directive, index); } catch (_) {
+          try {
+            _tlIncludeBodyDepth++;
+            try { html = tlRenderWithIncludes(it.directive, index); }
+            finally { _tlIncludeBodyDepth--; }
+          } catch (_) {
             html = '<div class="gp-include-missing">无法展开此指令：' + tlEscapeHtml(it.directive) + '</div>';
           }
           return { kind: 'MENU', name: it.label, quote: it.quote, directive: it.directive, html: html, hasNav: false };
@@ -6705,7 +6820,11 @@
         const parsed = tlParseMenuToken(t.token);
         const items = (parsed.items || []).map((it) => {
           let html = '';
-          try { html = tlRenderWithIncludes(it.directive, index); } catch (_) {
+          try {
+            _tlIncludeBodyDepth++;
+            try { html = tlRenderWithIncludes(it.directive, index); }
+            finally { _tlIncludeBodyDepth--; }
+          } catch (_) {
             html = '<div class="gp-include-missing">无法展开此指令：' + tlEscapeHtml(it.directive) + '</div>';
           }
           return { kind: 'MENU', name: it.label, quote: it.quote, directive: it.directive, html: html, hasNav: false };

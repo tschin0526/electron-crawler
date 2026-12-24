@@ -694,10 +694,10 @@ function noteCloseMenuToggle() {
   const btn = document.getElementById('miClose');
   if (!cm || !btn) return;
   if (cm.classList.contains('open')) { noteCloseMenuHide(); return; }
-  // 同一时间只留一套浮层菜单（☰ 主菜单＋四套右键菜单）
+  // 同一时间只留一套浮层菜单（☰ 主菜单＋五套右键菜单）
   const main = document.getElementById('menu');
   if (main) main.classList.remove('open');
-  noteFindSameClose(); noteBlockMenuClose(); vsrGotoMenuClose(); noteTermMenuClose();
+  noteFindSameClose(); noteBlockMenuClose(); vsrGotoMenuClose(); noteTermMenuClose(); noteMenuIncludeClose();
   // 🆕 配色跟「当前这张便利贴」一致：--note-bg／--note-fg 只挂在 #note（applyColor/applyContentFont），
   //    本菜单在 #note 外继承不到 → 开窗瞬间从 #note 取一份；翻页换色后下次开窗自动跟着换。
   //    ⚠️ 刻意不把变量提到 :root：#note 外的 viewRuleModal 等浮层有自己的深底配色，
@@ -3070,6 +3070,7 @@ async function noteFindSameOpen(e) {
   if (!dot) return;              // 不是小圆点：不拦截，交给浏览器原生右键
   e.preventDefault();            // 阻止原生右键
   noteTermMenuClose();           // 🆕 确认要开自己菜单后才收别套（TERM 胶囊菜单）
+  noteMenuIncludeClose();
   const uid = dot.getAttribute('data-uid') || '';
   const line = dot.getAttribute('data-line');
   const pt = { x: e.clientX, y: e.clientY };   // await 前先留住坐标（原生事件对象不回收，但留一手更安全）
@@ -3825,6 +3826,7 @@ function noteBlockMenuOpen(e) {
   noteBlockMenuTarget = { uid, start, end, type, mk: isMk, dot };
   noteFindSameClose();           // 关掉另一套菜单，避免重叠
   noteTermMenuClose();
+  noteMenuIncludeClose();
   const menu = document.getElementById('noteBlockMenu');
   if (!menu) return;
   // ★ v348：菜单里直接显示该区块在备注原文中的行号（与「切换编辑行程并定位」同一口径）。
@@ -3871,6 +3873,7 @@ function vsrGotoMenuOpen(e) {
   noteFindSameClose();          // 开这套菜单前，先收掉另三套，避免重叠
   noteBlockMenuClose();
   noteTermMenuClose();
+  noteMenuIncludeClose();
   vsrGotoSrc = src;
   const menu = document.getElementById('vsrGotoMenu');
   if (!menu) return;
@@ -3928,6 +3931,51 @@ function noteTermMenuClose() {
   const menu = document.getElementById('noteTermMenu');
   if (menu) menu.classList.remove('open');
   noteTermMenuName = '';
+}
+// 🆕 2026-12-24：右键 {menu} 执行结果里的 include 选项（.gp-menu-chip[data-menu-directive]）→
+//   下拉选单「📍 跳转到 include 内容的定位点」。只认指令为 {include NAME=...} / {include TERM=...} 的 chip；
+//   picture= 或 {list}/{whereuse} 等非 include 选项不拦截，交浏览器原生右键。
+//   定位本身不另写算法：复用 wake-main-from-note 既有 gp-name-jump / gp-term-jump → 主窗 tlJumpToGpName/Term。
+let noteMenuIncludeTarget = null;
+function noteMenuIncludeOpen(e) {
+  const chip = e.target && e.target.closest && e.target.closest('.gp-menu-chip[data-menu-directive]');
+  if (!chip) return;
+  const dir = String(chip.getAttribute('data-menu-directive') || '').trim();
+  if (!/^\s*\{include\s/i.test(dir)) return;
+  const parse = (typeof window !== 'undefined' && window.ViewStickyRules && window.ViewStickyRules.parseIncludeToken)
+    ? window.ViewStickyRules.parseIncludeToken : null;
+  if (!parse) return;
+  const p = parse(dir);
+  const name = String((p && p.name) || '').trim();
+  const kind = String((p && p.kind) || '').toLowerCase();
+  if (!name || (kind !== 'name' && kind !== 'term')) return;
+  e.preventDefault();
+  e.stopPropagation();
+  noteFindSameClose();
+  noteBlockMenuClose();
+  vsrGotoMenuClose();
+  noteTermMenuClose();
+  noteMenuIncludeTarget = { name: name, kind: kind, chip: chip };
+  const menu = document.getElementById('noteMenuIncludeMenu');
+  if (!menu) return;
+  const info = menu.querySelector('.nami[data-act="line"]');
+  if (info) info.textContent = 'ℹ️ include 目标：' + name;
+  menu.classList.add('open');    // 先开才量得到尺寸（base 是 display:none）
+  const noteEl = document.getElementById('note');
+  const rect = noteEl.getBoundingClientRect();
+  const mw = menu.offsetWidth || 200;
+  const mh = menu.offsetHeight || 64;
+  let left = e.clientX - rect.left;
+  let top = e.clientY - rect.top;
+  if (top + mh > rect.height - 2) top = Math.max(2, top - mh);
+  if (left + mw > rect.width - 2) left = Math.max(2, left - mw);
+  menu.style.left = String(Math.max(2, left)) + 'px';
+  menu.style.top = String(top) + 'px';
+}
+function noteMenuIncludeClose() {
+  const menu = document.getElementById('noteMenuIncludeMenu');
+  if (menu) menu.classList.remove('open');
+  noteMenuIncludeTarget = null;
 }
 // 🆕 置灰判断：查主进程术语字典，本地算「直接一层」亲属（与桌面 tlTermKin 同口径：toLowerCase 比对）。
 //   菜单先显示、查询回来才置灰：右键不该被 IPC 往返卡住；这段空窗点下去主窗会显示「暂无子节点」空态，无害。
@@ -9951,7 +9999,7 @@ function bindFlipSwipe(note) {
     const wr = wrap.getBoundingClientRect();
     if (e.clientX > wr.left + gutter.offsetWidth || e.clientY < wr.top || e.clientY > wr.bottom) return;
     e.preventDefault();
-    noteFindSameClose(); noteBlockMenuClose(); noteTermMenuClose();
+    noteFindSameClose(); noteBlockMenuClose(); noteTermMenuClose(); noteMenuIncludeClose();
     const note = document.getElementById('note');
     const rect = note ? note.getBoundingClientRect() : { left: 0, top: 0 };
     menu.classList.add('open');
@@ -10002,6 +10050,7 @@ document.addEventListener('contextmenu', noteFindSameOpen);
 document.addEventListener('contextmenu', noteBlockMenuOpen);
 document.addEventListener('contextmenu', vsrGotoMenuOpen);
 document.addEventListener('contextmenu', noteTermMenuOpen);
+document.addEventListener('contextmenu', noteMenuIncludeOpen);
 document.addEventListener('click', (e) => {
   const fsm = document.getElementById('noteFindSameMenu');
   if (fsm && fsm.classList.contains('open') && !(e.target.closest && e.target.closest('#noteFindSameMenu'))) noteFindSameClose();
@@ -10011,6 +10060,8 @@ document.addEventListener('click', (e) => {
   if (vm && vm.classList.contains('open') && !(e.target.closest && e.target.closest('#vsrGotoMenu'))) vsrGotoMenuClose();
   const tm = document.getElementById('noteTermMenu');
   if (tm && tm.classList.contains('open') && !(e.target.closest && e.target.closest('#noteTermMenu'))) noteTermMenuClose();
+  const im = document.getElementById('noteMenuIncludeMenu');
+  if (im && im.classList.contains('open') && !(e.target.closest && e.target.closest('#noteMenuIncludeMenu'))) noteMenuIncludeClose();
   // 🆕 × 的关闭选项菜单：点别处收起，但点 × 自己要留给 toggle（否则永远只能开不能关）。
   const cm = document.getElementById('noteCloseMenu');
   if (cm && cm.classList.contains('open')
@@ -10030,6 +10081,8 @@ document.addEventListener('keydown', (e) => {
   if (vm && vm.classList.contains('open')) { vsrGotoMenuClose(); return; }
   const tm = document.getElementById('noteTermMenu');
   if (tm && tm.classList.contains('open')) { noteTermMenuClose(); return; }
+  const im = document.getElementById('noteMenuIncludeMenu');
+  if (im && im.classList.contains('open')) { noteMenuIncludeClose(); return; }
   const ov = document.getElementById('findSameOv');
   if (ov && ov.classList.contains('show')) { hideNoteFindSame(); return; }
   const mt = document.getElementById('noteMoveToast');
@@ -10126,6 +10179,27 @@ document.addEventListener('keydown', (e) => {
       const mode = act === 'detail' ? 'detail' : (act === 'parent' ? 'parent' : 'children');
       try { ipcRenderer.invoke('wake-main-from-note', { key: KEY, action: 'glossary', term: name, mode: mode }); }
       catch (err) { window.alert('打开术语表失败：' + (err && err.message ? err.message : err)); }
+    });
+  }
+  const includeMenu = document.getElementById('noteMenuIncludeMenu');
+  if (includeMenu) {
+    // 🆕 2026-12-24：include 选项右键菜单 → 回主窗跳到该 include 引用围栏的定义位置
+    includeMenu.addEventListener('click', (e) => {
+      const item = e.target.closest && e.target.closest('.nami');
+      if (!item || item.disabled) return;
+      e.stopPropagation();
+      const t = noteMenuIncludeTarget;
+      noteMenuIncludeClose();       // 会清掉 target，故先存副本
+      if (!t || item.getAttribute('data-act') !== 'jump-include') return;
+      noteRecordGpJumpHistory(t.name, t.kind === 'term');
+      const titleText = (document.getElementById('title') || {}).textContent || '';
+      ipcRenderer.invoke('wake-main-from-note', {
+        key: KEY, idx: IDX, action: t.kind === 'term' ? 'gp-term-jump' : 'gp-name-jump', name: t.name,
+        scrollTop: currentScrollTop(),
+        localUnit: noteLocalUnitFromRef(t.chip),
+        locate: noteLocateFromRef(t.chip),
+        label: '便利贴「' + String(titleText).trim().slice(0, 24) + '」'
+      }).catch(() => {});
     });
   }
   const fsOv = document.getElementById('findSameOv');

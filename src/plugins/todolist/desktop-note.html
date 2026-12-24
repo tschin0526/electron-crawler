@@ -1939,6 +1939,12 @@
       <button type="button" class="nami" data-act="parent" role="menuitem">⬆ 显示此 TERM 的父节点</button>
       <button type="button" class="nami" data-act="detail" role="menuitem">📖 显示此 TERM 的详细说明</button>
     </div>
+    <!-- 🆕 2026-12-24：右键 {menu} 执行结果里的 include 选项（.gp-menu-chip[data-menu-directive]）→
+         下拉选单「跳转到 include 内容的定位点」；复用 #noteTermMenu 同款菜单样式与既有 gp-name-jump／gp-term-jump 定位链。 -->
+    <div class="note-addcheck-menu" id="noteMenuIncludeMenu" role="menu">
+      <button type="button" class="nami nami-line-info" data-act="line" role="menuitem" disabled>ℹ️ include 目标：?</button>
+      <button type="button" class="nami" data-act="jump-include" role="menuitem" title="跳转到该 include 所引用具名围栏的定义位置">📍 跳转到 include 内容的定位点</button>
+    </div>
     <div class="body" id="body"></div>
     <div class="tl-text-gutter-wrap" id="editAreaGutterWrap">
       <div class="tl-line-gutter" id="editAreaGutter"><div class="tl-line-gutter-inner" id="editAreaGutterInner"></div></div>

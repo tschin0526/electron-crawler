@@ -1520,6 +1520,28 @@ function calParseIncludeToken(token) {
   const truthy = (key) => boolTri(key) === true;
   return { name, kind, lookupKey, showLabel: truthy('showLabel'), showDirective: truthy('showDirective'), folded: boolTri('folded') };
 }
+// ★ 2026-12-24：与桌面 tl 同口径——{include} 递归展开时整颗保护 {menu ...} token，
+//   避免 menu 选项内的 {include} 被外层 include 递归提前吃掉（串内容／开标签断裂／双 observer 死循环）。
+function calProtectMenuTokensInIncludeExpand(src) {
+  const s = String(src == null ? '' : src);
+  const tokens = (typeof calScanMenuTokens === 'function') ? calScanMenuTokens(s) : [];
+  if (!tokens.length) return { text: s, payloads: [] };
+  const payloads = [];
+  let out = s;
+  for (let k = tokens.length - 1; k >= 0; k--) {
+    const t = tokens[k];
+    const nl = (String(t.token).match(/\n/g) || []).length;
+    const tok = '%%CALMENUPROTINC_' + payloads.length + '_ZZ%%' + (nl ? '\n'.repeat(nl) : '');
+    payloads.push({ tok: tok, value: t.token });
+    out = out.slice(0, t.index) + tok + out.slice(t.end);
+  }
+  return { text: out, payloads: payloads };
+}
+function calRestoreMenuTokensInIncludeExpand(html, payloads) {
+  let out = String(html);
+  for (let i = 0; i < payloads.length; i++) out = out.split(payloads[i].tok).join(payloads[i].value);
+  return out;
+}
 function calExpandGpIncludes(text, index, renderInsert) {
   const src = String(text == null ? '' : text);
   if (!src) return src;
@@ -1529,8 +1551,13 @@ function calExpandGpIncludes(text, index, renderInsert) {
   const render = typeof renderInsert === 'function' ? renderInsert : (raw) => raw;
   const expand = (s, depth, chain) => {
     if (depth > MAX_DEPTH) return s;
+    const prot = calProtectMenuTokensInIncludeExpand(s);
+    // ★ 2026-12-24 定案：允许渲染 1～4 层，第 5 层（depth>=4）正文里的原始源码指令才转纯文本；
+    //   宏定义行任何深度都只作文本，宏展开产出的指令照常展开。
+    const protBody = (depth >= 4 && typeof calProtectSourceDirectivesInBody === 'function')
+      ? calProtectSourceDirectivesInBody(prot.text) : { text: prot.text, payloads: [] };
     let inFence = false;
-    return String(s).split('\n').map((line) => {
+    const expanded = String(protBody.text).split('\n').map((line) => {
       if (/^\s*(```|~~~)/.test(line)) { inFence = !inFence; return line; }
       if (inFence || !RE_ANY.test(line)) return line;
       // ★ 2026-12-23：宏定义行里的 {include …} 只作文本展示（含宏调用/include 展开出来的库正文）。
@@ -1549,6 +1576,9 @@ function calExpandGpIncludes(text, index, renderInsert) {
         }).join('');
       });
     }).join('\n');
+    let out = calRestoreMenuTokensInIncludeExpand(expanded, prot.payloads);
+    if (protBody.payloads.length) out = calRestoreSourceDirectivesInBody(out, protBody.payloads);
+    return out;
   };
   return expand(src, 0, new Set());
 }
@@ -2509,7 +2539,9 @@ function calApplyGpParams(box, params) {
     const nameCtrl = calGpDrawerCtrl(box, 'includeName');
     const chosen = String(p.includeName == null ? '' : p.includeName);
     if (nameCtrl) nameCtrl.value = chosen;
-    if (chosen) calDrawerApplyName(box, chosen);
+    // ★ 2026-12-24：名称未变时⛔不可用 Plain payload 覆写正文（同 tl/gp）。
+    const cur = String(box.getAttribute('data-gp-include') || '').trim().toLowerCase();
+    if (chosen && chosen.trim().toLowerCase() !== cur) calDrawerApplyName(box, chosen);
   }
   if (box.classList && box.classList.contains('gp-breakdown-box')) {
     if ('term' in p) {
@@ -2545,28 +2577,95 @@ function calApplyGpParams(box, params) {
   else if (box.classList && box.classList.contains('gp-name-list-box')) calApplyListFilter(box, p.pattern || '', p.onlyFenced === true, p.onlySticky === true);
 }
 // 把 {include} 命中的围栏内部 markdown 预渲染成「只读 HTML ＋ 淡化虚线外框」（与桌面 tlGpIncludeBoxHtml 同口径）。
+// ★ 2026-12-24：与桌面 tl / VIEW gp 同口径——include 正文的 checkbox 行统一转只读 .ev-md-check，
+//   并防止裸 HTML 行紧接 `---`/`===` 时被 marked 当 setext 标题包成 <h2>（1.5em/700）。
+function calGpIncludeBodyCheckboxLines(raw) {
+  const CHK_RE = /^\s*[-*+]\s+\[[ xX]\]\s?/;
+  return String(raw == null ? '' : raw).split('\n').map((l) =>
+    (CHK_RE.test(l) && typeof calNoteCheckLineHtml === 'function')
+      ? calNoteCheckLineHtml(l, null, 0, false, {}) : calRenderNoteMarkers(l)).join('\n');
+}
+function calGpIncludeBodyProtectSetext(src) {
+  const lines = String(src == null ? '' : src).split('\n');
+  for (let i = 0; i < lines.length - 1; i++) {
+    if (/^\s*<span class="ev-md-check\b/.test(lines[i]) && /^\s*(?:-{3,}|={3,})\s*$/.test(lines[i + 1])) {
+      lines.splice(i + 1, 0, '');
+      i++;
+    }
+  }
+  return lines.join('\n');
+}
 // 纯 markdown 正文：只供隐藏 payload / 抽屉改名回填使用，⛔不跑指令展开链（防 index 全量预渲染递归爆炸）。
 function calGpIncludeTextBodyPlainHtml(prepared) {
-  let html = renderMarkdown(calRenderNameRefs(calRenderTermDefs(calRenderNoteMarkersLines(prepared))));
+  const safe = calGpIncludeBodyProtectSetext(calGpIncludeBodyCheckboxLines(prepared));
+  let html = renderMarkdown(calRenderNameRefs(calRenderTermDefs(calRenderNoteMarkersLines(safe))));
   if (/^<p>[\s\S]*<\/p>$/.test(html) && !/<\/p>\s*<p>/.test(html) && !/<ul[\s>]/.test(html) && !/<ol[\s>]/.test(html)) {
     html = html.replace(/^<p>([\s\S]*?)<\/p>\s*$/, '$1').trim();
   }
   return html;
 }
+// ★ 2026-12-24：第 4 层起正文里的原始源码 {menu ...} / {include ...} 只作文本展示（同 tl/gp）；
+//   前 3 层照常展开。
+function calProtectSourceDirectivesInBody(src) {
+  const s = String(src == null ? '' : src);
+  const spans = (typeof calScanMenuTokens === 'function' ? calScanMenuTokens(s) : [])
+    .map((t) => ({ index: t.index, end: t.end, token: t.token }));
+  const RE = /\{include\s[^}]*\}/gi;
+  let m;
+  while ((m = RE.exec(s))) {
+    if (spans.some((sp) => m.index >= sp.index && m.index < sp.end)) continue;
+    spans.push({ index: m.index, end: m.index + m[0].length, token: m[0] });
+  }
+  if (!spans.length) return { text: s, payloads: [] };
+  const payloads = [];
+  let out = s;
+  spans.sort((a, b) => b.index - a.index).forEach((sp, n) => {
+    const nl = (String(sp.token).match(/\n/g) || []).length;
+    const tok = '%%CALBODYLIT_' + n + '_ZZ%%' + (nl ? '\n'.repeat(nl) : '');
+    payloads.push({ tok: tok, value: sp.token });
+    out = out.slice(0, sp.index) + tok + out.slice(sp.end);
+  });
+  return { text: out, payloads: payloads };
+}
+// ★ 2026-12-24：受保护源码指令显示层仍要把 GFM emoji 短码转字符（与 Plain/payload 链同口径，同 tl/gp）。
+//   复用 GpEmojiShort（同源 gemoji-data），未知短码原样保留；⛔不写回原文。
+function calRestoreEmojiShortsInText(s) {
+  return String(s == null ? '' : s).replace(/:([a-z0-9_+-]+):/gi, (m, nm) => {
+    const key = nm.toLowerCase();
+    const glyph = (typeof GpEmojiShort !== 'undefined' && GpEmojiShort.glyphOf)
+      ? GpEmojiShort.glyphOf(':' + key + ':')
+      : (typeof window !== 'undefined' && window.gemojiData ? window.gemojiData[key] : '');
+    return glyph && glyph !== ':' + key + ':' ? glyph : m;
+  });
+}
+function calRestoreSourceDirectivesInBody(html, payloads) {
+  let out = String(html);
+  // ⛔不可 escapeHtml：结果 HTML 还会被塞进 data-content 属性再转义一次，双重转义会露出 &quot;。
+  for (let i = 0; i < payloads.length; i++) {
+    out = out.split(payloads[i].tok).join(calRestoreEmojiShortsInText(payloads[i].value));
+  }
+  return out;
+}
 let _calIncludeBodyDepth = 0;
+// ★ 2026-12-24：第 5 层（_d>=4）快路径——所有花刮号指令只显示文本（emoji 短码转字符），⛔不生成结果框。
+function calGpRenderLayerText(text) {
+  const macroDefProtect = calProtectMacroDefLines(text);
+  const prot = calProtectSourceDirectivesInBody(macroDefProtect.text);
+  const html = renderMarkdown(calRenderNameRefs(calRenderTermDefs(calRenderNoteMarkersLines(prot.text))));
+  return calRestoreMacroDefLines(calRestoreSourceDirectivesInBody(html, prot.payloads), macroDefProtect.payloads);
+}
 function calGpIncludeTextBodyHtml(raw, indexArg) {
-  const CHK_RE = /^\s*[-*+]\s+\[[ xX]\]\s?/;
-  const prepared = String(raw == null ? '' : raw).split('\n').map((l) =>
-    (CHK_RE.test(l) && typeof calNoteCheckLineHtml === 'function')
-      ? calNoteCheckLineHtml(l, null, 0, false, {}) : calRenderNoteMarkers(l)).join('\n');
-  // ★ 2026-12-23：include 正文里的「宏的使用」等非定义行花刮号指令交回完整展开链；
-  //   定义行由 calProtectMacroDefLines 保护仍只显示文本。深度上限防自引用 include 无限递归。
-  if (typeof calRenderWithIncludes === 'function' && _calIncludeBodyDepth < 4) {
+  const prepared = calGpIncludeBodyProtectSetext(calGpIncludeBodyCheckboxLines(raw));
+  // ★ 2026-12-24：1～4 层交回完整展开链；仅进入前 _d>=3（即第 5 层内容）先保护源码指令只作文本。
+  if (typeof calRenderWithIncludes === 'function' && _calIncludeBodyDepth < 5) {
     const idx = (indexArg && typeof indexArg.get === 'function')
       ? indexArg : (typeof calCollectGpIncludeIndex === 'function' ? calCollectGpIncludeIndex() : null);
+    const prot = (_calIncludeBodyDepth >= 3) ? calProtectSourceDirectivesInBody(prepared) : { text: prepared, payloads: [] };
     _calIncludeBodyDepth++;
-    try { return calRenderWithIncludes(prepared, idx, 0); }
-    finally { _calIncludeBodyDepth--; }
+    try {
+      const html = calRenderWithIncludes(prot.text, idx, 0);
+      return prot.payloads.length ? calRestoreSourceDirectivesInBody(html, prot.payloads) : html;
+    } finally { _calIncludeBodyDepth--; }
   }
   return calGpIncludeTextBodyPlainHtml(prepared);
 }
@@ -2627,6 +2726,8 @@ function calGpPassPayload(top) {
     + (Object.keys(hits).length ? calGpWhereusePayload(hits) : '');
 }
 function calRenderWithIncludes(text, index, baseLine) {
+  // ★ 2026-12-24：超过 4 层的内容（含 {menu} 选项预计算）一律只显示文本，⛔不再生成结果框。
+  if (_calIncludeBodyDepth >= 4) return calGpRenderLayerText(text);
   calGpPassNoteIndex(index);
   // ★ 2026-12-23：先保护宏定义行 `"别名" : "指令源码"`，其中的花刮号指令只作文本展示、不参与展开。
   const macroDefProtect = calProtectMacroDefLines(text);
@@ -3511,7 +3612,11 @@ function calExpandGpMenus(text, renderInsert, index, baseLine) {
     const parsed = calParseMenuToken(t.token);
     const items = (parsed.items || []).map((it) => {
       let html = '';
-      try { html = calRenderWithIncludes(it.directive, index, base); } catch (_) {
+      try {
+        _calIncludeBodyDepth++;
+        try { html = calRenderWithIncludes(it.directive, index, base); }
+        finally { _calIncludeBodyDepth--; }
+      } catch (_) {
         html = '<div class="gp-include-missing">无法展开此指令：' + calMenuEsc(it.directive) + '</div>';
       }
       return { kind: 'MENU', name: it.label, quote: it.quote, directive: it.directive, html: html, hasNav: false };
@@ -3535,7 +3640,11 @@ function calProtectMenuTokensForNotes(raw, index) {
     const parsed = calParseMenuToken(t.token);
     const items = (parsed.items || []).map((it) => {
       let html = '';
-      try { html = calRenderWithIncludes(it.directive, index, 0); } catch (_) {
+      try {
+        _calIncludeBodyDepth++;
+        try { html = calRenderWithIncludes(it.directive, index, 0); }
+        finally { _calIncludeBodyDepth--; }
+      } catch (_) {
         html = '<div class="gp-include-missing">无法展开此指令：' + calMenuEsc(it.directive) + '</div>';
       }
       return { kind: 'MENU', name: it.label, quote: it.quote, directive: it.directive, html: html, hasNav: false };

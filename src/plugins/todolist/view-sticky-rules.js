@@ -1139,6 +1139,28 @@
   // 就地展开：同名全部按原顺序插入到 {include} 语法所在位置（不在段尾追加），递归防环（深度 8），代码围栏内不解析。
   //   renderInsert(raw,name)：可选回调，把展开后的内容预渲染成 HTML（如 .gp-include-box）；无回调则返回纯文本。
   //   递归时把回调一并下传，保证嵌套 include 也套上同样的框。
+  // ★ 2026-12-24：与桌面 tl / LITE cal 同口径——整颗保护 {menu ...} token，
+  //   {menu} 选项里的 {include} 只能由 menu 展开链求值，⛔不可被外层 include 递归提前吃掉。
+  function gpProtectMenuTokensInIncludeExpand(src) {
+    const s = String(src == null ? '' : src);
+    const tokens = (typeof gpScanMenuTokens === 'function') ? gpScanMenuTokens(s) : [];
+    if (!tokens.length) return { text: s, payloads: [] };
+    const payloads = [];
+    let out = s;
+    for (let k = tokens.length - 1; k >= 0; k--) {
+      const t = tokens[k];
+      const nl = (String(t.token).match(/\n/g) || []).length;
+      const tok = '%%GPMENUPROTINC_' + payloads.length + '_ZZ%%' + (nl ? '\n'.repeat(nl) : '');
+      payloads.push({ tok: tok, value: t.token });
+      out = out.slice(0, t.index) + tok + out.slice(t.end);
+    }
+    return { text: out, payloads: payloads };
+  }
+  function gpRestoreMenuTokensInIncludeExpand(html, payloads) {
+    let out = String(html);
+    for (let i = 0; i < payloads.length; i++) out = out.split(payloads[i].tok).join(payloads[i].value);
+    return out;
+  }
   function gpExpandIncludesText(text, index, depth, chain, renderInsert) {
     const src = String(text == null ? '' : text);
     if (!src) return src;
@@ -1146,9 +1168,14 @@
     if (d > 8) return src;
     const seen = chain || new Set();
     const render = typeof renderInsert === 'function' ? renderInsert : null;
+    const prot = gpProtectMenuTokensInIncludeExpand(src);
+    // ★ 2026-12-24 定案：允许渲染 1～4 层，第 5 层（d>=4）正文里的原始源码指令才转纯文本；
+    //   宏定义行任何深度都只作文本，宏展开产出的指令照常展开。
+    const protBody = (d >= 4 && typeof gpProtectSourceDirectivesInBody === 'function')
+      ? gpProtectSourceDirectivesInBody(prot.text) : { text: prot.text, payloads: [] };
     let inFence = false;
     const out = [];
-    src.split('\n').forEach((line) => {
+    protBody.text.split('\n').forEach((line) => {
       if (FENCE_RE.test(line)) { inFence = !inFence; out.push(line); return; }
       if (inFence || !GP_INCLUDE_RE_ANY.test(line)) { out.push(line); return; }
       // ★ 2026-12-23：宏定义行里的 {include …} 只作文本展示（含 include 展开出来的库正文）。
@@ -1169,7 +1196,9 @@
         }).join('');
       }));
     });
-    return out.join('\n');
+    let restored = gpRestoreMenuTokensInIncludeExpand(out.join('\n'), prot.payloads);
+    if (protBody.payloads.length) restored = gpRestoreSourceDirectivesInBody(restored, protBody.payloads);
+    return restored;
   }
   // 单个名称的内容 → 只读 HTML（走 VIEW 既有管线：gpCheckboxLines → noteMarkersLines → termDefs → nameRefs → markdown）。
   function gpIncludeContentHtml(name, D, chain) {
@@ -1362,6 +1391,9 @@
     if (scope.classList && scope.classList.contains('gp-include-box')) boxes.push(scope);
     Array.prototype.forEach.call(scope.querySelectorAll('.gp-include-box') || [], (b) => boxes.push(b));
     Array.prototype.forEach.call(boxes, (box) => {
+      // ★ 2026-12-24：残缺框（开标签断裂导致无抽屉/无原文指令）不得参与 emoji 折叠按钮注入，
+      //   否则 tl/gp 双引擎 document Observer 会互相插入/移除按钮陷入死循环（主窗当机）。
+      if (!box.querySelector('.gp-param-drawer') && !box.querySelector('.gp-include-directive')) return;
       const dirEl = box.querySelector ? box.querySelector('.gp-include-directive') : null;
       const text = dirEl ? String(dirEl.textContent || '')
         : String(box.getAttribute && box.getAttribute('data-gp-menu-key') || '');
@@ -1851,6 +1883,10 @@
   }
   function gpGpDrawerInstall() {
     if (typeof document === 'undefined' || !document.addEventListener) return;
+    // ★ 2026-12-24：主窗同时加载 calendar-editor.js（tlGpDrawerInstall）与本脚本，
+    //   两套 document MutationObserver 会互踢 hydrate（emoji toggle / caption 增删）造成主窗当机。
+    //   主窗由 tl 端唯一负责抽屉 hydrate；本 install 只在便利贴 / VIEW 独立窗启用。
+    if (typeof location !== 'undefined' && /\/todolist\/index\.html$/i.test(String(location.pathname || ''))) return;
     if (typeof window !== 'undefined' && window.__gpDrawerBound) { gpGpDrawerHydrate(document); return; }
     if (typeof window !== 'undefined') window.__gpDrawerBound = true;
     document.addEventListener('click', (ev) => {
@@ -2030,7 +2066,10 @@
       const nameCtrl = gpGpDrawerCtrl(box, 'includeName');
       const chosen = String(p.includeName == null ? '' : p.includeName);
       if (nameCtrl) nameCtrl.value = chosen;
-      if (chosen) gpDrawerApplyName(box, chosen);
+      // ★ 2026-12-24：名称未变时⛔不可用 Plain payload 覆写正文（会抹掉 1～3 层已渲染的结果框）；
+      //   仅用户真的改了名称才从 payload 重渲染。
+      const cur = String(box.getAttribute('data-gp-include') || '').trim().toLowerCase();
+      if (chosen && chosen.trim().toLowerCase() !== cur) gpDrawerApplyName(box, chosen);
     }
     // ★ breakdown 的输入框是 TERM 本体：换词要重算关系树，⛔不能落进 gp-name-list-box 的 pattern 过滤。
     if (box.classList && box.classList.contains('gp-breakdown-box')) {
@@ -2072,18 +2111,10 @@
   // 单个 include 内容 → inline-safe 的 .gp-include-box HTML（就地替换 token 用）。
   //   与桌面 tlGpIncludeBoxHtml 同口径：checkbox 行先转只读 .ev-md-check（不挂 uid/onclick/data-line），
   //   再走 noteMarkers → termDefs → nameRefs → markdown，剥最外层 <p> 后包虚线框，避免二次 render 拆 <ul>／巢状 <p>。
-  // 纯 markdown 正文：只供隐藏 payload / 抽屉改名回填使用，⛔不跑指令展开链（防 index 全量预渲染递归爆炸）。
-  function gpIncludeTextBodyPlainHtml(prepared, D) {
-    const marked = noteMarkersLines(String(prepared == null ? '' : prepared), D);
-    let html = D.markdown(D.nameRefs(D.termDefs(marked)));
-    if (/^<p>[\s\S]*<\/p>$/.test(html) && !/<\/p>\s*<p>/.test(html) && !/<ul[\s>]/.test(html) && !/<ol[\s>]/.test(html)) {
-      html = html.replace(/^<p>([\s\S]*?)<\/p>\s*$/, '$1').trim();
-    }
-    return html;
-  }
-  let _gpIncludeBodyDepth = 0;
-  function gpIncludeTextBodyHtml(raw, D) {
-    const prepared = String(raw == null ? '' : raw).split('\n').map((l) => {
+  // ★ 2026-12-24：与桌面 tl / LITE cal 同口径——include 正文的 checkbox 行统一转只读 .ev-md-check，
+  //   并防止裸 HTML 行紧接 `---`/`===` 时被 marked 当 setext 标题包成 <h2>（1.5em/700）。
+  function gpIncludeBodyCheckboxLines(raw, D) {
+    return String(raw == null ? '' : raw).split('\n').map((l) => {
       const m = String(l || '').match(TASK_LINE_RE);
       if (!m) return l;
       const done = m[2] !== ' ';
@@ -2092,12 +2123,87 @@
         '<span class="ev-cb">' + (done ? '\u2713' : '') + '</span>' +
         '<span class="ev-md-check-text">' + textProcessed + '</span></span>';
     }).join('\n');
-    // ★ 2026-12-23：include 正文里的非定义行花刮号指令交回完整展开链（与 tl/cal 同口径）；
-    //   定义行由 gpProtectMacroDefLines 保护仍只显示文本。深度上限防自引用 include 无限递归。
-    if (_gpIncludeBodyDepth < 4) {
+  }
+  function gpIncludeBodyProtectSetext(src) {
+    const lines = String(src == null ? '' : src).split('\n');
+    for (let i = 0; i < lines.length - 1; i++) {
+      if (/^\s*<span class="ev-md-check\b/.test(lines[i]) && /^\s*(?:-{3,}|={3,})\s*$/.test(lines[i + 1])) {
+        lines.splice(i + 1, 0, '');
+        i++;
+      }
+    }
+    return lines.join('\n');
+  }
+  // 纯 markdown 正文：只供隐藏 payload / 抽屉改名回填使用，⛔不跑指令展开链（防 index 全量预渲染递归爆炸）。
+  function gpIncludeTextBodyPlainHtml(prepared, D) {
+    const safe = gpIncludeBodyProtectSetext(gpIncludeBodyCheckboxLines(prepared, D));
+    const marked = noteMarkersLines(safe, D);
+    let html = D.markdown(D.nameRefs(D.termDefs(marked)));
+    if (/^<p>[\s\S]*<\/p>$/.test(html) && !/<\/p>\s*<p>/.test(html) && !/<ul[\s>]/.test(html) && !/<ol[\s>]/.test(html)) {
+      html = html.replace(/^<p>([\s\S]*?)<\/p>\s*$/, '$1').trim();
+    }
+    return html;
+  }
+  // ★ 2026-12-24：第 5 层起正文里的原始源码 {menu ...} / {include ...} 只作文本展示（同 tl/cal）；
+  //   前 4 层照常展开。
+  function gpProtectSourceDirectivesInBody(src) {
+    const s = String(src == null ? '' : src);
+    const spans = (typeof gpScanMenuTokens === 'function' ? gpScanMenuTokens(s) : [])
+      .map((t) => ({ index: t.index, end: t.end, token: t.token }));
+    const RE = /\{include\s[^}]*\}/gi;
+    let m;
+    while ((m = RE.exec(s))) {
+      if (spans.some((sp) => m.index >= sp.index && m.index < sp.end)) continue;
+      spans.push({ index: m.index, end: m.index + m[0].length, token: m[0] });
+    }
+    if (!spans.length) return { text: s, payloads: [] };
+    const payloads = [];
+    let out = s;
+    spans.sort((a, b) => b.index - a.index).forEach((sp, n) => {
+      const nl = (String(sp.token).match(/\n/g) || []).length;
+      const tok = '%%GPBODYLIT_' + n + '_ZZ%%' + (nl ? '\n'.repeat(nl) : '');
+      payloads.push({ tok: tok, value: sp.token });
+      out = out.slice(0, sp.index) + tok + out.slice(sp.end);
+    });
+    return { text: out, payloads: payloads };
+  }
+  // ★ 2026-12-24：受保护源码指令显示层仍要把 GFM emoji 短码转字符（与 Plain/payload 链同口径，同 tl/cal）。
+  //   复用 GpEmojiShort（同源 gemoji-data），未知短码原样保留；⛔不写回原文。
+  function gpRestoreEmojiShortsInText(s) {
+    return String(s == null ? '' : s).replace(/:([a-z0-9_+-]+):/gi, (m, nm) => {
+      const key = nm.toLowerCase();
+      const glyph = (typeof GpEmojiShort !== 'undefined' && GpEmojiShort.glyphOf)
+        ? GpEmojiShort.glyphOf(':' + key + ':')
+        : (typeof window !== 'undefined' && window.gemojiData ? window.gemojiData[key] : '');
+      return glyph && glyph !== ':' + key + ':' ? glyph : m;
+    });
+  }
+  function gpRestoreSourceDirectivesInBody(html, payloads) {
+    let out = String(html);
+    // ⛔不可 gpMenuEsc：结果 HTML 还会被塞进 data-content 属性再转义一次，双重转义会露出 &quot;。
+    for (let i = 0; i < payloads.length; i++) {
+      out = out.split(payloads[i].tok).join(gpRestoreEmojiShortsInText(payloads[i].value));
+    }
+    return out;
+  }
+  let _gpIncludeBodyDepth = 0;
+  // ★ 2026-12-24：第 5 层（_d>=4）快路径——所有花刮号指令只显示文本（emoji 短码转字符），⛔不生成结果框。
+  function gpGpRenderLayerText(rawText, renderText, D) {
+    const macroDefProtect = gpProtectMacroDefLines(rawText);
+    const prot = gpProtectSourceDirectivesInBody(macroDefProtect.text);
+    const html = renderText(prot.text);
+    return gpRestoreMacroDefLines(gpRestoreSourceDirectivesInBody(html, prot.payloads), macroDefProtect.payloads, D);
+  }
+  function gpIncludeTextBodyHtml(raw, D) {
+    const prepared = gpIncludeBodyProtectSetext(gpIncludeBodyCheckboxLines(raw, D));
+    // ★ 2026-12-24：1～4 层交回完整展开链；仅进入前 _d>=3（即第 5 层内容）先保护源码指令只作文本。
+    if (_gpIncludeBodyDepth < 5) {
+      const prot = (_gpIncludeBodyDepth >= 3) ? gpProtectSourceDirectivesInBody(prepared) : { text: prepared, payloads: [] };
       _gpIncludeBodyDepth++;
-      try { return gpRenderWithIncludes(prepared, (s) => gpIncludeTextBodyPlainHtml(s, D), D); }
-      finally { _gpIncludeBodyDepth--; }
+      try {
+        const html = gpRenderWithIncludes(prot.text, (s) => gpIncludeTextBodyPlainHtml(s, D), D);
+        return prot.payloads.length ? gpRestoreSourceDirectivesInBody(html, prot.payloads) : html;
+      } finally { _gpIncludeBodyDepth--; }
     }
     return gpIncludeTextBodyPlainHtml(prepared, D);
   }
@@ -2195,6 +2301,8 @@
       + (Object.keys(hits).length ? gpWhereusePayload(hits, D) : '');
   }
   function gpRenderWithIncludes(rawText, renderText, D) {
+    // ★ 2026-12-24：超过 4 层的内容（含 {menu} 选项预计算）一律只显示文本，⛔不再生成结果框。
+    if (_gpIncludeBodyDepth >= 4) return gpGpRenderLayerText(rawText, renderText, D);
     gpPassNoteIndex(D && D.gpIncludeIndex);
     const macroDefProtect = gpProtectMacroDefLines(rawText);
     rawText = macroDefProtect.text;
@@ -3635,7 +3743,11 @@
       const parsed = gpParseMenuToken(t.token);
       const items = (parsed.items || []).map((it) => {
         let html = '';
-        try { html = gpRenderWithIncludes(it.directive, renderText, D); } catch (_) {
+        try {
+          _gpIncludeBodyDepth++;
+          try { html = gpRenderWithIncludes(it.directive, renderText, D); }
+          finally { _gpIncludeBodyDepth--; }
+        } catch (_) {
           html = '<div class="gp-include-missing">无法展开此指令：' + gpMenuEsc(it.directive) + '</div>';
         }
         return { kind: 'MENU', name: it.label, quote: it.quote, directive: it.directive, html: html, hasNav: false };
@@ -4156,7 +4268,9 @@
             DD && typeof DD.markdown === 'function') {
           try {
             const renderText = (t) => DD.markdown(DD.nameRefs(DD.termDefs(noteMarkersLines(t, DD))));
-            content = String(gpRenderWithIncludes(dir, renderText, DD) || '');
+            _gpIncludeBodyDepth++;
+            try { content = String(gpRenderWithIncludes(dir, renderText, DD) || ''); }
+            finally { _gpIncludeBodyDepth--; }
           } catch (_) {
             content = '<div class="gp-include-missing">无法展开此指令：' + gpMenuEsc(dir) + '</div>';
           }
@@ -4807,6 +4921,8 @@
     EMPTY_NOTES: EMPTY_NOTES,
     rowTypeOf: rowTypeOf, collectGroups: collectGroups, groupHeadMd: groupHeadMd,
     groupsToMd: groupsToMd, groupsToHtml: groupsToHtml, taskLineHtml: taskLineHtml,
-    buildRef: buildRef, buildRefs: buildRefs
+    buildRef: buildRef, buildRefs: buildRefs,
+    // ★ 2026-12-24：供便利贴 .gp-menu-chip 右键菜单复用同一份 include 解析口径（⛔不另写解析器）
+    parseIncludeToken: gpParseIncludeToken
   };
 })(typeof window !== 'undefined' ? window : globalThis);
