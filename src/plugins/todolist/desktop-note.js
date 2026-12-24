@@ -5360,6 +5360,24 @@ function noteInitIncludeFoldDelegate() {
         ipcRenderer.invoke('pmenu-select-set', { key: KEY, idx: IDX, ord: cord, index: String(cidx) }).catch(() => {});
       }
     }
+    // 🆕 2026-12-24：{menu} 行首「全部关闭」徽标 → 清选中态＋清空结果区＋主进程清除选择记忆（幂等）。
+    const menuClose = target.closest('.gp-menu-close-chip[data-gp-menu-close]');
+    if (menuClose) {
+      e.preventDefault();
+      e.stopPropagation();
+      const cbox = menuClose.closest('.gp-menu-box');
+      if (cbox) {
+        Array.prototype.forEach.call(cbox.querySelectorAll('.gp-menu-chip') || [], (c) => {
+          c.classList.remove('is-selected');
+          c.removeAttribute('data-gp-menu-selected');
+        });
+        const out = cbox.querySelector('.gp-menu-content');
+        if (out) out.innerHTML = '';
+        const mord = Array.prototype.indexOf.call(body.querySelectorAll('.gp-pmenu-box'), cbox);
+        if (mord >= 0) ipcRenderer.invoke('pmenu-select-set', { key: KEY, idx: IDX, ord: mord, index: '' }).catch(() => {});
+      }
+      return;
+    }
     // 🆕 2026-12-10：{menu} chip 也是 click，选择必须写进主进程内存（翻页/重绘后不初始化）。
     const menuChip = target.closest('.gp-menu-chip');
     if (menuChip) {

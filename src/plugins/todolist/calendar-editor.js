@@ -6885,7 +6885,10 @@
       const fold = '<label class="gp-include-fold" title="折叠/展开内容"><input type="checkbox" class="gp-include-fold-cb"' + foldAttr + '><span class="gp-include-fold-ico">\u25BE</span></label>';
       const legend = '<legend class="gp-include-label">' + fold + badge + '选单指令 <span class="gp-name-list-total">' + arr.length + '</span></legend>';
       const dirHtml = '<div class="gp-include-directive"' + (showDir ? '' : ' hidden') + '>' + tlEscapeHtml(directive || '') + '</div>' + tlGpExecDirectiveHtml(showDir);
-      const chips = arr.map((it, i) => '<button type="button" class="gp-menu-chip" data-menu-idx="' + i + '"' +
+      // ★ 2026-12-24：行首「全部关闭」徽标（⛔不带 gp-menu-chip，避免被 ordinal 计数与选中回填误认）
+      const closeChip = '<button type="button" class="gp-menu-close-chip" data-gp-menu-close="1"' +
+        ' title="全部关闭（折叠显示结果）" aria-label="全部关闭">✕</button>';
+      const chips = closeChip + arr.map((it, i) => '<button type="button" class="gp-menu-chip" data-menu-idx="' + i + '"' +
         ' data-menu-directive="' + tlEscapeHtml(it.directive || '') + '"' +
         ' data-content="' + tlEscapeHtml(it.html || '') + '">' + tlEscapeHtml(it.name || '') + '</button>').join('');
       const filterBar = '<div class="gp-list-filter-bar">' +
@@ -7436,6 +7439,17 @@
       if (!box || !box.querySelector) return 0;
       const wrap = box.querySelector('.gp-menu-chips');
       if (!wrap) return 0;
+      // ★ 2026-12-24：重建时确保「全部关闭」徽标存在且始终在最前
+      if (!wrap.querySelector('.gp-menu-close-chip')) {
+        const cb = document.createElement('button');
+        cb.type = 'button';
+        cb.className = 'gp-menu-close-chip';
+        cb.setAttribute('data-gp-menu-close', '1');
+        cb.setAttribute('title', '全部关闭（折叠显示结果）');
+        cb.setAttribute('aria-label', '全部关闭');
+        cb.textContent = '✕';
+        wrap.insertBefore(cb, wrap.firstChild);
+      }
       const have = wrap.querySelectorAll ? wrap.querySelectorAll('.gp-menu-chip').length : 0;
       if (have > 0) return have;
       const specs = tlGpMenuReadSpecs(box);
@@ -7611,6 +7625,21 @@
             });
             return;
           }
+        }
+        // ★ 2026-12-24：「全部关闭」徽标——清选中态＋清空结果区＋清模块记忆（⛔必须在 chip 分支前）
+        const closeBtn = t.closest('.gp-menu-close-chip[data-gp-menu-close]');
+        if (closeBtn) {
+          e.preventDefault(); e.stopPropagation();
+          const cbox = closeBtn.closest ? closeBtn.closest('.gp-menu-box') : null;
+          if (!cbox) return;
+          Array.prototype.forEach.call(cbox.querySelectorAll('.gp-menu-chip') || [], (c) => {
+            if (c.classList) c.classList.remove('is-selected');
+            if (c.removeAttribute) c.removeAttribute('data-gp-menu-selected');
+          });
+          const out = cbox.querySelector ? cbox.querySelector('.gp-menu-content') : null;
+          if (out) out.innerHTML = '';
+          memory.delete(keyOf(cbox));
+          return;
         }
         const chip = t.closest('.gp-menu-chip');
         if (!chip) return;
