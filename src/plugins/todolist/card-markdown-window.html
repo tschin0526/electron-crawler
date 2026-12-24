@@ -309,6 +309,9 @@
 </style>
 <!-- 🆕 与便利贴共用同一份内容渲染 CSS（.body / #body / .gp-* / .is-gp），避免两处渲染口径漂移 -->
 <link rel="stylesheet" href="gp-content.css">
+<!-- 🆕 与便利贴共用同一份纯 DOM 交互引擎：{menu} 切换/全部关闭、{enum}/{pmenu} 切换、折叠 checkbox、emoji 角标。
+     本窗体无 __tlMenuBound / __calMenuBound，加载后自动接管；⛔不写回 calendar.md -->
+<script src="view-sticky-rules.js"></script>
 </head>
 <body>
   <div class="topbar" id="title">卡片</div>
@@ -578,6 +581,34 @@
 
     // 🆕 图片查看链接（win-img:）点击 → 开新窗看图；cur: 链接在开头提前放行（在原浏览器开启）
     document.addEventListener('click', function (e) {
+      // 🆕 花刮号定位类按钮 → 复用主窗既有 wake-main-from-note 定位链（本窗体只读，不写回原文）
+      var t = e.target && e.target.closest ? e.target : null;
+      var label = '独立窗体「' + String(document.getElementById('title').textContent || '').trim().slice(0, 24) + '」';
+      var nameRef = t && t.closest('.gp-name-ref[data-gp-name-ref]');
+      if (nameRef) {
+        e.preventDefault(); e.stopPropagation();
+        var nm = String(nameRef.getAttribute('data-gp-name-ref') || '').trim();
+        if (nm && window.electronAPI && typeof window.electronAPI.invoke === 'function') {
+          window.electronAPI.invoke('wake-main-from-note', { action: 'gp-name-jump', name: nm, label: label }).catch(function () {});
+        }
+        return;
+      }
+      var locateGo = t && t.closest('.gp-locate-go[data-gp-locate-title], .gp-macro-jump[data-gp-locate-title]');
+      if (locateGo) {
+        e.preventDefault(); e.stopPropagation();
+        var fields = {
+          title: String(locateGo.getAttribute('data-gp-locate-title') || '').trim(),
+          date: String(locateGo.getAttribute('data-gp-locate-date') || '').trim(),
+          line: Number(locateGo.getAttribute('data-gp-locate-line'))
+        };
+        var uid = String(locateGo.getAttribute('data-gp-locate-uid') || '').trim();
+        if (uid) fields.uid = uid;
+        if (fields.title && /^\d{4}-\d{2}-\d{2}$/.test(fields.date) && Number.isInteger(fields.line) && fields.line > 0 &&
+            window.electronAPI && typeof window.electronAPI.invoke === 'function') {
+          window.electronAPI.invoke('wake-main-from-note', { action: 'gp-locate-jump', fields: fields, label: label }).catch(function () {});
+        }
+        return;
+      }
       // 🆕 在原浏览器开启链接（cur:）→ 不拦截，让本窗体就地导航（需 main 端 will-navigate 放行 http(s)）
       var curLink = e.target && e.target.closest ? e.target.closest('a.card-cur-link') : null;
       if (curLink) return;
