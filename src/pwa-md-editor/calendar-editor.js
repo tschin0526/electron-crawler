@@ -1942,6 +1942,7 @@ function calGpDrawerBuildDirectiveBase(box) {
     const parts = [pattern ? '{list ' + kind + '=' + q(pattern) : '{list ' + kind];
     // ★ 2026-11-30：onlyFenced 只在 TERM 版存在（NAME 无 TERM= 围栏概念，不拼）。
     if (kind === 'TERM') parts.push('onlyFenced=' + (b('onlyFenced') ? 'true' : 'false'));
+    if (kind === 'TERM') parts.push('toMenu=' + (b('toMenu') ? 'true' : 'false'));
     if (isSched) parts.push('onlySticky=' + (b('onlySticky') ? 'true' : 'false'));
     parts.push('showCount=' + (b('showCount') ? 'true' : 'false'));
     if (kind === 'NAME' || isSched) parts.push('toMenu=' + (b('toMenu') ? 'true' : 'false'));
@@ -2054,7 +2055,7 @@ function calGpDrawerInitFromSource(box) {
       : box.getAttribute('data-gp-term-list') === '1' ? 'TERM' : 'NAME';
     const p = calParseListToken(directive, kind);
     setCtrl('pattern', p.pattern, false);
-    if (kind === 'TERM') setCtrl('onlyFenced', p.onlyFenced, true);
+    if (kind === 'TERM') { setCtrl('onlyFenced', p.onlyFenced, true); setCtrl('toMenu', p.toMenu, true); }
     if (isSched) setCtrl('onlySticky', p.onlySticky, true);
     setCtrl('showCount', p.showCount, true);
     if (kind === 'NAME' || isSched) setCtrl('toMenu', p.toMenu, true);
@@ -2474,9 +2475,73 @@ function calGpDrawerScheduleListToMenu(box) {
   });
   return true;
 }
+// ★ 2026-12-25：{list TERM ... toMenu=true} 的术语菜单项（围栏正文完整展开预览＋定位按钮）。
+function calGpTermMenuItems(entries, pattern, onlyFenced) {
+  const pmenu = (typeof calCollectGpPmenuItems === 'function') ? calCollectGpPmenuItems('', 'TERM', true) : [];
+  const bodyBy = new Map();
+  (pmenu || []).forEach((it) => { bodyBy.set(String(it.name || '').toLowerCase(), String(it.body || '')); });
+  const infoBy = new Map();
+  if (typeof calCollectTerms === 'function') calCollectTerms().forEach((t) => {
+    infoBy.set(String((t && t.term) || '').toLowerCase(), t);
+  });
+  const items = [];
+  (Array.isArray(entries) ? entries : Array.from(entries.values())).forEach((it) => {
+    if (!calGpNamePatternHit(it.name, pattern)) return;
+    if (onlyFenced && !it.hasFence) return;
+    const key = String(it.name || '').toLowerCase();
+    const body = bodyBy.get(key) || (infoBy.has(key) ? calTermInfoBody(infoBy.get(key)) : '（此术语尚未填写释义或说明）');
+    const preview = (typeof calGpIncludeTextBodyHtml === 'function')
+      ? calGpIncludeTextBodyHtml(body) : calGpIncludeTextBodyPlainHtml(body);
+    const jump = it.hasFence
+      ? '<div class="gp-menu-term-nav"><button type="button" class="tl-term-cap" data-gp-term-nav="' +
+        escapeHtml(it.name) + '" title="定位到术语「' + escapeHtml(it.name) + '」围栏">📖 定位到「' +
+        escapeHtml(it.name) + '」围栏</button></div>'
+      : '';
+    const q = calMenuQuoteName(it.name) || '"' + it.name + '"';
+    items.push({ label: String(it.name), quote: q, directive: '{include TERM=' + q + '}', html: preview + jump });
+  });
+  return items;
+}
+function calGpDrawerTermListToMenu(box) {
+  if (!box || !box.classList || !box.classList.contains('gp-term-list-box')) return false;
+  const dir = String(calGpDrawerBuildDirective(box) || '').trim();
+  const p = calParseListToken(dir, 'TERM');
+  const items = calGpTermMenuItems(calCollectGpTermList(''), p.pattern, p.onlyFenced);
+  const body = box.querySelector ? box.querySelector('.gp-include-body') : null;
+  if (!body) return false;
+  if (calListAsMenuBackup && !calListAsMenuBackup.has(box)) {
+    const total = box.querySelector('.gp-name-list-total');
+    const lbl = box.querySelector('.gp-include-label');
+    let lblText = '';
+    if (lbl) Array.prototype.forEach.call(lbl.childNodes, (n) => {
+      if (n.nodeType === 3) {
+        const hit = String(n.nodeValue).match(/[\u4e00-\u9fa5]+清单|选单指令/);
+        if (hit) lblText = hit[0];
+      }
+    });
+    calListAsMenuBackup.set(box, { body: body.innerHTML,
+      totalText: total ? total.textContent : '', totalHidden: total ? !!total.hidden : false, lblText: lblText });
+  }
+  body.innerHTML = calGpScheduleMenuBodyHtml(items);
+  box.classList.add('gp-pmenu-box', 'gp-menu-box');
+  box.setAttribute('data-gp-list-as-menu', '1');
+  box.setAttribute('data-gp-menu', '1');
+  box.setAttribute('data-gp-menu-items', JSON.stringify(items.map((it) => ({ label: it.label, quote: it.quote, directive: it.directive }))));
+  box.setAttribute('data-gp-menu-key', String(calGpDrawerBuildDirective(box) || dir));
+  const total = box.querySelector('.gp-name-list-total');
+  if (total) { total.textContent = items.length + ' 项'; total.hidden = false; }
+  const lbl = box.querySelector('.gp-include-label');
+  if (lbl) Array.prototype.forEach.call(lbl.childNodes, (n) => {
+    if (n.nodeType === 3 && /术语清单/.test(n.nodeValue)) n.nodeValue = n.nodeValue.replace('术语清单', '选单指令');
+  });
+  return true;
+}
 function calGpDrawerConfirmTemp(box) {
   if (!box) return false;
   const p = calCollectGpTempParams(box);
+  if (p.toMenu === true && box.classList.contains('gp-term-list-box') && calGpDrawerTermListToMenu(box)) {
+    calGpDrawerSync(box); return true;
+  }
   if (p.toMenu === true && box.classList.contains('gp-schedule-list-box') && calGpDrawerScheduleListToMenu(box)) {
     calGpDrawerSync(box); return true;
   }
@@ -4653,13 +4718,16 @@ function calGpTermListBoxHtml(list, showCount, directive, folded, pattern, showD
   const entries = Array.from(list.values());
   const visible = (it) => calGpNamePatternHit(it.name, pattern) && (!onlyFenced || it.hasFence);
   const initCount = entries.filter(visible).length;
+  const toMenu = calParseListToken(directive, 'TERM').toMenu === true;
+  const menuItems = toMenu ? calGpTermMenuItems(entries, pattern, onlyFenced) : null;
   const filterBar = '<div class="gp-list-filter-bar"><input type="text" class="gp-list-filter-input" data-gp-temp-param="pattern" aria-label="临时关键字过滤" placeholder="输入关键字过滤（可用 * 通配，不写入文件）" value="' + escapeHtml(pattern || '') + '">' +
     calGpTempToggle('onlyFenced', '仅有详细说明', !!onlyFenced, '只显示有 TERM= 围栏详细说明的术语（不写入文件）') +
     calGpTempToggle('showCount', '显示数量', !!showCount, '临时切换 showCount') +
+    calGpTempToggle('toMenu', '转成 menu', !!toMenu, '勾选后用 {menu} 选单展示命中项（默认否）') +
     calGpTempToggle('showDirective', '显示指令', showDir, '临时切换 showDirective') +
     calGpTempToggle('folded', '折叠', !!folded, '临时切换 folded（与折叠箭头同步）') +
-    '<span class="gp-list-filter-count">' + initCount + '/' + entries.length + '</span></div>';
-  const body = (initCount
+    '<span class="gp-list-filter-count">' + (toMenu ? menuItems.length : initCount) + '/' + entries.length + '</span></div>';
+  const body = toMenu ? calGpScheduleMenuBodyHtml(menuItems) : (initCount
     ? '<ul class="gp-name-list">' + entries.map((it) => {
         const cnt = ' <span class="gp-name-list-count"' + (showCount ? '' : ' hidden') + '>(' + it.count + ')</span>';
         const fenceBrace = it.hasFence ? '<span class="gp-brace-mark" title="有围栏详细说明">{ }</span> ' : '';
@@ -4673,8 +4741,16 @@ function calGpTermListBoxHtml(list, showCount, directive, folded, pattern, showD
     : folded === false ? ' data-gp-fold-default="0"' : '';
   const fold = '<label class="gp-include-fold" title="折叠/展开内容"><input type="checkbox" class="gp-include-fold-cb"' + foldAttr + '><span class="gp-include-fold-ico">\u25BE</span></label>';
   const legend = '<legend class="gp-include-label">' + fold +
-    '<span class="gp-include-badge is-term" title="术语清单">\u{1F4D6}</span>术语清单 <span class="gp-name-list-total"' + (showCount ? '' : ' hidden') + '>' + initCount + '</span></legend>';
-  return '<fieldset class="gp-include-box gp-name-list-box gp-term-list-box" data-gp-term-list="1"' +
+    '<span class="gp-include-badge is-term" title="术语清单">\u{1F4D6}</span>' + (toMenu ? '选单指令' : '术语清单') +
+    ' <span class="gp-name-list-total"' + ((toMenu || showCount) ? '' : ' hidden') + '>' +
+    (toMenu ? menuItems.length : initCount) + '</span></legend>';
+  const attrs = toMenu
+    ? ' gp-pmenu-box gp-menu-box" data-gp-list-as-menu="1" data-gp-menu="1"' +
+      ' data-gp-menu-items="' + escapeHtml(JSON.stringify(menuItems.map((it) => ({ label: it.label, quote: it.quote, directive: it.directive })))) + '"' +
+      ' data-gp-menu-key="' + escapeHtml(String(directive || '')) + '"'
+    : '"';
+  return '<fieldset class="gp-include-box gp-name-list-box gp-term-list-box' + attrs +
+    ' data-gp-term-list="1"' +
     ' data-gp-list-pattern="' + escapeHtml(pattern || '') + '"' +
     (onlyFenced ? ' data-gp-only-fenced="1"' : '') + '>' + legend +
     '<div class="gp-include-directive"' + (showDir ? '' : ' hidden') + '>' + escapeHtml(directive || '') + '</div>' + calGpExecDirectiveHtml(showDir) + calGpDrawerHtml(filterBar, directive) +

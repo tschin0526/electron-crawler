@@ -605,6 +605,15 @@
         }
         return;
       }
+      var termCap = t && t.closest('.tl-term-cap[data-gp-term-nav]');
+      if (termCap) {
+        e.preventDefault(); e.stopPropagation();
+        var tm = String(termCap.getAttribute('data-gp-term-nav') || '').trim();
+        if (tm && window.electronAPI && typeof window.electronAPI.invoke === 'function') {
+          window.electronAPI.invoke('wake-main-from-note', { action: 'gp-term-jump', name: tm, label: label }).catch(function () {});
+        }
+        return;
+      }
       var scheduleRef = t && t.closest('.gp-schedule-ref[data-gp-schedule-uid]');
       if (scheduleRef) {
         e.preventDefault(); e.stopPropagation();

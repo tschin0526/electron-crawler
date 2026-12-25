@@ -3977,13 +3977,72 @@ function noteTermMenuClose() {
 //   定位本身不另写算法：复用 wake-main-from-note 既有 gp-name-jump / gp-term-jump → 主窗 tlJumpToGpName/Term。
 let noteMenuIncludeTarget = null;
 function noteMenuIncludeOpen(e) {
-  const chip = e.target && e.target.closest && e.target.closest('.gp-menu-chip[data-menu-directive]');
-  if (!chip) return;
-  const dir = String(chip.getAttribute('data-menu-directive') || '').trim();
+  let chip = e.target && e.target.closest && e.target.closest('.gp-menu-chip[data-menu-directive]');
+  // ★ 2026-12-26：{enum} 枚举胶囊（.gp-enum-chip）右键也弹出同一套下拉选单
+  //   （与 {menu}/{list...toMenu} 的菜单项同口径）。enum 胶囊带 data-nav-kind + data-item-name，
+  //   ⛔没有 data-menu-directive，原本在下面 if(!chip) return 处被放掉 → 右键只出浏览器原生菜单。
+  //   TERM/NAME → 走 gp-term/name-jump；STICKY/SCHEDULE → 走 gp-locate-jump（与左键 ⏎ 同链）。
+  let enumChip = null;
+  if (!chip) {
+    enumChip = e.target && e.target.closest && e.target.closest('.gp-enum-chip[data-nav-kind][data-item-name]');
+  }
   const menu = document.getElementById('noteMenuIncludeMenu');
   const info = menu ? menu.querySelector('.nami[data-act="line"]') : null;
   const jumpBtn = menu ? menu.querySelector('.nami[data-act="jump-include"]') : null;
   const winBtn = menu ? menu.querySelector('.nami[data-act="show-include-window"]') : null;
+  // 打开菜单并定位到鼠标处（schedule/include/enum 三分支共用同一段）
+  const popupMenuAt = () => {
+    if (!menu) return;
+    menu.classList.add('open');    // 先开才量得到尺寸（base 是 display:none）
+    const noteEl = document.getElementById('note');
+    const rect = noteEl.getBoundingClientRect();
+    const mw = menu.offsetWidth || 200;
+    const mh = menu.offsetHeight || 64;
+    let left = e.clientX - rect.left;
+    let top = e.clientY - rect.top;
+    if (top + mh > rect.height - 2) top = Math.max(2, top - mh);
+    if (left + mw > rect.width - 2) left = Math.max(2, left - mw);
+    menu.style.left = String(Math.max(2, left)) + 'px';
+    menu.style.top = String(top) + 'px';
+  };
+  // ★ {enum} 枚举胶囊分支
+  if (enumChip) {
+    const k = String(enumChip.getAttribute('data-nav-kind') || '').toUpperCase();
+    const name = String(enumChip.getAttribute('data-item-name') || '').trim();
+    if (!name) return;   // 名称空 → 不拦，交原生右键
+    const html = String(enumChip.getAttribute('data-content') || '');
+    const isSchedEnum = (k === 'STICKY' || k === 'SCHEDULE');
+    e.preventDefault();
+    e.stopPropagation();
+    noteFindSameClose();
+    noteBlockMenuClose();
+    vsrGotoMenuClose();
+    noteTermMenuClose();
+    if (isSchedEnum) {
+      // enum 日程项 ⛔没有 uid（左键 ⏎ 走 .gp-locate-go → gp-locate-jump），
+      //   与 schedule（{list...toMenu} 带 uid → gp-schedule-jump）不同链，单独 kind 分流。
+      const sDate = String(enumChip.getAttribute('data-nav-date') || '').trim();
+      const sLine = parseInt(enumChip.getAttribute('data-nav-line'), 10) || 1;
+      noteMenuIncludeTarget = {
+        kind: 'enum-schedule', name: name,
+        title: name, date: sDate, line: sLine,
+        chip: enumChip, html: html
+      };
+      if (info) info.textContent = 'ℹ️ 目标：' + name + (sDate ? ' · ' + sDate : '');
+      if (jumpBtn) { jumpBtn.textContent = '⏎ 跳转到该日程／便利贴'; jumpBtn.title = '开启对应便利贴并定位到该项目'; }
+      if (winBtn) winBtn.title = '在独立窗体中显示该日程／便利贴的内容';
+    } else {
+      const eKind = (k === 'TERM') ? 'term' : 'name';
+      noteMenuIncludeTarget = { kind: eKind, name: name, chip: enumChip, html: html };
+      if (info) info.textContent = (k === 'TERM' ? 'ℹ️ 术语目标：' : 'ℹ️ 围栏目标：') + name;
+      if (jumpBtn) { jumpBtn.textContent = '📍 跳转到' + (k === 'TERM' ? '术语' : '围栏') + '定位点'; jumpBtn.title = '跳转到该' + (k === 'TERM' ? '术语' : '围栏名称') + '的定义位置'; }
+      if (winBtn) winBtn.title = '在独立窗体中显示该选项已展开的内容';
+    }
+    popupMenuAt();
+    return;
+  }
+  if (!chip) return;
+  const dir = String(chip.getAttribute('data-menu-directive') || '').trim();
   // ★ 2026-12-25：{list STICKY/SCHEDULE ... toMenu=true} 的菜单项也以同一右键选单弹出
   //   （与 {list NAME ... toMenu=true} 同口径）。这类 chip 的 data-menu-directive 是
   //   {locate STICKY="标题" DATE="日期" LINE=1}，不是 {include ...}，原本在这里被放掉。
@@ -10367,6 +10426,20 @@ document.addEventListener('keydown', (e) => {
         return;
       }
       if (act !== 'jump-include') return;
+      // ★ 2026-12-26：{enum} 日程项（STICKY/SCHEDULE 胶囊）→ 走 gp-locate-jump，
+      //   与 enum 左键 ⏎ 按钮（.gp-locate-go）同一链路，⛔不当 schedule（{list...toMenu}）走 gp-schedule-jump（无 uid）。
+      if (t.kind === 'enum-schedule') {
+        const titleText = (document.getElementById('title') || {}).textContent || '';
+        noteRecordJumpHistory({ action: 'gp-locate-jump', fields: { title: t.title, date: t.date, line: t.line || 1 } });
+        ipcRenderer.invoke('wake-main-from-note', {
+          key: KEY, idx: IDX, action: 'gp-locate-jump',
+          fields: { title: t.title, date: t.date, line: t.line || 1 },
+          scrollTop: currentScrollTop(),
+          locate: noteLocateFromRef(t.chip),
+          label: '便利贴「' + String(titleText).trim().slice(0, 24) + '」'
+        }).catch(() => {});
+        return;
+      }
       // ★ 2026-12-25：schedule（{list STICKY/SCHEDULE ... toMenu}）项 → 跳转到该日程/便利贴，
       //   与 chip 预览里 ⏎ 按钮同一链路（gp-schedule-jump），⛔不当 include 跳围栏定义。
       if (t.kind === 'schedule') {
