@@ -5517,18 +5517,25 @@ function noteInitIncludeFoldDelegate() {
       }
     }
     // 🆕 2026-12-24：{menu} 行首「全部关闭」徽标 → 清选中态＋清空结果区＋主进程清除选择记忆（幂等）。
+    // ★ 2026-12-26：{enum} 横排 chips 行首的 ✕ 走同一处理——enum 框是 .gp-enum-box（带 .gp-pmenu-box 但⛔无 .gp-menu-box），
+    //   原先 .closest('.gp-menu-box') 取不到 → cbox=null → 整个块被跳过 → 按 ✕ 无效果。
+    //   结果区 enum 是 .gp-pmenu-content（{menu} 是 .gp-menu-content），两种都要清。
     const menuClose = target.closest('.gp-menu-close-chip[data-gp-menu-close]');
     if (menuClose) {
       e.preventDefault();
       e.stopPropagation();
-      const cbox = menuClose.closest('.gp-menu-box');
+      const cbox = menuClose.closest('.gp-menu-box') || menuClose.closest('.gp-enum-box');
       if (cbox) {
-        Array.prototype.forEach.call(cbox.querySelectorAll('.gp-menu-chip') || [], (c) => {
+        Array.prototype.forEach.call(cbox.querySelectorAll('.gp-menu-chip, .gp-enum-chip') || [], (c) => {
           c.classList.remove('is-selected');
           c.removeAttribute('data-gp-menu-selected');
+          c.removeAttribute('data-gp-enum-selected');
         });
-        const out = cbox.querySelector('.gp-menu-content');
-        if (out) out.innerHTML = '';
+        // {menu} 的结果区是 .gp-menu-content；{enum} 的是 .gp-pmenu-content。两者都清。
+        const outMenu = cbox.querySelector('.gp-menu-content');
+        if (outMenu) outMenu.innerHTML = '';
+        const outEnum = cbox.querySelector('.gp-pmenu-content');
+        if (outEnum) outEnum.innerHTML = '选择上方菜单项目以显示内容';
         const mord = Array.prototype.indexOf.call(body.querySelectorAll('.gp-pmenu-box'), cbox);
         if (mord >= 0) ipcRenderer.invoke('pmenu-select-set', { key: KEY, idx: IDX, ord: mord, index: '' }).catch(() => {});
       }
