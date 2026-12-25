@@ -338,25 +338,37 @@
       // 兼容回退：decodeURIComponent(escape(bin)) 能把 binary string 还原为 UTF-8 文本
       return decodeURIComponent(escape(bin));
     }
-    try {
-      const raw = location.hash.slice(1);
-      if (!raw) throw new Error('缺少内容数据');
-      const data = JSON.parse(b64urlDecodeToUtf8(raw));
-      if (data.dark) document.body.classList.add('dark');
-      document.getElementById('title').textContent = data.title || '卡片';
-      document.title = data.title || '卡片';
-      const contentEl = document.getElementById('content');
-      contentEl.innerHTML = data.html || '';
-      // 🆕 include 选项内容自带 <div class="body" id="body"> 与便利贴主题变量：
-      //    去掉 .content 旧卡片样式避免串扰，整窗底色/顶栏跟随便利贴，内容完全由 gp-content.css 渲染。
-      if (contentEl.querySelector(':scope > #body')) {
-        contentEl.classList.remove('content');
-        document.body.classList.add('is-gp-include');
+    // ★ 2026-12-25：内容经主进程 card-window-payload IPC 取回（URL hash 只放短 key），
+    //   避免含花刮号指令的大区块（数 MB）base64url 后超出 Chromium URL 长度上限导致空白。
+    //   兼容旧版 base64url JSON hash。
+    (async function loadCardPayload() {
+      try {
+        const raw = location.hash.slice(1);
+        if (!raw) throw new Error('缺少内容数据');
+        let data = null;
+        if (raw.length > 64 && /^eyJ/.test(raw)) {
+          try { data = JSON.parse(b64urlDecodeToUtf8(raw)); } catch (_) {}
+        }
+        if (!data && window.electronAPI && typeof window.electronAPI.invoke === 'function') {
+          data = await window.electronAPI.invoke('card-window-payload', raw);
+        }
+        if (!data) throw new Error('无法取得内容数据');
+        if (data.dark) document.body.classList.add('dark');
+        document.getElementById('title').textContent = data.title || '卡片';
+        document.title = data.title || '卡片';
+        const contentEl = document.getElementById('content');
+        contentEl.innerHTML = data.html || '';
+        // 🆕 include 选项内容自带 <div class="body" id="body"> 与便利贴主题变量：
+        //    去掉 .content 旧卡片样式避免串扰，整窗底色/顶栏跟随便利贴，内容完全由 gp-content.css 渲染。
+        if (contentEl.querySelector(':scope > #body')) {
+          contentEl.classList.remove('content');
+          document.body.classList.add('is-gp-include');
+        }
+        reapplyDocSearch();
+      } catch (e) {
+        document.getElementById('content').textContent = '内容解析失败：' + e.message;
       }
-      reapplyDocSearch();
-    } catch (e) {
-      document.getElementById('content').textContent = '内容解析失败：' + e.message;
-    }
+    })();
 
     // 🆕 窗内文档渲染：file:// 的 .md → markdown 渲染；其它文本/代码 → 围栏代码块 + hljs 高亮；
     //    内容直接替换本窗体显示（顺带切标题），二进制/超大/不存在 → 恢复 openWebPreview 兜底。

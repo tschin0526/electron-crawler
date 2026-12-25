@@ -2540,10 +2540,14 @@ ipcMain.handle('wake-main-from-note', (e, arg) => {
     : act === 'gp-locate-jump' ? 'gp-locate-jump'
     : act === 'gp-schedule-jump' ? 'gp-schedule-jump'
     : 'open-sticky-event';
-  // ★ 图层顺序铁律：whereuse / locate 与 TERM/名称链接一样，便利贴必须始终在最上层。
-  //   showMainWindow() 刚把主窗聚焦；这里立刻把「发起这次点击的那张便利贴」置顶＋聚焦，
+  // ★ 图层顺序铁律：whereuse / locate / schedule 与 TERM/名称链接一样，发起窗（便利贴或独立窗体）必须始终在最上层。
+  //   showMainWindow() 刚把主窗聚焦；这里立刻把「发起这次点击的那张窗」置顶＋聚焦，
   //   renderer 后续只做主窗滚动与 noFocus 的便利贴同步闪烁，⛔不再事后 moveTop（会看到主窗先冒出来）。
-  if (channel === 'gp-whereuse-jump' || channel === 'gp-locate-jump' || channel === 'gp-schedule-jump') {
+  //   ★ 2026-12-25：gp-name-ref-jump / gp-term-ref-jump（围栏名称/术语胶囊）原本不在白名单 →
+  //     从「以独立窗体显示include内容」的独立窗体点 {NAME=...} 胶囊时，主窗 showMainWindow 置顶聚焦后
+  //     把独立窗体盖住（用户以为窗被关掉了）。现纳入白名单：发起窗（含独立窗体）moveTop 保持在最前。
+  if (channel === 'gp-whereuse-jump' || channel === 'gp-locate-jump' || channel === 'gp-schedule-jump'
+      || channel === 'gp-name-ref-jump' || channel === 'gp-term-ref-jump') {
     const sourceWin = (e && e.sender && !e.sender.isDestroyed())
       ? BrowserWindow.fromWebContents(e.sender) : null;
     if (sourceWin && !sourceWin.isDestroyed() && sourceWin !== mainWindow) {
@@ -3093,20 +3097,27 @@ function init(shared) {
   });
 
   // 🆕 卡片 markdown 新窗口：[文字](win:ID) 点击后，在独立窗口里渲染该卡片的 markdown
-  // 数据走 URL hash（base64url），与 open-email-detail 同思路：避免 IPC 接收、无需 preload
+  // ★ 2026-12-25：含花刮号指令的区块 HTML 可达数 MB，base64url 放进 URL hash 会超出 Chromium URL 长度上限
+  //   （独立窗体空白）。改为主进程 Map 暂存 + 短 key，渲染端经 electronAPI.invoke 取回。
+  const cardWindowPayloads = new Map();
+  ipcMain.handle('card-window-payload', (event, id) => {
+    const key = String(id || '');
+    const data = cardWindowPayloads.get(key) || null;
+    cardWindowPayloads.delete(key);
+    return data;
+  });
   ipcMain.handle('open-card-window', async (event, payload) => {
     try {
       const { id, title, html, dark } = payload || {};
       if (!id) return { success: false, error: '缺少卡片 id' };
       const winPath = path.join(APP_ROOT, 'src', 'plugins', 'todolist', 'card-markdown-window.html');
-      const json = JSON.stringify({
+      const key = 'cw' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+      cardWindowPayloads.set(key, {
         title: title || ('卡片：' + id),
         html: html || '',
         dark: !!dark,
       });
-      const encoded = Buffer.from(json, 'utf8').toString('base64')
-        .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-      const fullUrl = `file://${winPath}#${encoded}`;
+      const fullUrl = `file://${winPath}#${key}`;
       const win = new BrowserWindow({
         width: 760,
         height: 820,
@@ -3122,7 +3133,7 @@ function init(shared) {
         },
       });
       cardWindows.add(win);
-      win.on('closed', () => cardWindows.delete(win));
+      win.on('closed', () => { cardWindows.delete(win); cardWindowPayloads.delete(key); });
       win.loadURL(fullUrl);
       win.setMenuBarVisibility(false);
 
