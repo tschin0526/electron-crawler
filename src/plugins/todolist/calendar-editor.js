@@ -7372,8 +7372,15 @@
       // 隐藏的「定位」按钮恒输出（三端同口径）：横式 chips 也要有，否则 action=jump 点选无反应。
       const navBtn = '<button type="button" class="gp-pmenu-nav-btn gp-enum-nav-btn" hidden title="跳转到该内容位置">定位</button>';
       let menu;
+      // ★ 2026-12-26：menu 布局行首加「全部关闭」胶囊（与 {menu} 选单指令同口径）。
+      //   点 ✕ → 清选中态＋清空内容区＋清本次运行内保持的选择记忆（见下方 click 委托）。
+      //   ⛔不带 gp-menu-chip（避免被 {menu} 的 ordinal 计数/选中回填误认），用 .gp-menu-close-chip。
+      const closeChip = (layout === 'menu')
+        ? '<button type="button" class="gp-menu-close-chip" data-gp-menu-close="1"' +
+          ' title="全部关闭（折叠显示结果）" aria-label="全部关闭">✕</button>'
+        : '';
       if (layout === 'horizontal' || layout === 'menu') {
-        menu = '<div class="gp-enum-chips' + (layout === 'menu' ? ' is-menu' : '') + '">' + arr.map((it, i) =>
+        menu = '<div class="gp-enum-chips' + (layout === 'menu' ? ' is-menu' : '') + '">' + closeChip + arr.map((it, i) =>
           '<button type="button" class="gp-enum-chip' + (it.hasNav ? '' : ' is-missing') + '" data-enum-idx="' + i + '"' + attr(it) + '>' + chipLabel(it) + '</button>'
         ).join('') + '</div>' + navBtn;
       } else {
@@ -7763,6 +7770,22 @@
         if (box && opt && opt.value) { apply(box, opt); tlEnumRemember(box, opt.value); }
       });
       document.addEventListener('click', (e) => {
+        // ★ 2026-12-26：enum menu 布局行首的「全部关闭」✕ 胶囊（与 {menu} 选单指令同口径）
+        //   清选中态＋清空内容区＋清本次运行内保持的选择记忆。⛔必须在 .gp-enum-chip 分支前。
+        const closeBtn = e.target && e.target.closest && e.target.closest('.gp-menu-close-chip[data-gp-menu-close]');
+        if (closeBtn) {
+          const ebox = closeBtn.closest ? closeBtn.closest('.gp-enum-box') : null;
+          if (!ebox) return;   // 不属于 enum 框 → 交给 {menu} 的委托处理
+          e.preventDefault(); e.stopPropagation();
+          Array.prototype.forEach.call(ebox.querySelectorAll('.gp-enum-chip') || [], (c) => {
+            if (c.classList) c.classList.remove('is-selected');
+            if (c.removeAttribute) c.removeAttribute('data-gp-enum-selected');
+          });
+          const out = ebox.querySelector ? ebox.querySelector('.gp-pmenu-content') : null;
+          if (out) out.innerHTML = '选择上方菜单项目以显示内容';
+          tlEnumRemember(ebox, '');   // 清空本次运行内保持的选择（tlEnumRemember 空值＝删除）
+          return;
+        }
         const chip = e.target && e.target.closest && e.target.closest('.gp-enum-chip');
         if (!chip) return;
         const box = chip.closest ? chip.closest('.gp-enum-box') : null;
