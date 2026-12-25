@@ -1293,6 +1293,13 @@
       <button class="mi" id="miViewRules" title="自定义 VIEW 便利贴：按你输入的条件抓取行程内容，做成「🔔 提醒」那样的投影便利贴（可多张、可启用／关闭／修改／删除）">🧩 自定义 VIEW 便利贴设定维护作业</button>
       <!-- 📧 发邮件：把当前这张便利贴的内容经本机邮件服务发出（收件人在浮层里输入） -->
       <button class="mi" id="miEmail" title="把这张便利贴的内容发送邮件">📧 发邮件</button>
+      <!-- 🆕 2026-12-25：已开启的独立视窗清单（「以独立窗体显示include内容」等开出去的窗）。
+           菜单打开时从主进程拉取；点击某行 → 把该独立窗置顶＋聚焦（不自动关，要关自己关）。
+           没有开启的独立窗时整块隐藏。 -->
+      <div class="m-sticky-list" id="mCardWinWrap">
+        <div class="m-sticky-list-title" id="mCardWinTitle" title="已开启的独立视窗（点击名称把该窗显示在最前面）">🗔 独立视窗</div>
+        <div class="m-sticky-list-items" id="mCardWinList"></div>
+      </div>
       <div class="m-sticky-list" id="mStickyListWrap">
         <div class="m-sticky-list-title" id="mStickyListTitle" title="已设定的便利贴（点击名称显示；点击开 / 关切换）">已设定的便利贴</div>
         <!-- 🆕 combo 搜尋框：過濾下方翻頁清單 ＋ 定位開關（與手機端便利貼 ☰ 清單同一边）。

@@ -781,6 +781,7 @@ function setupControls() {
       noteApplyHighlight();
       menuSyncLocate();
       loadStickyMenuNotes();
+      loadCardWindowList();   // ★ 2026-12-25：菜单打开时刷新独立视窗清单
       syncMeteorControls();   // 🆕 菜单打开时把当前便利贴的外框流星状态反映到控制项
     }
   };
@@ -9774,6 +9775,38 @@ function stickyKindOf(item) {
   if (isViewKey(item.key) || item.view) return { kind: 'view', src: '' };
   if (item.temp || cached.temp) return { kind: 'temp', src };
   return src ? { kind: 'include', src } : { kind: 'main', src: '' };
+}
+
+// ★ 2026-12-25：便利贴菜单列出已开启的独立视窗（「以独立窗体显示include内容」等开出去的窗）
+//   菜单打开时调用；从主进程拉取列表，点击某行 → focus-card-window 把该窗置顶＋聚焦。
+async function loadCardWindowList() {
+  const wrap = document.getElementById('mCardWinWrap');
+  const list = document.getElementById('mCardWinList');
+  if (!wrap || !list) return;
+  try {
+    const wins = (await ipcRenderer.invoke('list-card-windows')) || [];
+    list.replaceChildren();
+    if (!Array.isArray(wins) || wins.length === 0) {
+      wrap.style.display = 'none';   // 没有开启的独立窗 → 整块隐藏
+      return;
+    }
+    wrap.style.display = '';
+    for (const w of wins) {
+      const row = document.createElement('div');
+      row.className = 'm-sticky-item';
+      row.style.cursor = 'pointer';
+      row.textContent = '🗔 ' + (w.title || w.id);
+      row.title = '点击把此独立视窗显示在最前面';
+      row.onclick = async (e) => {
+        e.stopPropagation();
+        try { await ipcRenderer.invoke('focus-card-window', { id: w.id }); } catch (_) {}
+        // ⛔ 不自动关便利贴菜单：要关自己点外面关
+      };
+      list.appendChild(row);
+    }
+  } catch (e) {
+    wrap.style.display = 'none';
+  }
 }
 
 async function loadStickyMenuNotes() {

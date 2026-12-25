@@ -30,6 +30,11 @@ const stickyNoteWindows = new Map();   // 'noteKey#idx' -> BrowserWindow
 let workspaceDarkModeEnabled = false;
 const emailDetailWindows = new Set();
 const cardWindows = new Set();
+// ★ 2026-12-25：独立视窗清单（便利贴右上角菜单列出已开启的独立窗体，点击置顶）。
+//   cardWindows 原本只是 Set<BrowserWindow>，没有稳定 id 与标题 → 无法被便利贴菜单枚举与定位。
+//   这里用 Map<cwId, { win, title }> 维护；开窗时登记，关闭时移除。
+const cardWindowIndex = new Map();   // id → { win: BrowserWindow, title: string }
+let cardWindowSeq = 0;
 
 // 把当前工作区主题（dark/light）应用到所有已打开的邮件详情窗口
 function applyWorkspaceThemeToEmailDetails(dark) {
@@ -3112,8 +3117,9 @@ function init(shared) {
       if (!id) return { success: false, error: '缺少卡片 id' };
       const winPath = path.join(APP_ROOT, 'src', 'plugins', 'todolist', 'card-markdown-window.html');
       const key = 'cw' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+      const winTitle = title || ('卡片：' + id);
       cardWindowPayloads.set(key, {
-        title: title || ('卡片：' + id),
+        title: winTitle,
         html: html || '',
         dark: !!dark,
       });
@@ -3121,7 +3127,7 @@ function init(shared) {
       const win = new BrowserWindow({
         width: 760,
         height: 820,
-        title: title || ('卡片：' + id),
+        title: winTitle,
         frame: true,
         webPreferences: {
           webSecurity: false,
@@ -3133,7 +3139,10 @@ function init(shared) {
         },
       });
       cardWindows.add(win);
-      win.on('closed', () => { cardWindows.delete(win); cardWindowPayloads.delete(key); });
+      // ★ 2026-12-25：登记到独立视窗清单（供便利贴菜单枚举与置顶）
+      const cwId = 'cw' + (++cardWindowSeq);
+      cardWindowIndex.set(cwId, { win: win, title: winTitle });
+      win.on('closed', () => { cardWindows.delete(win); cardWindowPayloads.delete(key); cardWindowIndex.delete(cwId); });
       win.loadURL(fullUrl);
       win.setMenuBarVisibility(false);
 
@@ -3149,11 +3158,34 @@ function init(shared) {
       win.webContents.setWindowOpenHandler(({ url }) => {
         return { action: /^https?:\/\//i.test(url) ? 'deny' : 'allow' };
       });
-      return { success: true };
+      return { success: true, cwId: cwId };
     } catch (error) {
       console.error('[Main] 打开卡片 markdown 窗口失败:', error);
       return { success: false, error: error.message };
     }
+  });
+
+  // ★ 2026-12-25：便利贴右上角菜单列出已开启的独立视窗
+  //   list-card-windows → 返回 [{id, title}]（过滤已销毁/已关闭的）
+  ipcMain.handle('list-card-windows', () => {
+    const out = [];
+    for (const [id, rec] of cardWindowIndex.entries()) {
+      if (!rec || !rec.win || rec.win.isDestroyed()) continue;
+      out.push({ id: id, title: String(rec.title || '').slice(0, 60) });
+    }
+    return out;
+  });
+  //   focus-card-window {id} → 把指定独立窗置顶＋聚焦（已销毁/已关闭则返回 success:false）
+  ipcMain.handle('focus-card-window', (event, payload) => {
+    const id = String((payload && payload.id) || '');
+    const rec = cardWindowIndex.get(id);
+    if (!rec || !rec.win || rec.win.isDestroyed()) return { success: false, error: '独立视窗已关闭' };
+    const win = rec.win;
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.moveTop();
+    win.focus();
+    return { success: true };
   });
 
   // 🆕 图片查看新窗体：[文字](win-img:URL) 点击后，在独立窗口里居中显示该图片
