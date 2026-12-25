@@ -7372,13 +7372,12 @@
       // 隐藏的「定位」按钮恒输出（三端同口径）：横式 chips 也要有，否则 action=jump 点选无反应。
       const navBtn = '<button type="button" class="gp-pmenu-nav-btn gp-enum-nav-btn" hidden title="跳转到该内容位置">定位</button>';
       let menu;
-      // ★ 2026-12-26：menu 布局行首加「全部关闭」胶囊（与 {menu} 选单指令同口径）。
+      // ★ 2026-12-26：横排 chips（horizontal/menu）行首加「全部关闭」胶囊（与 {menu} 选单指令同口径）。
+      //   vertical（下拉框）不加——它不是 chips 行。
       //   点 ✕ → 清选中态＋清空内容区＋清本次运行内保持的选择记忆（见下方 click 委托）。
       //   ⛔不带 gp-menu-chip（避免被 {menu} 的 ordinal 计数/选中回填误认），用 .gp-menu-close-chip。
-      const closeChip = (layout === 'menu')
-        ? '<button type="button" class="gp-menu-close-chip" data-gp-menu-close="1"' +
-          ' title="全部关闭（折叠显示结果）" aria-label="全部关闭">✕</button>'
-        : '';
+      const closeChip = '<button type="button" class="gp-menu-close-chip" data-gp-menu-close="1"' +
+        ' title="全部关闭（折叠显示结果）" aria-label="全部关闭">✕</button>';
       if (layout === 'horizontal' || layout === 'menu') {
         menu = '<div class="gp-enum-chips' + (layout === 'menu' ? ' is-menu' : '') + '">' + closeChip + arr.map((it, i) =>
           '<button type="button" class="gp-enum-chip' + (it.hasNav ? '' : ' is-missing') + '" data-enum-idx="' + i + '"' + attr(it) + '>' + chipLabel(it) + '</button>'
