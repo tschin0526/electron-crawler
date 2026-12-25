@@ -4886,7 +4886,9 @@
           'showDirective=' + (b('showDirective') ? 'true' : 'false'),
           'folded=' + (b('folded') ? 'true' : 'false')].join(' ') + '}';
       }
-      if (box.classList.contains('gp-menu-box')) {
+      // ★ 2026-12-25：{list NAME ... toMenu=true} 抽屉「✓ 确认」后的临时 menu 展示框
+      //   仍是 list 身份（data-gp-list-as-menu=1），⛔不可走 menu/pmenu 组字，否则「当前指令」与保存设定都变成 menu。
+      if (box.classList.contains('gp-menu-box') && box.getAttribute('data-gp-list-as-menu') !== '1') {
         // ★ menu 框复用 gp-pmenu-box（共用选择持久化/委托），⛔必须排在 pmenu 之前，
         //   否则「当前执行」与抽屉写回都会被 pmenu 分支截胡成假的 {pmenu NAME ...}。
         // ★ 2026-12-11：showDirective/folded 是 menu 自己的临时参数，任何状态下都要反映到「当前指令」。
@@ -4913,7 +4915,7 @@
           ' showDirective=' + (sdCtrl && sdCtrl.checked ? 'true' : 'false') +
           ' folded=' + (fdCtrl && fdCtrl.checked ? 'true' : 'false') + ' }';
       }
-      if (box.classList.contains('gp-pmenu-box')) {
+      if (box.classList.contains('gp-pmenu-box') && box.getAttribute('data-gp-list-as-menu') !== '1') {
         const kind = String(box.getAttribute('data-gp-pmenu-kind') || 'NAME').toUpperCase();
         const parts = [pattern ? '{pmenu ' + kind + '=' + q(pattern) : '{pmenu ' + kind];
         if (kind === 'TERM') parts.push('all=' + (b('all') ? 'true' : 'false'));
@@ -4931,6 +4933,7 @@
         if (kind === 'TERM') parts.push('onlyFenced=' + (b('onlyFenced') ? 'true' : 'false'));
         if (isSched) parts.push('onlySticky=' + (b('onlySticky') ? 'true' : 'false'));
         parts.push('showCount=' + (b('showCount') ? 'true' : 'false'));
+        if (kind === 'NAME' || isSched) parts.push('toMenu=' + (b('toMenu') ? 'true' : 'false'));
         parts.push('showDirective=' + (b('showDirective') ? 'true' : 'false'));
         parts.push('folded=' + (b('folded') ? 'true' : 'false'));
         return parts.join(' ') + '}';
@@ -4978,9 +4981,10 @@
       }
       const isWhere = box.classList.contains('gp-whereuse-box');
       const isBreakdown = box.classList.contains('gp-breakdown-box');
-      const isPmenu = box.classList.contains('gp-pmenu-box');
+      const listAsMenu = box.getAttribute('data-gp-list-as-menu') === '1';
+      const isPmenu = box.classList.contains('gp-pmenu-box') && !listAsMenu;
       const isEnum = box.classList.contains('gp-enum-box');
-      const isMenu = box.classList.contains('gp-menu-box');
+      const isMenu = box.classList.contains('gp-menu-box') && !listAsMenu;
       const isList = box.classList.contains('gp-name-list-box');
       let whereQ = null;   // whereuse 查询词（清洗后）
       let enumParsed = null;
@@ -5048,8 +5052,11 @@
         if (kind === 'TERM') setCtrl('onlyFenced', p.onlyFenced, true);
         if (isSched) setCtrl('onlySticky', p.onlySticky, true);
         setCtrl('showCount', p.showCount, true);
+        if (kind === 'NAME' || isSched) setCtrl('toMenu', p.toMenu, true);
         setCtrl('showDirective', p.showDirective !== false, true);
         setCtrl('folded', p.folded, true);
+        // 原文没有 toMenu=true 时把临时 menu 展示还原成普通清单（不写原文）
+        if (listAsMenu && !p.toMenu) tlGpDrawerListAsMenuRestore(box);
       } else {
         // include：name/TERM/picture + showLabel/showDirective(省略=false)/folded
         const p = tlParseIncludeToken(directive);
@@ -5237,9 +5244,161 @@
       if (exec) exec.textContent = text;
       if (typeof GpCaption !== 'undefined' && GpCaption.tooltip) GpCaption.tooltip(box);
     }
+    // 🆕 2026-12-25：{list NAME ... toMenu=true} 在抽屉勾选「转成 menu」后按「✓ 确认」就地预览成 menu 选单。
+    //   ★ 保留原 .gp-include-directive（「文本中的指令」仍是 {list ...}）与原抽屉（含 toMenu 勾选）；
+    //     只把结果区换成 menu chips 并叠加 menu 委托所需 class/data，⛔不写回原文。
+    const tlListAsMenuBackup = (typeof WeakMap !== 'undefined') ? new WeakMap() : null;
+    function tlGpDrawerListAsMenuRestore(box) {
+      if (!box || box.getAttribute('data-gp-list-as-menu') !== '1') return false;
+      const bak = tlListAsMenuBackup ? tlListAsMenuBackup.get(box) : null;
+      box.classList.remove('gp-pmenu-box', 'gp-menu-box');
+      ['data-gp-list-as-menu', 'data-gp-menu', 'data-gp-menu-items', 'data-gp-menu-key']
+        .forEach((a) => box.removeAttribute(a));
+      const body = box.querySelector ? box.querySelector('.gp-include-body') : null;
+      if (body && bak) body.innerHTML = bak.body;
+      if (bak) {
+        const total = box.querySelector('.gp-name-list-total');
+        if (total) { total.textContent = bak.totalText; total.hidden = bak.totalHidden; }
+      }
+      const lbl = box.querySelector ? box.querySelector('.gp-include-label') : null;
+      if (lbl) {
+        if (bak && bak.lblText) Array.prototype.forEach.call(lbl.childNodes, (n) => {
+          if (n.nodeType === 3 && /选单指令/.test(n.nodeValue)) n.nodeValue = n.nodeValue.replace('选单指令', bak.lblText);
+        });
+        else Array.prototype.forEach.call(lbl.childNodes, (n) => {
+          if (n.nodeType === 3 && /选单指令/.test(n.nodeValue)) n.nodeValue = n.nodeValue.replace('选单指令', '围栏名称清单');
+        });
+      }
+      return true;
+    }
+    function tlGpDrawerListToMenu(box) {
+      if (!box || !box.classList || !box.classList.contains('gp-name-list-box')) return false;
+      if (box.classList.contains('gp-schedule-list-box') || box.getAttribute('data-gp-term-list') === '1') return false;
+      const dir = String(tlGpDrawerBuildDirective(box) || '').trim();
+      const menuDir = tlListNameToMenuTokens(dir);
+      if (menuDir === dir) return false;
+      const parsed = tlParseMenuToken(menuDir);
+      const index = (typeof window !== 'undefined' && window.tlGpDrawerIndex) || null;
+      const items = (parsed.items || []).map((it) => {
+        let html = '';
+        try {
+          _tlIncludeBodyDepth++;
+          try { html = tlRenderWithIncludes(it.directive, index); }
+          finally { _tlIncludeBodyDepth--; }
+        } catch (_) {
+          html = '<div class="gp-include-missing">无法展开此指令：' + tlEscapeHtml(it.directive) + '</div>';
+        }
+        return { kind: 'MENU', name: it.label, quote: it.quote, directive: it.directive, html: html, hasNav: false };
+      });
+      const menuHtml = tlGpMenuBoxHtml(parsed, items, menuDir, parsed.showDirective !== false, parsed.folded, 0, index);
+      const doc = box.ownerDocument || (typeof document !== 'undefined' ? document : null);
+      if (!doc || !doc.createElement) return false;
+      const tmp = doc.createElement('div');
+      tmp.innerHTML = menuHtml;
+      const menuBox = tmp.firstElementChild;
+      const menuBody = menuBox && menuBox.querySelector ? menuBox.querySelector('.gp-include-body') : null;
+      const body = box.querySelector ? box.querySelector('.gp-include-body') : null;
+      if (!menuBox || !menuBody || !body) return false;
+      if (tlListAsMenuBackup && !tlListAsMenuBackup.has(box)) {
+        const total = box.querySelector('.gp-name-list-total');
+        tlListAsMenuBackup.set(box, { body: body.innerHTML,
+          totalText: total ? total.textContent : '', totalHidden: total ? !!total.hidden : false });
+      }
+      body.innerHTML = menuBody.innerHTML;
+      box.classList.add('gp-pmenu-box', 'gp-menu-box');
+      box.setAttribute('data-gp-list-as-menu', '1');
+      box.setAttribute('data-gp-menu', '1');
+      box.setAttribute('data-gp-menu-items', String(menuBox.getAttribute('data-gp-menu-items') || '[]'));
+      box.setAttribute('data-gp-menu-key', String(menuBox.getAttribute('data-gp-menu-key') || ''));
+      const total = box.querySelector('.gp-name-list-total');
+      if (total) { total.textContent = items.length + ' 项'; total.hidden = false; }
+      const lbl = box.querySelector('.gp-include-label');
+      if (lbl) Array.prototype.forEach.call(lbl.childNodes, (n) => {
+        if (n.nodeType === 3 && /围栏名称清单/.test(n.nodeValue)) n.nodeValue = n.nodeValue.replace('围栏名称清单', '选单指令');
+      });
+      return true;
+    }
+    // ★ 2026-12-25：{list STICKY/SCHEDULE ... toMenu=true} 的日程菜单项（内容预览＋跳转按钮）。
+    //   与 {list NAME} 同样保留 list 身份，只在结果区叠加 menu 选单；原文⛔不改。
+    function tlGpScheduleMenuItems(rows, pattern, onlySticky) {
+      const events = (typeof tlLiveCalEvents === 'function') ? tlLiveCalEvents() : (tlCalEvents || []);
+      const items = [];
+      rows.forEach((it) => {
+        if (!tlGpSchedulePatternHit(it.title, it.date, it.src, pattern)) return;
+        if (onlySticky && !it.sticky) return;
+        const dup = it.duplicateCount > 1 ? ' · 同名同日第' + it.ordinal + '/' + it.duplicateCount + '项' : '';
+        const label = it.title + ' · ' + it.date + dup;
+        const ev = (events || []).find((x) => x && String(x.uid || '') === String(it.uid));
+        const notes = ev ? String(ev.notes || '') : '';
+        const body = notes || ('日程「' + it.title + '」· ' + it.date + '（没有备注内容）');
+        const preview = tlGpIncludeTextBodyPlainHtml(body);
+        const jump = '<div class="gp-menu-schedule-nav"><button type="button" class="gp-schedule-ref"' +
+          ' data-gp-schedule-uid="' + tlEscapeHtml(it.uid) + '"' +
+          ' data-gp-schedule-title="' + tlEscapeHtml(it.title) + '"' +
+          ' data-gp-schedule-date="' + tlEscapeHtml(it.date) + '"' +
+          ' title="' + (it.sticky ? '开启对应便利贴并定位' : '询问是否临时设为便利贴并定位') + '">' +
+          '\u2316 跳转到该日程／便利贴</button></div>';
+        const directive = '{locate STICKY=' + tlMenuQuoteName(it.title) + ' DATE=' + tlMenuQuoteName(it.date) + ' LINE=1}';
+        items.push({ label: label, quote: tlMenuQuoteName(label), directive: directive, html: preview + jump });
+      });
+      return items;
+    }
+    function tlGpScheduleMenuBodyHtml(items) {
+      const closeChip = '<button type="button" class="gp-menu-close-chip" data-gp-menu-close="1"' +
+        ' title="全部关闭（折叠显示结果）" aria-label="全部关闭">✕</button>';
+      const chips = closeChip + items.map((it, i) => '<button type="button" class="gp-menu-chip" data-menu-idx="' + i + '"' +
+        ' data-menu-directive="' + tlEscapeHtml(it.directive || '') + '"' +
+        ' data-content="' + tlEscapeHtml(it.html || '') + '">' + tlEscapeHtml(it.label || '') + '</button>').join('');
+      return '<div class="gp-enum-chips is-menu gp-menu-chips">' + chips + '</div><div class="gp-menu-content"></div>';
+    }
+    // ★ 抽屉「✓ 确认」把日程清单就地预览成 menu 选单（保留 list 身份，⛔不写原文）。
+    function tlGpDrawerScheduleListToMenu(box) {
+      if (!box || !box.classList || !box.classList.contains('gp-schedule-list-box')) return false;
+      const dir = String(tlGpDrawerBuildDirective(box) || '').trim();
+      const p = tlParseListToken(dir, tlGpScheduleHeadWord(box, dir));
+      const items = tlGpScheduleMenuItems(tlCollectGpScheduleList(), p.pattern, p.onlySticky);
+      const body = box.querySelector ? box.querySelector('.gp-include-body') : null;
+      if (!body) return false;
+      if (tlListAsMenuBackup && !tlListAsMenuBackup.has(box)) {
+        const total = box.querySelector('.gp-name-list-total');
+        const lbl = box.querySelector('.gp-include-label');
+        let lblText = '';
+        if (lbl) Array.prototype.forEach.call(lbl.childNodes, (n) => {
+          if (n.nodeType === 3) {
+            const hit = String(n.nodeValue).match(/[\u4e00-\u9fa5]+清单|选单指令/);
+            if (hit) lblText = hit[0];
+          }
+        });
+        tlListAsMenuBackup.set(box, { body: body.innerHTML,
+          totalText: total ? total.textContent : '', totalHidden: total ? !!total.hidden : false, lblText: lblText });
+      }
+      body.innerHTML = tlGpScheduleMenuBodyHtml(items);
+      box.classList.add('gp-pmenu-box', 'gp-menu-box');
+      box.setAttribute('data-gp-list-as-menu', '1');
+      box.setAttribute('data-gp-menu', '1');
+      box.setAttribute('data-gp-menu-items', JSON.stringify(items.map((it) => ({ label: it.label, quote: it.quote, directive: it.directive }))));
+      box.setAttribute('data-gp-menu-key', String(tlGpDrawerBuildDirective(box) || dir));
+      const total = box.querySelector('.gp-name-list-total');
+      if (total) { total.textContent = items.length + ' 项'; total.hidden = false; }
+      const lbl = box.querySelector('.gp-include-label');
+      if (lbl) Array.prototype.forEach.call(lbl.childNodes, (n) => {
+        if (n.nodeType === 3 && /日程清单/.test(n.nodeValue)) n.nodeValue = n.nodeValue.replace('日程清单', '选单指令');
+      });
+      return true;
+    }
     function tlGpDrawerConfirmTemp(box) {
       if (!box) return false;
-      tlApplyGpParams(box, tlCollectGpTempParams(box));
+      const p = tlCollectGpTempParams(box);
+      if (p.toMenu === true && box.classList.contains('gp-schedule-list-box') && tlGpDrawerScheduleListToMenu(box)) {
+        tlGpDrawerSync(box); return true;
+      }
+      if (p.toMenu === true && tlGpDrawerListToMenu(box)) { tlGpDrawerSync(box); return true; }
+      if (p.toMenu === false && box.getAttribute('data-gp-list-as-menu') === '1') {
+        tlGpDrawerListAsMenuRestore(box);
+        tlGpDrawerSync(box);
+        return true;
+      }
+      tlApplyGpParams(box, p);
       tlGpDrawerSync(box);
       return true;
     }
@@ -5443,7 +5602,7 @@
       }
       // ★ 2026-12-10：menu 框是容器，不是 include/list/pmenu 之一；通用参数只到这里为止。
       //   ⛔否则 includeName / pattern 会落进外层，把 .gp-menu-chips 整排覆写掉（翻页后菜单项消失真因）。
-      if (box.classList && box.classList.contains('gp-menu-box')) return;
+      if (box.classList && box.classList.contains('gp-menu-box') && box.getAttribute('data-gp-list-as-menu') !== '1') return;
       if ('includeName' in p && box.classList && box.classList.contains('gp-include-box')) {
         const nameCtrl = tlGpDrawerCtrl(box, 'includeName');
         const chosen = String(p.includeName == null ? '' : p.includeName);
@@ -5921,7 +6080,7 @@
       //    宏体可能含 {include}，而原文本未必有 → 索引缺失时补建，避免空表/报错。
       if (TL_MACRO_RE_ANY.test(String(text == null ? '' : text)) && !index) index = tlCollectGpIncludeIndex();
       const macroExp = tlExpandMacros(text, TL_MACRO_RE_ANY.test(String(text == null ? '' : text)) ? tlCollectGpMacroTable() : new Map());
-      let prepared = macroExp.text;
+      let prepared = tlListNameToMenuTokens(macroExp.text);
       const srcText = prepared;
       const hasPicture = /\{include\s+picture\s*=/i.test(srcText);
       const hasList = TL_LIST_RE_ANY.test(srcText);
@@ -6054,7 +6213,7 @@
       // 🆕 2026-12-15：与整篇链同口径——先展开 {macro} 再扫描，宏体交回既有解析器二次解析。
       if (TL_MACRO_RE_ANY.test(String(line == null ? '' : line)) && !index) index = tlCollectGpIncludeIndex();
       const macroExp = tlExpandMacros(line, TL_MACRO_RE_ANY.test(String(line == null ? '' : line)) ? tlCollectGpMacroTable() : new Map());
-      line = macroExp.text;
+      line = tlListNameToMenuTokens(macroExp.text);
       const hasPicture = /\{include\s+picture\s*=/i.test(String(line));
       const hasList = TL_LIST_RE_ANY.test(String(line));
       const hasPmenu = TL_PMENU_RE_ANY.test(String(line));
@@ -6256,7 +6415,8 @@
       // 🆕 2026-11-29：{list TERM onlyFenced=true} → 只列有 TERM= 围栏详细说明的术语。
       return { showCount: boolTri('showCount') === true, folded: boolTri('folded'), pattern,
         all: boolTri('all') === true, showDirective: boolTri('showDirective'),
-        onlyFenced: boolTri('onlyFenced') === true, onlySticky: boolTri('onlySticky') === true };
+        onlyFenced: boolTri('onlyFenced') === true, onlySticky: boolTri('onlySticky') === true,
+        toMenu: boolTri('toMenu') === true };
     }
     // 万用字元匹配（list/pmenu 共用）：
     //   无 * → 完全符合；*便利贴* → 包含；*便利贴 → 结尾符合；便利贴* → 开头符合。
@@ -6352,8 +6512,11 @@
       const showDir = showDirective !== false;
       const entries = Array.from(list.values());
       const initCount = entries.filter((it) => tlGpNamePatternHit(it.name, pattern)).length;
+      const isNameList = /\{\s*list\s+NAME\b/i.test(String(directive || ''));
+      const toMenu = isNameList && tlParseListToken(directive, 'NAME').toMenu;
       const filterBar = '<div class="gp-list-filter-bar"><input type="text" class="gp-list-filter-input" data-gp-temp-param="pattern" aria-label="临时关键字过滤" placeholder="输入关键字过滤（可用 * 通配，不写入文件）" value="' + tlEscapeHtml(pattern || '') + '">' +
         tlGpTempToggle('showCount', '显示数量', !!showCount, '临时切换 showCount') +
+        (isNameList ? tlGpTempToggle('toMenu', '转成 menu', !!toMenu, '勾选后用 {menu} 选单展示命中项（默认否）') : '') +
         tlGpTempToggle('showDirective', '显示指令', showDir, '临时切换 showDirective') +
         tlGpTempToggle('folded', '折叠', !!folded, '临时切换 folded（与折叠箭头同步）') +
         '<span class="gp-list-filter-count">' + initCount + '/' + entries.length + '</span></div>';
@@ -6398,15 +6561,19 @@
     }
     function tlGpScheduleListBoxHtml(rows, showCount, directive, folded, pattern, showDirective, onlySticky) {
       const showDir = showDirective !== false;
+      const headWord = tlGpScheduleHeadWord(null, directive);
+      const toMenu = tlParseListToken(directive, headWord).toMenu === true;
       const visibleCount = rows.filter((it) => tlGpSchedulePatternHit(it.title, it.date, it.src, pattern) && (!onlySticky || it.sticky > 0)).length;
+      const menuItems = toMenu ? tlGpScheduleMenuItems(rows, pattern, onlySticky) : null;
       const filterBar = '<div class="gp-list-filter-bar"><input type="text" class="gp-list-filter-input" data-gp-temp-param="pattern" aria-label="临时关键字过滤" placeholder="输入名称、日期或来源过滤（可用 * 通配）" value="' + tlEscapeHtml(pattern || '') + '">' +
         tlGpTempToggle('onlySticky', '只显示便利贴', onlySticky, '只显示有便利贴内容的日程') +
         tlGpTempToggle('showCount', '显示数量', showCount, '显示同名同日数量及便利贴张数') +
+        tlGpTempToggle('toMenu', '转成 menu', !!toMenu, '勾选后用 {menu} 选单展示命中项（默认否）') +
         tlGpTempToggle('showDirective', '显示指令', showDir, '临时切换 showDirective') +
         tlGpTempToggle('folded', '折叠', !!folded, '临时切换 folded（与折叠箭头同步）') +
-        '<span class="gp-list-filter-count">' + visibleCount + '/' + rows.length + '</span></div>';
+        '<span class="gp-list-filter-count">' + (toMenu ? menuItems.length : visibleCount) + '/' + rows.length + '</span></div>';
       let scheduleItemNo = 0;
-      const body = rows.length ? '<ul class="gp-name-list gp-schedule-list">' + rows.map((it) => {
+      const body = toMenu ? tlGpScheduleMenuBodyHtml(menuItems) : (rows.length ? '<ul class="gp-name-list gp-schedule-list">' + rows.map((it) => {
         const dup = it.duplicateCount > 1 ? ' · 同名同日第' + it.ordinal + '/' + it.duplicateCount + '项' : '';
         const label = it.title + ' · ' + it.date + dup;
         const hidden = !tlGpSchedulePatternHit(it.title, it.date, it.src, pattern) || (onlySticky && !it.sticky);
@@ -6419,13 +6586,20 @@
         const count = it.duplicateCount > 1 ? ' <span class="gp-name-list-count"' + (showCount ? '' : ' hidden') + '>(同名同日 ' + it.duplicateCount + ' 项)</span>' : '';
         const sticky = it.sticky ? ' <span class="gp-schedule-sticky">便利贴' + (showCount ? ' ×' + it.sticky : '') + '</span>' : '';
         return '<li' + (hidden ? ' hidden' : '') + ' data-list-item-name="' + tlEscapeHtml(it.title) + '" data-list-item-date="' + tlEscapeHtml(it.date) + '" data-list-item-src="' + tlEscapeHtml(it.src) + '" data-list-filter-text="' + tlEscapeHtml(it.title + ' ' + it.date + ' ' + it.src) + '" data-gp-has-sticky="' + (it.sticky ? '1' : '0') + '"><span class="gp-schedule-seq">' + seq + '</span>' + ref + count + sticky + '</li>';
-      }).join('') + '</ul>' : tlGpListMissingHtml('schedule', pattern);
+      }).join('') + '</ul>' : tlGpListMissingHtml('schedule', pattern));
       const foldAttr = folded === true ? ' checked data-gp-fold-default="1"' : folded === false ? ' data-gp-fold-default="0"' : '';
       const fold = '<label class="gp-include-fold" title="折叠/展开内容"><input type="checkbox" class="gp-include-fold-cb"' + foldAttr + '><span class="gp-include-fold-ico">\u25BE</span></label>';
-      const legend = '<legend class="gp-include-label">' + fold + '<span class="gp-include-badge is-name"><span class="gp-brace-mark">{ }</span></span>日程清单 <span class="gp-name-list-total"' + (showCount ? '' : ' hidden') + '>' + visibleCount + '</span></legend>';
+      const legend = '<legend class="gp-include-label">' + fold + '<span class="gp-include-badge is-name"><span class="gp-brace-mark">{ }</span></span>' +
+        (toMenu ? '选单指令' : '日程清单') + ' <span class="gp-name-list-total"' + ((toMenu || showCount) ? '' : ' hidden') + '>' +
+        (toMenu ? menuItems.length : visibleCount) + '</span></legend>';
       const dirHtml = '<div class="gp-include-directive"' + (showDir ? '' : ' hidden') + '>' + tlEscapeHtml(directive || '') + '</div>' + tlGpExecDirectiveHtml(showDir);
-      return '<fieldset class="gp-include-box gp-name-list-box gp-schedule-list-box" data-gp-name-list="1" data-gp-schedule-list="1" data-gp-list-head="' +
-        tlGpScheduleHeadWord(null, directive) + '">' +
+      const attrs = toMenu
+        ? ' gp-pmenu-box gp-menu-box" data-gp-list-as-menu="1" data-gp-menu="1"' +
+          ' data-gp-menu-items="' + tlEscapeHtml(JSON.stringify(menuItems.map((it) => ({ label: it.label, quote: it.quote, directive: it.directive })))) + '"' +
+          ' data-gp-menu-key="' + tlEscapeHtml(String(directive || '')) + '"'
+        : '"';
+      return '<fieldset class="gp-include-box gp-name-list-box gp-schedule-list-box' + attrs +
+        ' data-gp-name-list="1" data-gp-schedule-list="1" data-gp-list-head="' + headWord + '">' +
         legend + dirHtml + tlGpDrawerHtml(filterBar, directive) + '<div class="gp-include-body">' + body + '</div></fieldset>';
     }
     // 占位符法展开 {list NAME}：与 include 共用 %%TLINC_n_ZZ%% 序列但独立 ph 项（带 isList 标记）。
@@ -6440,6 +6614,82 @@
         }
         return renderInsert(all, p.showCount, m, p.folded, p.pattern, p.showDirective);
       });
+    }
+    // 🆕 2026-12-25：{list NAME=... toMenu=true} 包装成 {menu ...}（每个命中具名围栏＝一个 include 选项）。
+    //   ★ 默认不转！仅显式 toMenu=true（属性或属性调整抽屉勾选）才转；原文⛔不改。
+    //   改写后直接复用既有 menu 引擎（选项 chip、data-content、右键定位/独立窗体、全部关闭徽标）。
+    //   · 仅 NAME 清单；SCHEDULE/STICKY、TERM 与 {menu} 内层 {list} 维持原行为。
+    //   · 0 命中 → 保留原 {list NAME} 以显示「找不到符合…」提示框。
+    //   · 按用户定案只保留 showDirective / folded，showCount/emoji/emojiOpen/Caption 不搬。
+    function tlMenuQuoteName(s) {
+      const str = String(s == null ? '' : s);
+      const qs = ['"', "'", '\u201C', '\u2018'];
+      for (let i = 0; i < qs.length; i++) {
+        const q = qs[i];
+        if (str.indexOf(q) < 0) return q + str + (q === '\u201C' ? '\u201D' : q === '\u2018' ? '\u2019' : q);
+      }
+      return null;
+    }
+    function tlScanListNameTokens(text) {
+      const s = String(text == null ? '' : text);
+      const head = /\{\s*list\s+NAME\b/i;
+      const menuSpans = (typeof tlScanMenuTokens === 'function' ? tlScanMenuTokens(s) : [])
+        .map((t) => [t.index, t.end]);
+      const out = [];
+      let from = 0;
+      for (;;) {
+        const m = head.exec(s.slice(from));
+        if (!m) break;
+        const start = from + m.index;
+        let depth = 0, i = start, quote = '';
+        for (; i < s.length; i++) {
+          const c = s[i];
+          if (quote) { if (c === quote) quote = ''; continue; }
+          if (c === '"' || c === "'" || c === '\u201C' || c === '\u2018') {
+            quote = (c === '\u201C') ? '\u201D' : (c === '\u2018') ? '\u2019' : c;
+            continue;
+          }
+          if (c === '{') depth++;
+          else if (c === '}') { depth--; if (depth === 0) { i++; break; } }
+        }
+        if (i <= start) break;
+        if (!menuSpans.some((sp) => start >= sp[0] && start < sp[1])) {
+          out.push({ token: s.slice(start, i), index: start, end: i });
+        }
+        from = i;
+      }
+      return out;
+    }
+    function tlListNameToMenuTokens(text) {
+      const s = String(text == null ? '' : text);
+      const tokens = tlScanListNameTokens(s);
+      if (!tokens.length) return s;
+      const all = tlCollectGpNameList();
+      let out = s;
+      for (let k = tokens.length - 1; k >= 0; k--) {
+        const t = tokens[k];
+        const p = tlParseListToken(t.token, 'NAME');
+        if (!p.toMenu) continue;
+        const names = Array.from(tlFilterGpNameList(all, p.pattern).values())
+          .map((it) => it.name).filter(Boolean);
+        if (!names.length) continue;
+        const parts = [];
+        let bad = false;
+        for (let i = 0; i < names.length; i++) {
+          const q = tlMenuQuoteName(names[i]);
+          if (!q) { bad = true; break; }
+          parts.push(q + '={include NAME=' + q + '}');
+        }
+        if (bad) continue;
+        const showDir = p.showDirective === false ? 'false' : 'true';
+        const folded = p.folded === true ? 'true' : 'false';
+        // ★ 把原 {list ... toMenu=true} 原文编码带进生成的 menu token：
+        //   让结果框的「文本中的指令 / 当前指令 / 保存设定」仍以 list 为准（⛔不显示成生成的 menu）。
+        out = out.slice(0, t.index) + '{menu ' + parts.join(' ') +
+          ' showDirective=' + showDir + ' folded=' + folded +
+          ' gpListSource="' + encodeURIComponent(t.token) + '" }' + out.slice(t.end);
+      }
+      return out;
     }
     // ========== 🆕 2026-11-21：{pmenu NAME} 围栏内容弹出式选单 ==========
     // 语义与 {list NAME} 同：NAME 万用字元过滤具名围栏；差别是清单换成 <select> 弹层，
@@ -6898,12 +7148,45 @@
         tlGpMenuItemsEditorHtml(arr.map((it) => ({ label: it.name, quote: it.quote, directive: it.directive })));
       // ★ 加 gp-pmenu-box：主进程 applyPmenuSelectToHtml / 便利贴 noteRestorePmenuSelection 的 ordinal 口径都按它数。
       //   data-gp-menu-key 供 tl/cal 模块级「本次运行内保持」记忆使用（重启即清）。
-      return '<fieldset class="gp-include-box gp-pmenu-box gp-menu-box" data-gp-menu="1" data-gp-menu-items="' + spec + '"' +
+      const menuHtml = '<fieldset class="gp-include-box gp-pmenu-box gp-menu-box" data-gp-menu="1" data-gp-menu-items="' + spec + '"' +
         ' data-gp-menu-key="' + tlEscapeHtml(String(directive || '')) + '"' +
         (Number.isFinite(+srcLine) ? ' data-gp-src-line="' + (+srcLine) + '"' : '') + '>' + legend + dirHtml +
         tlGpDrawerHtml(filterBar, directive) +
         '<div class="gp-include-body"><div class="gp-enum-chips is-menu gp-menu-chips">' + chips + '</div>' +
         '<div class="gp-menu-content"></div></div></fieldset>';
+      return tlGpListAsMenuDecorate(menuHtml, directive, srcLine);
+    }
+    // ★ 2026-12-25：{list NAME ... toMenu=true} 渲染期生成的 menu 框保留「原 list 指令」身份：
+    //   「文本中的指令 / 当前指令 / 保存设定」都以原 {list ...} 为准，抽屉仍是 list 参数栏（含 toMenu 勾选）。
+    function tlGpListAsMenuDecorate(menuHtml, directive, srcLine) {
+      const enc = String(directive || '').match(/\bgpListSource="([^"]*)"/i);
+      if (!enc) return menuHtml;
+      let listToken;
+      try { listToken = decodeURIComponent(enc[1]); } catch (_) { return menuHtml; }
+      const p = tlParseListToken(listToken, 'NAME');
+      const listHtml = tlGpNameListBoxHtml(tlCollectGpNameList(), p.showCount, listToken, p.folded, p.pattern, p.showDirective);
+      const doc = (typeof document !== 'undefined' && document.createElement) ? document : null;
+      if (!doc) return menuHtml;
+      const mh = doc.createElement('div'), lh = doc.createElement('div');
+      mh.innerHTML = menuHtml; lh.innerHTML = listHtml;
+      const m = mh.firstElementChild, l = lh.firstElementChild;
+      const mBody = m && m.querySelector ? m.querySelector('.gp-include-body') : null;
+      const lBody = l && l.querySelector ? l.querySelector('.gp-include-body') : null;
+      if (!m || !l || !mBody || !lBody) return menuHtml;
+      lBody.innerHTML = mBody.innerHTML;
+      ['data-gp-menu', 'data-gp-menu-items', 'data-gp-menu-key'].forEach((a) => {
+        const v = m.getAttribute(a); if (v != null) l.setAttribute(a, v);
+      });
+      if (Number.isFinite(+srcLine)) l.setAttribute('data-gp-src-line', String(+srcLine));
+      l.classList.add('gp-pmenu-box', 'gp-menu-box');
+      l.setAttribute('data-gp-list-as-menu', '1');
+      const total = l.querySelector('.gp-name-list-total');
+      if (total) { total.textContent = m.querySelectorAll('.gp-menu-chip').length + ' 项'; total.hidden = false; }
+      const lbl = l.querySelector('.gp-include-label');
+      if (lbl) Array.prototype.forEach.call(lbl.childNodes, (n) => {
+        if (n.nodeType === 3 && /围栏名称清单/.test(n.nodeValue)) n.nodeValue = n.nodeValue.replace('围栏名称清单', '选单指令');
+      });
+      return l.outerHTML;
     }
 
     function tlParseEnumToken(token) {

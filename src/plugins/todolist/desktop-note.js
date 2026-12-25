@@ -3103,7 +3103,7 @@ async function noteFindSameOpen(e) {
   //    拿 srcUid 当自己排除掉＝必然报「没有找到」（2026-10-27 用户两轮实测抓到）。
   //    自订贴的 key 是 __view__:<规则 id>，所以要原样带 uid，不能写死成 __view__（否则比对排错张）。
   //    来源身份另存 srcUid，只用于把结果标成「它的来源」。
-  noteFindSameTarget = { uid: isView ? uid : srcUid, srcUid: srcUid, srcTitle: srcTitle, line: li, text: text, view: isView };
+  noteFindSameTarget = { uid: isView ? uid : srcUid, srcUid: srcUid, srcTitle: srcTitle, line: li, text: text, view: isView, dot: dot };
   const menu = document.getElementById('noteFindSameMenu');
   if (!menu) return;
   // ★ v348：菜单里直接显示该小事件在备注原文中的行号（与「切换编辑行程并定位」同一行号口径）。
@@ -3567,6 +3567,44 @@ function noteDotBlockText(dot) {
   return String(clone.textContent || '').replace(/\s+/g, ' ').trim();
 }
 
+// 🆕 2026-12-25：编辑小圆点 → 独立窗体显示内容。
+//   与 include 选项共用 ViewStickyRules.openContentWindow（主题/字号/字重/IPC 单一来源）；
+//   这里只负责把当前已渲染的区块克隆出来，去掉编辑把手与徽标，保留原画面结构。
+function noteDotContentHtml(dot, kind) {
+  if (!dot) return '';
+  const root = (dot.closest && dot.closest(kind === 'check' ? '.ev-md-check' : '.md-unit')) || dot;
+  const clone = root.cloneNode(true);
+  clone.querySelectorAll('.md-unit-edit, .ev-md-edit, .gp-badges').forEach((el) => el.remove());
+  clone.querySelectorAll('[contenteditable="true"]').forEach((el) => el.removeAttribute('contenteditable'));
+  // 独立窗体里该区块会成为 #body 的最后一项，命中 :last-child 清零 margin 的规则；
+  // 把来源区块实际的 padding/margin 固定下来，避免与便利贴原画面出现间距差异。
+  const cs = typeof getComputedStyle === 'function' ? getComputedStyle(root) : null;
+  if (cs && clone.style) { clone.style.margin = cs.margin; clone.style.padding = cs.padding; }
+  return clone.outerHTML || '';
+}
+function noteOpenDotContentWindow(dot, meta) {
+  const m = meta || {};
+  const html = noteDotContentHtml(dot, m.kind);
+  const noteTitle = String((document.getElementById('title') || {}).textContent || '便利贴').trim();
+  let range = '';
+  if (Number.isInteger(m.line)) range = '第 ' + (m.line + 1) + ' 行';
+  else if (Number.isInteger(m.start)) range = '第 ' + (m.start + 1) + (m.end > m.start ? ('–' + (m.end + 1)) : '') + ' 行';
+  const title = noteTitle + (range ? (' · ' + range) : '');
+  const idPart = m.uid || 'note';
+  const at = Number.isInteger(m.start) ? (m.start + '-' + m.end) : (Number.isInteger(m.line) ? String(m.line) : 'content');
+  const opener = window.ViewStickyRules && window.ViewStickyRules.openContentWindow;
+  if (typeof opener !== 'function') { window.alert('当前环境不支持打开独立窗体'); return; }
+  opener({
+    id: 'dot:' + idPart + ':' + at,
+    title: title,
+    html: html,
+    sourceEl: document.getElementById('note'),
+    bodyEl: document.getElementById('body'),
+    emptyText: '<p>该区块暂无可显示内容</p>',
+    dark: document.body.classList.contains('dark')
+  }).catch(() => {});
+}
+
 // 让命中的行闪烁：checkbox 行取外层 .ev-md-check（金底＋金环脉冲）；
 //   非 checkbox 行（列表/胶囊/段落）取 .md-unit 区块，整块闪同样的金底＋金环。
 //   ★ 时长 5 秒＝5 个亮段铺满整段，与主窗 tlJumpFlash 同口径：使用者要求「闪久一点、更醒目」。
@@ -3957,23 +3995,12 @@ function noteMenuIncludeOpen(e) {
   noteTermMenuClose();
   //   data-content 存的是该选项已展开的 HTML（属性转义），getAttribute 自动反转义；
   //   供「以独立窗体显示include内容」直接复用，⛔不重新解析原文或写回。
-  //   同时取当前便利贴的纸色/字色，使独立窗体与便利贴画面完全同色系。
-  const noteEl0 = document.getElementById('note');
-  const noteCs = noteEl0 ? getComputedStyle(noteEl0) : null;
-  const noteBg = (noteCs && noteCs.backgroundColor) || '#fffbe8';
-  const noteFg = (noteEl0 && noteEl0.style.getPropertyValue('--note-fg')) || (noteCs && noteCs.color) || '#33384a';
-  const bodyCs = document.getElementById('body') ? getComputedStyle(document.getElementById('body')) : null;
-  const noteFs = (bodyCs && bodyCs.fontSize) || '12px';
-  const noteFw = (bodyCs && bodyCs.fontWeight) || '400';
+  //   主题/字号/字重与 IPC 包装统一交给 ViewStickyRules.openContentWindow。
   noteMenuIncludeTarget = {
     name: name,
     kind: kind,
     chip: chip,
-    html: String(chip.getAttribute('data-content') || ''),
-    noteBg: noteBg,
-    noteFg: noteFg,
-    noteFs: noteFs,
-    noteFw: noteFw
+    html: String(chip.getAttribute('data-content') || '')
   };
   const menu = document.getElementById('noteMenuIncludeMenu');
   if (!menu) return;
@@ -10151,6 +10178,11 @@ document.addEventListener('keydown', (e) => {
       else if (act === 'find') noteFindSameRun();
       else if (act === 'move') { const t = noteFindSameTarget; noteFindSameClose(); noteFindSameMoveCheck(t); }
       else if (act === 'copy') { const t = noteFindSameTarget; noteFindSameClose(); noteFindSameCopy(t); }
+      else if (act === 'show-content-window') {
+        const t = noteFindSameTarget;
+        noteFindSameClose();
+        if (t) noteOpenDotContentWindow(t.dot, { kind: 'check', uid: t.srcUid || t.uid, line: t.line });
+      }
       else if (act === 'del') noteFindSameDelete();
     });
   }
@@ -10178,6 +10210,11 @@ document.addEventListener('keydown', (e) => {
       // 🆕 2026-11-17：设定围栏名称（只改开栏行 NAME=，其它属性原样保留）
       else if (act === 'name') { const tt = t; noteBlockMenuClose(); noteGnOpenDialog(tt); }
       else if (act === 'copy') { noteBlockMenuClose(); noteBlockCopy(t); }
+      else if (act === 'show-content-window') {
+        const tt = t;
+        noteBlockMenuClose();
+        noteOpenDotContentWindow(tt.dot, { kind: 'block', uid: tt.uid, start: tt.start, end: tt.end });
+      }
       // 🆕 gp 小事件群：整群搬移（t 是关菜单前留下的副本，noteBlockMenuClose 清的是全域变量）
       else if (act === 'move') { noteBlockMenuClose(); noteBlockMove(t); }
       else if (act === 'del') { noteBlockMenuClose(); noteBlockDelete(t); }
@@ -10230,23 +10267,17 @@ document.addEventListener('keydown', (e) => {
       noteMenuIncludeClose();       // 会清掉 target，故先存副本
       if (!t) return;
       if (act === 'show-include-window') {
-        // 复用主进程既有 open-card-window（与 index.html::openDocWindow 同口径），⛔不新增 IPC
-        // 包一层 <div class="body" id="body"> 并带上便利贴主题变量 → 命中 gp-content.css 的同一套渲染规则，
-        // 与便利贴内 .gp-menu-content 的显示结果完全一致。
-        const dark = document.body.classList.contains('dark');
-        const safeColor = (v, fb) => (/^[a-zA-Z0-9#(),.%\s-]+$/.test(String(v || '')) ? String(v).trim() : fb);
-        const noteBg = safeColor(t.noteBg, '#fffbe8');
-        const noteFg = safeColor(t.noteFg, '#33384a');
-        const noteFs = safeColor(t.noteFs, '12px');
-        const noteFw = safeColor(t.noteFw, '400');
-        const html = '<style>:root{--note-bg:' + noteBg + ';--note-fg:' + noteFg + '}</style>' +
-          '<div class="body" id="body" style="font-size:' + noteFs + ';font-weight:' + noteFw + '">' +
-          (t.html || '<p>该选项暂无可显示内容</p>') + '</div>';
-        ipcRenderer.invoke('open-card-window', {
+        // 🆕 2026-12-25：与编辑小圆点区块共用同一份独立窗体入口（主题/字号/字重/IPC 单一来源）。
+        const opener = window.ViewStickyRules && window.ViewStickyRules.openContentWindow;
+        if (typeof opener !== 'function') { window.alert('当前环境不支持打开独立窗体'); return; }
+        opener({
           id: 'include:' + t.name,
           title: t.name,
-          html: html,
-          dark: dark
+          html: t.html,
+          sourceEl: document.getElementById('note'),
+          bodyEl: document.getElementById('body'),
+          emptyText: '<p>该选项暂无可显示内容</p>',
+          dark: document.body.classList.contains('dark')
         }).catch(() => {});
         return;
       }

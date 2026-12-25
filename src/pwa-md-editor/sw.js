@@ -1023,7 +1023,7 @@
 //       APP_VERSION/manifest 1.10.248→1.10.249。
 // v438（2026-12-23）：{menu} 选项预览区内的嵌套 menu 禁止被同 key 记忆跨位置自动回填（calendar-editor.js 两端同口径）。
 //       APP_VERSION/manifest 1.10.249→1.10.250。
-const CACHE_NAME = 'md-editor-lite-v442';
+const CACHE_NAME = 'md-editor-lite-v445';
 const ASSETS = [
   './',
   './index.html',
@@ -1033,7 +1033,7 @@ const ASSETS = [
   './app.js',
   './md-renderer.js',
   './md-table-grid.js',
-  './calendar-editor.js?v=lite-gp-menu-close-20261224',
+  './calendar-editor.js?v=lite-sticky-to-menu-20261225',
   '/vsr.js?v=lite-macro-20261220',
   './marker-quick-insert-lite.js',
   './sticky-settings.js',
