@@ -5331,7 +5331,13 @@
         const ev = (events || []).find((x) => x && String(x.uid || '') === String(it.uid));
         const notes = ev ? String(ev.notes || '') : '';
         const body = notes || ('日程「' + it.title + '」· ' + it.date + '（没有备注内容）');
-        const preview = tlGpIncludeTextBodyPlainHtml(body);
+        // ★ 2026-12-25：preview 走完整展开链（与便利贴窗口正文同口径），
+        //   ⛔不再用 tlGpIncludeTextBodyPlainHtml（纯 markdown、不展开花刮号），
+        //   否则独立窗体/右键预览只拿到「未展开的原文」，看不到 {list...toMenu} 等花刮号结果框。
+        //   递归安全由 _tlIncludeBodyDepth<5 保护（第 5 层自动降级为纯文本）。
+        const preview = (typeof tlGpIncludeTextBodyHtml === 'function')
+          ? tlGpIncludeTextBodyHtml(body)
+          : tlGpIncludeTextBodyPlainHtml(body);
         const jump = '<div class="gp-menu-schedule-nav"><button type="button" class="gp-schedule-ref"' +
           ' data-gp-schedule-uid="' + tlEscapeHtml(it.uid) + '"' +
           ' data-gp-schedule-title="' + tlEscapeHtml(it.title) + '"' +
