@@ -9786,11 +9786,12 @@ async function loadCardWindowList() {
   try {
     const wins = (await ipcRenderer.invoke('list-card-windows')) || [];
     list.replaceChildren();
+    // ⛔ 关键：.m-sticky-list 在 CSS 里 display:none，靠 .open 类才显示
+    //   （.m-sticky-list.open{display:block}）。用 style.display='' 无效——内联清不掉类的隐藏。
     if (!Array.isArray(wins) || wins.length === 0) {
-      wrap.style.display = 'none';   // 没有开启的独立窗 → 整块隐藏
+      wrap.classList.remove('open');   // 没有开启的独立窗 → 整块隐藏
       return;
     }
-    wrap.style.display = '';
     for (const w of wins) {
       const row = document.createElement('div');
       row.className = 'm-sticky-item';
@@ -9804,8 +9805,9 @@ async function loadCardWindowList() {
       };
       list.appendChild(row);
     }
+    wrap.classList.add('open');   // 有独立窗 → 显示整块
   } catch (e) {
-    wrap.style.display = 'none';
+    wrap.classList.remove('open');   // IPC 失败（如主进程没重启注册新 handler）→ 隐藏，不报错
   }
 }
 
