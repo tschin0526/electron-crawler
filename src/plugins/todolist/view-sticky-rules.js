@@ -3896,9 +3896,12 @@
       : (it.kind === 'TERM' ? '\u{1F4D6} ' : '') + '<span class="gp-brace-mark">{ }</span>' + esc(it.name);
     // 隐藏的「定位」按钮恒输出：横式 chips 也要有，否则 action=jump 时 gpEnumJump 找不到按钮直接 return。
     const navBtn = '<button type="button" class="gp-pmenu-nav-btn gp-enum-nav-btn" hidden title="跳转到该内容位置">定位</button>';
+    // ★ 2026-12-26：横排 chips（horizontal/menu）行首加「全部关闭」✕（与 {menu} 同口径，与 calendar-editor.js 同步）。
+    const closeChip = '<button type="button" class="gp-menu-close-chip" data-gp-menu-close="1"' +
+      ' title="全部关闭（折叠显示结果）" aria-label="全部关闭">✕</button>';
     let menu;
     if (layout === 'horizontal' || layout === 'menu') {
-      menu = '<div class="gp-enum-chips' + (layout === 'menu' ? ' is-menu' : '') + '">' + arr.map((it, i) =>
+      menu = '<div class="gp-enum-chips' + (layout === 'menu' ? ' is-menu' : '') + '">' + closeChip + arr.map((it, i) =>
         '<button type="button" class="gp-enum-chip' + (it.hasNav ? '' : ' is-missing') + '" data-enum-idx="' + i + '"' + attr(it) + '>' + chipLabel(it) + '</button>'
       ).join('') + '</div>' + navBtn;
     } else {
@@ -4237,9 +4240,12 @@
     const chipLabel = (it) => isSched(it) ? '\u{1F4C5} ' + esc(it.name)
       : (it.kind === 'TERM' ? '\u{1F4D6} ' : '') + '<span class="gp-brace-mark">{ }</span>' + esc(it.name);
     const navBtn = '<button type="button" class="gp-pmenu-nav-btn gp-enum-nav-btn" hidden title="跳转到该内容位置">定位</button>';
+    // ★ 2026-12-26：横排 chips 行首加「全部关闭」✕（与 gpEnumBodyHtml 同步）。
+    const closeChip = '<button type="button" class="gp-menu-close-chip" data-gp-menu-close="1"' +
+      ' title="全部关闭（折叠显示结果）" aria-label="全部关闭">✕</button>';
     let menu;
     if (layout === 'horizontal' || layout === 'menu') {
-      menu = '<div class="gp-enum-chips' + (layout === 'menu' ? ' is-menu' : '') + '">' + arr.map((it, i) =>
+      menu = '<div class="gp-enum-chips' + (layout === 'menu' ? ' is-menu' : '') + '">' + closeChip + arr.map((it, i) =>
         '<button type="button" class="gp-enum-chip' + (it.hasNav ? '' : ' is-missing') + '" data-enum-idx="' + i + '"' + attr(it) + '>' + chipLabel(it) + '</button>'
       ).join('') + '</div>' + navBtn;
     } else {
@@ -4543,6 +4549,21 @@
       if (box && opt && opt.value) apply(box, opt);
     });
     document.addEventListener('click', (e) => {
+      // ★ 2026-12-26：enum 横排 chips 行首的「全部关闭」✕（便利贴窗，与主窗 calendar-editor.js 同步）
+      //   清选中态＋清空内容区。⛔必须在 .gp-enum-chip 分支前。
+      const closeBtn = e.target && e.target.closest && e.target.closest('.gp-menu-close-chip[data-gp-menu-close]');
+      if (closeBtn) {
+        const ebox = closeBtn.closest ? closeBtn.closest('.gp-enum-box') : null;
+        if (!ebox) return;   // 不属于 enum 框 → 交给 {menu} 的委托处理
+        e.preventDefault(); e.stopPropagation();
+        Array.prototype.forEach.call(ebox.querySelectorAll('.gp-enum-chip') || [], (c) => {
+          if (c.classList) c.classList.remove('is-selected');
+          if (c.removeAttribute) c.removeAttribute('data-gp-enum-selected');
+        });
+        const out = ebox.querySelector ? ebox.querySelector('.gp-pmenu-content') : null;
+        if (out) out.innerHTML = '选择上方菜单项目以显示内容';
+        return;
+      }
       const chip = e.target && e.target.closest && e.target.closest('.gp-enum-chip');
       if (!chip) return;
       const box = chip.closest ? chip.closest('.gp-enum-box') : null;
