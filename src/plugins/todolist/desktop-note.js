@@ -3979,6 +3979,55 @@ function noteMenuIncludeOpen(e) {
   const chip = e.target && e.target.closest && e.target.closest('.gp-menu-chip[data-menu-directive]');
   if (!chip) return;
   const dir = String(chip.getAttribute('data-menu-directive') || '').trim();
+  const menu = document.getElementById('noteMenuIncludeMenu');
+  const info = menu ? menu.querySelector('.nami[data-act="line"]') : null;
+  const jumpBtn = menu ? menu.querySelector('.nami[data-act="jump-include"]') : null;
+  const winBtn = menu ? menu.querySelector('.nami[data-act="show-include-window"]') : null;
+  // ★ 2026-12-25：{list STICKY/SCHEDULE ... toMenu=true} 的菜单项也以同一右键选单弹出
+  //   （与 {list NAME ... toMenu=true} 同口径）。这类 chip 的 data-menu-directive 是
+  //   {locate STICKY="标题" DATE="日期" LINE=1}，不是 {include ...}，原本在这里被放掉。
+  //   跳转语义＝跳转到该日程/便利贴（复用 chip 预览里内嵌的 .gp-schedule-ref 按钮属性），
+  //   独立窗体语义＝显示该 chip 已展开的 data-content（预览 HTML），与 include 项一致。
+  const isSchedule = /^\s*\{locate\s+(STICKY|SCHEDULE)\b/i.test(dir);
+  if (isSchedule) {
+    // 从 chip 已展开的 data-content 里取内嵌跳转按钮的 uid/title/date（与左键点 ⏎ 按钮同源）。
+    const tmp = document.createElement('div');
+    tmp.innerHTML = String(chip.getAttribute('data-content') || '');
+    const ref = tmp.querySelector && tmp.querySelector('.gp-schedule-ref[data-gp-schedule-uid]');
+    const uid = ref ? String(ref.getAttribute('data-gp-schedule-uid') || '') : '';
+    const sTitle = ref ? String(ref.getAttribute('data-gp-schedule-title') || '').trim() : '';
+    const sDate = ref ? String(ref.getAttribute('data-gp-schedule-date') || '').trim() : '';
+    if (!uid || !sTitle || !/^\d{4}-\d{2}-\d{2}$/.test(sDate)) return;  // 信息不全 → 不拦，交原生右键
+    e.preventDefault();
+    e.stopPropagation();
+    noteFindSameClose();
+    noteBlockMenuClose();
+    vsrGotoMenuClose();
+    noteTermMenuClose();
+    noteMenuIncludeTarget = {
+      kind: 'schedule',
+      name: String(chip.textContent || '').trim(),
+      uid: uid, title: sTitle, date: sDate,
+      chip: chip,
+      html: String(chip.getAttribute('data-content') || '')
+    };
+    if (info) info.textContent = 'ℹ️ 目标：' + sTitle + ' · ' + sDate;
+    if (jumpBtn) { jumpBtn.textContent = '⏎ 跳转到该日程／便利贴'; jumpBtn.title = '开启对应便利贴并定位到该项目'; }
+    if (winBtn) winBtn.title = '在独立窗体中显示该日程／便利贴的内容';
+    if (!menu) return;
+    menu.classList.add('open');    // 先开才量得到尺寸
+    const noteEl = document.getElementById('note');
+    const rect = noteEl.getBoundingClientRect();
+    const mw = menu.offsetWidth || 200;
+    const mh = menu.offsetHeight || 64;
+    let left = e.clientX - rect.left;
+    let top = e.clientY - rect.top;
+    if (top + mh > rect.height - 2) top = Math.max(2, top - mh);
+    if (left + mw > rect.width - 2) left = Math.max(2, left - mw);
+    menu.style.left = String(Math.max(2, left)) + 'px';
+    menu.style.top = String(top) + 'px';
+    return;
+  }
   if (!/^\s*\{include\s/i.test(dir)) return;
   const parse = (typeof window !== 'undefined' && window.ViewStickyRules && window.ViewStickyRules.parseIncludeToken)
     ? window.ViewStickyRules.parseIncludeToken : null;
@@ -4002,10 +4051,11 @@ function noteMenuIncludeOpen(e) {
     chip: chip,
     html: String(chip.getAttribute('data-content') || '')
   };
-  const menu = document.getElementById('noteMenuIncludeMenu');
   if (!menu) return;
-  const info = menu.querySelector('.nami[data-act="line"]');
   if (info) info.textContent = 'ℹ️ include 目标：' + name;
+  // ★ 还原：上一次若开的是 schedule 项，这两个按钮的文字/title 被改过，开 include 项时复原。
+  if (jumpBtn) { jumpBtn.textContent = '📍 跳转到 include 内容的定位点'; jumpBtn.title = '跳转到该 include 所引用具名围栏的定义位置'; }
+  if (winBtn) winBtn.title = '在独立窗体中显示该 include 选项已展开的内容';
   menu.classList.add('open');    // 先开才量得到尺寸（base 是 display:none）
   const noteEl = document.getElementById('note');
   const rect = noteEl.getBoundingClientRect();
@@ -10282,6 +10332,19 @@ document.addEventListener('keydown', (e) => {
         return;
       }
       if (act !== 'jump-include') return;
+      // ★ 2026-12-25：schedule（{list STICKY/SCHEDULE ... toMenu}）项 → 跳转到该日程/便利贴，
+      //   与 chip 预览里 ⏎ 按钮同一链路（gp-schedule-jump），⛔不当 include 跳围栏定义。
+      if (t.kind === 'schedule') {
+        const titleText = (document.getElementById('title') || {}).textContent || '';
+        noteRecordJumpHistory({ action: 'gp-schedule-jump', fields: { title: t.title, date: t.date, line: 1 } });
+        ipcRenderer.invoke('wake-main-from-note', {
+          key: KEY, idx: IDX, action: 'gp-schedule-jump', targetUid: t.uid,
+          scrollTop: currentScrollTop(),
+          locate: noteLocateFromRef(t.chip),
+          label: '便利贴「' + String(titleText).trim().slice(0, 24) + '」'
+        }).catch(() => {});
+        return;
+      }
       noteRecordGpJumpHistory(t.name, t.kind === 'term');
       const titleText = (document.getElementById('title') || {}).textContent || '';
       ipcRenderer.invoke('wake-main-from-note', {
