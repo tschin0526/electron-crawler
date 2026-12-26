@@ -821,6 +821,13 @@ body {
 .gp-include-fold:hover .gp-include-fold-ico { color: var(--ev-text, #333); }
 .gp-include-box:has(> .gp-include-label .gp-include-fold-cb:checked) > .gp-include-body { display: none; }
 .gp-include-box:has(> .gp-include-label .gp-include-fold-cb:checked) .gp-include-fold-ico { transform: rotate(-90deg); }
+/* 🆕 2026-12-26：结果折叠文字按钮（label for 指向同一个 .gp-include-fold-cb，与旧 ▾ 箭头共享 checked） */
+.gp-include-fold-btn { display: inline-flex; align-items: center; cursor: pointer; user-select: none; margin-right: .25em; padding: .05em .45em; font-size: .78em; line-height: 1.25; border: 1px solid var(--gp-border, rgba(127,127,127,.45)); border-radius: 999px; color: var(--ev-muted, #888); }
+.gp-include-fold-btn:hover { color: var(--ev-text, #333); }
+.gp-include-fold-btn-open { display: inline; }
+.gp-include-fold-btn-close { display: none; }
+.gp-include-box:has(> .gp-include-label .gp-include-fold-cb:checked) .gp-include-fold-btn-open { display: none; }
+.gp-include-box:has(> .gp-include-label .gp-include-fold-cb:checked) .gp-include-fold-btn-close { display: inline; }
 /* 🆕 2026-11-20：{list NAME} 具名围栏清单 */
 .gp-name-list-total { font-weight: 700; color: var(--ev-text, #333); }
 

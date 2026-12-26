@@ -4095,7 +4095,7 @@ function noteMenuIncludeOpen(e) {
   const p = parse(dir);
   const name = String((p && p.name) || '').trim();
   const kind = String((p && p.kind) || '').toLowerCase();
-  if (!name || (kind !== 'name' && kind !== 'term')) return;
+  if (!name || (kind !== 'name' && kind !== 'term' && kind !== 'schedule')) return;
   e.preventDefault();
   e.stopPropagation();
   noteFindSameClose();
@@ -5493,6 +5493,9 @@ function noteInitIncludeFoldDelegate() {
     //   否则翻页后「参数栏 checked」与「实际折叠态」会各说各话。
     if (Object.prototype.hasOwnProperty.call(params, 'folded')) {
       ipcRenderer.invoke('include-fold-set', { key: KEY, idx: IDX, ord, folded: !!params.folded }).catch(() => {});
+      // 🆕 抽屉 folded 控件与 legend 箭头/结果折叠按钮双向同步（同一 checked 状态）。
+      const foldCb = box.querySelector ? box.querySelector('.gp-include-fold-cb') : null;
+      if (foldCb) foldCb.checked = !!params.folded;
     }
   }
   body.addEventListener('click', (e) => {
@@ -5578,8 +5581,11 @@ function noteInitIncludeFoldDelegate() {
     if (!cb || !cb.classList || !cb.classList.contains('gp-include-fold-cb')) return;
     // {include … folded=true/false} 只是默认值：用户手动点过就写 store（含展开=false），
     //   本会话内压过指令默认值；退出应用 store 清空 → 下次启动回到指令默认值。
-    // ★ folded 参数栏与折叠箭头是同一个值的两个入口，统一走 noteGpParamWrite 同步两个缓存。
+    // ★ folded 参数栏、折叠箭头与结果折叠按钮是同一个值的三个入口，统一走 noteGpParamWrite 同步两个缓存。
     noteGpParamWrite(cb, { folded: !!cb.checked });
+    const box = cb.closest ? cb.closest('.gp-include-box') : null;
+    const drawerCb = box && box.querySelector ? box.querySelector('.gp-param-drawer [data-gp-temp-param="folded"]') : null;
+    if (drawerCb) drawerCb.checked = !!cb.checked;
   });
 }
 
@@ -10766,7 +10772,7 @@ function noteMarkerParseDirectiveAttrs(token) {
   while ((mm = re.exec(body))) {
     attrs[mm[1].toLowerCase()] = mm[2] != null ? mm[2] : (mm[3] != null ? mm[3] : (mm[4] != null ? mm[4] : (mm[5] || '')));
   }
-  const kind = (body.trim().match(/^(NAME|TERM|picture)\b/i) || [])[1] || '';
+  const kind = (body.trim().match(/^(NAME|TERM|SCHEDULE|STICKY|picture)\b/i) || [])[1] || '';
   return { head: m[1], body: body, bodyRaw: bodyRaw, attrs: attrs,
     kind: kind ? (kind.toLowerCase() === 'picture' ? 'picture' : kind.toUpperCase()) : '' };
 }
@@ -10861,11 +10867,16 @@ function noteMarkerDetectFromSelection(raw) {
     return { def: NOTE_MARKER_DEFS.find((d) => d.id === 'name-ref'), preset: { name: name } };
   }
   if (head === 'include') {
-    const kind = p.kind || (Object.prototype.hasOwnProperty.call(p.attrs, 'term') ? 'TERM'
-      : (Object.prototype.hasOwnProperty.call(p.attrs, 'picture') ? 'picture' : 'NAME'));
+    const schedWord = (p.kind === 'SCHEDULE' || p.kind === 'STICKY') ? p.kind : '';
+    const hasSched = !!schedWord || Object.prototype.hasOwnProperty.call(p.attrs, 'schedule')
+      || Object.prototype.hasOwnProperty.call(p.attrs, 'sticky');
+    const kind = p.kind ? (schedWord ? 'SCHEDULE' : p.kind)
+      : (hasSched ? 'SCHEDULE' : (Object.prototype.hasOwnProperty.call(p.attrs, 'term') ? 'TERM'
+      : (Object.prototype.hasOwnProperty.call(p.attrs, 'picture') ? 'picture' : 'NAME')));
     const key = kind.toLowerCase();
     return { def: NOTE_MARKER_DEFS.find((d) => d.id === 'gp-include'),
-      preset: { kind, name: p.attrs[key] || '',
+      preset: { kind, name: p.attrs[key] || p.attrs.sticky || p.attrs.schedule || '',
+        date: p.attrs.date || '', headWord: schedWord || (p.attrs.sticky ? 'STICKY' : 'SCHEDULE'),
         showLabel: bool('showlabel'),
         showDirective: bool('showdirective'), folded: bool('folded') } };
   }
@@ -11475,12 +11486,13 @@ const NOTE_MARKER_DEFS = [
   },
   {
     id: 'gp-include', label: '📄 {include} 插入围栏内容', forbid: '"}',
-    syntax: '{include NAME="名称" showLabel=true showDirective=false folded=true}',
+    syntax: '{include NAME="名称" showLabel=true showDirective=false folded=true}\n{include SCHEDULE="日程标题" DATE="2026-08-31" showLabel=false showDirective=false folded=false}',
     fields: [
       { key: 'kind', label: '来源', type: 'select', def: 'NAME',
-        options: [['NAME', 'NAME 围栏'], ['TERM', 'TERM 围栏'], ['picture', '图片（相对 calendar.md）']] },
+        options: [['NAME', 'NAME 围栏'], ['TERM', 'TERM 围栏'], ['SCHEDULE', '📅 SCHEDULE 日程事件'], ['picture', '图片（相对 calendar.md）']] },
       { key: 'name', label: '名称／路径', type: 'gp-name', required: true, forbid: '"}',
-        placeholder: '要插入的围栏名称、术语或图片档名' },
+        placeholder: '要插入的围栏名称、术语、日程标题或图片档名' },
+      { key: 'date', label: '日期（仅 SCHEDULE）', type: 'text', placeholder: 'YYYY-MM-DD，可留空' },
       noteMarkerDirectiveBoolField('showLabel', '显示名称', 'false'),
       noteMarkerDirectiveBoolField('showDirective', '显示指令', 'false'),
       noteMarkerDirectiveBoolField('folded', '折叠', 'false'),
@@ -11488,8 +11500,14 @@ const NOTE_MARKER_DEFS = [
     // ⛔ 旧版对 picture 的 showLabel 加了错误的校验拦截，2026-11-24 移除：
     //   徽标 🖼️ 常显与 showLabel 无关，但 showLabel 控制 legend 里的名称文字（见 tlGpIncludeBoxHtml），
     //   picture 设 showLabel=true 会显示「测试用图片1.png」，完全有用。
-    build: (v) => '{include ' + (v.kind === 'TERM' ? 'TERM' : (v.kind === 'picture' ? 'picture' : 'NAME')) + '=' +
-      noteMarkerDirectiveQuote(v.name) + noteMarkerDirectiveBools(v, ['showLabel', 'showDirective', 'folded']) + '}'
+    // ★ 2026-12-26：SCHEDULE/STICKY 等价，组字保留原头字；DATE 可选。
+    build: (v) => {
+      const key = v.kind === 'TERM' ? 'TERM' : (v.kind === 'picture' ? 'picture'
+        : (v.kind === 'SCHEDULE' ? (v.headWord || 'SCHEDULE') : 'NAME'));
+      const datePart = (v.kind === 'SCHEDULE' && v.date) ? (' DATE=' + noteMarkerDirectiveQuote(v.date)) : '';
+      return '{include ' + key + '=' + noteMarkerDirectiveQuote(v.name) + datePart +
+        noteMarkerDirectiveBools(v, ['showLabel', 'showDirective', 'folded']) + '}';
+    }
   },
   {
     id: 'macro', label: '🧩 {macro} 宏调用', forbid: '"}',

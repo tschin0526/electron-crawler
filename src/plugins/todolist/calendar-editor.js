@@ -4456,6 +4456,7 @@
     // 解析单个 {include …} token：三种来源 ——
     //   · name="X"（或 'X'）→ 插 NAME=X 的围栏内容，lookupKey = x（裸小写，旧口径）
     //   · TERM=X（可带引号）→ 插 TERM=X 的围栏内容（TERM 详细说明），lookupKey = 'term:'+x
+    //   · SCHEDULE="X"（或 STICKY="X"，两者等价，可带 DATE="YYYY-MM-DD"）→ 插该日程事件的备注正文，lookupKey = 'schedule:'+x(+date)
     //   · picture="X"（可带引号/裸值）→ 插 calendar.md 同目录图片 X，lookupKey = 'picture:'+x（不查围栏索引）
     //   showLabel／showDirective 可选（=true/on/1/yes 为真，默认 false）；参数顺序无关、大小写不敏感。
     function tlParseIncludeToken(token) {
@@ -4469,12 +4470,17 @@
       // 名称类参数兼容读取（ASCII 双引号 / 单引号 / 中文弯引号 / 裸值），旧资料继续可用。
       const nmVal = readVal(s.match(/(?:^|\s)name\s*=\s*(?:"([^"\n]*)"|'([^'\n]*)'|“([^”\n]*)”|‘([^’\n]*)’|([^\s}]+))/i));
       const tmVal = readVal(s.match(/(?:^|\s)TERM\s*=\s*(?:"([^"\n]*)"|'([^'\n]*)'|“([^”\n]*)”|‘([^’\n]*)’|([^\s}]+))/i));
+      const scMatch = s.match(/(?:^|\s)(SCHEDULE|STICKY)\s*=\s*(?:"([^"\n]*)"|'([^'\n]*)'|“([^”\n]*)”|‘([^’\n]*)’|([^\s}]+))/i);
+      const scVal = scMatch ? readVal([null].concat(scMatch.slice(2))) : '';
+      const dtVal = readVal(s.match(/(?:^|\s)DATE\s*=\s*(?:"([^"\n]*)"|'([^'\n]*)'|“([^”\n]*)”|‘([^’\n]*)’|([^\s}]+))/i));
       const picVal = readVal(s.match(/(?:^|\s)picture\s*=\s*(?:"([^"\n]*)"|'([^'\n]*)'|“([^”\n]*)”|‘([^’\n]*)’|([^\s}]+))/i));
       const isTerm = !nmVal && !!tmVal;
-      const isPicture = !nmVal && !tmVal && !!picVal;
-      const name = isTerm ? tmVal : (isPicture ? picVal : nmVal);
-      const kind = isTerm ? 'term' : (isPicture ? 'picture' : 'name');
+      const isSchedule = !nmVal && !tmVal && !!scVal;
+      const isPicture = !nmVal && !tmVal && !scVal && !!picVal;
+      const name = isTerm ? tmVal : (isSchedule ? scVal : (isPicture ? picVal : nmVal));
+      const kind = isTerm ? 'term' : (isSchedule ? 'schedule' : (isPicture ? 'picture' : 'name'));
       const lookupKey = isTerm ? ('term:' + tmVal.toLowerCase())
+        : isSchedule ? ('schedule:' + scVal.toLowerCase() + (dtVal ? '\u0000' + dtVal.toLowerCase() : ''))
         : isPicture ? ('picture:' + picVal.toLowerCase()) : nmVal.toLowerCase();
       // folded 三态：未指定=null（沿用主进程 store 旧行为）；true/false＝指令显式指定，渲染端输出 data-gp-fold-default 标记。
       const boolTri = (key) => {
@@ -4484,7 +4490,21 @@
         return v === 'true' || v === 'on' || v === '1' || v === 'yes';
       };
       const truthy = (key) => boolTri(key) === true;
-      return { name, kind, lookupKey, showLabel: truthy('showLabel'), showDirective: truthy('showDirective'), folded: boolTri('folded') };
+      return { name, kind, lookupKey, date: dtVal, headWord: scMatch ? String(scMatch[1] || '').toUpperCase() : '', showLabel: truthy('showLabel'), showDirective: truthy('showDirective'), folded: boolTri('folded') };
+    }
+    // ★ 2026-12-26：{include SCHEDULE="标题" DATE="YYYY-MM-DD"} 按「标题＋可选日期」查日程事件取 ev.notes。
+    //   与 tlCollectGpScheduleList / tlGpScheduleMenuItems 完全同口径（清洗标题、DATE 可选、多条取首条）。
+    function tlCleanScheduleTitle(s) {
+      return String(s == null ? '' : s).replace(/<\/?[A-Za-z][^>]*>/g, '').replace(/^\s*#{1,6}\s+/, '').trim();
+    }
+    function tlFindScheduleEventForInclude(title, date) {
+      const events = (typeof tlLiveCalEvents === 'function') ? tlLiveCalEvents() : (tlCalEvents || []);
+      const t = tlCleanScheduleTitle(title).toLowerCase();
+      const d = String(date == null ? '' : date).trim();
+      if (!t) return null;
+      return (events || []).find((x) => x && x.uid &&
+        tlCleanScheduleTitle(x.title).toLowerCase() === t &&
+        (!d || String(x.date || '') === d)) || null;
     }
     // ★ 2026-12-24：{include} 递归展开时整颗保护行内 {menu ...} token ——
     //   {menu} 的选项指令里允许写 {include}，若被外层 include 递归先吃掉，
@@ -4536,15 +4556,21 @@
             const nm = p.name;
             if (!nm) return m;
             // picture= 不查围栏索引：直接产出占位，由后续路径解析填入真实图片 src。
-            if (p.kind === 'picture') return render('', nm, p.showLabel, m, p.showDirective, p.kind, p.folded);
+            if (p.kind === 'picture') return render('', nm, p.showLabel, m, p.showDirective, p.kind, p.folded, false, p.date, p.headWord);
+            // SCHEDULE/STICKY= 不查围栏索引：按标题＋可选 DATE 查日程事件，正文取 ev.notes（与日程菜单同口径）。
+            if (p.kind === 'schedule') {
+              const ev = tlFindScheduleEventForInclude(nm, p.date);
+              const raw = ev ? (String(ev.notes || '') || ('日程「' + nm + '」· ' + (p.date || ev.date) + '（没有备注内容）')) : '';
+              return render(raw, nm, p.showLabel, m, p.showDirective, p.kind, p.folded, !ev, p.date, p.headWord);
+            }
             const key = p.lookupKey;                        // name= → 裸小写；TERM= → 'term:' 前缀
             if (chain.has(key)) return '';                  // 环：吞掉标记，不再展开
             const contents = index && typeof index.get === 'function' ? index.get(key) : null;
             // 找不到：仍走结果框，正文区显示找不到资料（⛔不能再退回裸指令文字）
-            if (!contents || !contents.length) return render('', nm, p.showLabel, m, p.showDirective, p.kind, p.folded, true);
+            if (!contents || !contents.length) return render('', nm, p.showLabel, m, p.showDirective, p.kind, p.folded, true, p.date, p.headWord);
             return contents.map((raw) => {
               const sub = expand(raw, depth + 1, new Set(chain).add(key));
-              return render(sub, nm, p.showLabel, m, p.showDirective, p.kind, p.folded);
+              return render(sub, nm, p.showLabel, m, p.showDirective, p.kind, p.folded, false, p.date, p.headWord);
             }).join('');
           });
         }).join('\n');
@@ -4940,13 +4966,22 @@
         return parts.join(' ') + '}';
       }
       const kind = String(box.getAttribute('data-gp-include-kind') || 'name').toLowerCase();
-      const key = kind === 'term' ? 'TERM' : (kind === 'picture' ? 'picture' : 'NAME');
+      const key = kind === 'term' ? 'TERM' : (kind === 'picture' ? 'picture'
+        : (kind === 'schedule' ? String(box.getAttribute('data-gp-schedule-head') || 'SCHEDULE').toUpperCase() : 'NAME'));
       const nameCtrl = tlGpDrawerCtrl(box, 'includeName');
-      const name = nameCtrl ? String(nameCtrl.value == null ? '' : nameCtrl.value) : (box.getAttribute('data-gp-include') || '');
-      return ['{include', key + '=' + q(name),
-        'showLabel=' + (b('showLabel') ? 'true' : 'false'),
-        'showDirective=' + (b('showDirective') ? 'true' : 'false'),
-        'folded=' + (b('folded') ? 'true' : 'false')].join(' ') + '}';
+      const rawPick = nameCtrl ? String(nameCtrl.value == null ? '' : nameCtrl.value) : String(box.getAttribute('data-gp-include') || '');
+      const pickParts = rawPick.split('\u241F');
+      const name = pickParts[0] || '';
+      const dateCtrl = kind === 'schedule' ? tlGpDrawerCtrl(box, 'scheduleDate') : null;
+      const date = dateCtrl ? String(dateCtrl.value == null ? '' : dateCtrl.value).trim()
+        : (pickParts[1] || String(box.getAttribute('data-gp-schedule-date') || ''));
+      return ['{include', key + '=' + q(name)]
+        .concat(kind === 'schedule' && date ? ['DATE=' + q(date)] : [])
+        .concat([
+          'showLabel=' + (b('showLabel') ? 'true' : 'false'),
+          'showDirective=' + (b('showDirective') ? 'true' : 'false'),
+          'folded=' + (b('folded') ? 'true' : 'false')
+        ]).join(' ') + '}';
     }
     // 🆕 2026-11-30：从「原文指令」(.gp-include-directive) 重置全部临时控件，
     //   让文本里改过的指令立即成为当前执行条件（⛔不写 .md，只重置临时参数并即时生效）。
@@ -5062,7 +5097,8 @@
         // include：name/TERM/picture + showLabel/showDirective(省略=false)/folded
         const p = tlParseIncludeToken(directive);
         const nameCtrl = tlGpDrawerCtrl(box, 'includeName');
-        const chosen = String(p.name || '');
+        const chosen = p.kind === 'schedule' && p.date
+          ? String(p.name || '') + '\u241F' + String(p.date) : String(p.name || '');
         if (nameCtrl && chosen && nameCtrl.tagName === 'SELECT') {
           let found = false;
           Array.prototype.forEach.call(nameCtrl.options || [], (o) => { if (o.value === chosen) found = true; });
@@ -5072,6 +5108,7 @@
           }
           nameCtrl.value = chosen;
         }
+        setCtrl('scheduleDate', p.date, false);
         setCtrl('showLabel', p.showLabel, true);
         setCtrl('showDirective', p.showDirective === true, true);
         setCtrl('folded', p.folded === true, true);
@@ -5213,6 +5250,23 @@
     function tlGpDrawerApplyName(box, name) {
       if (!box || !box.querySelector || !name) return;
       const kind = String(box.getAttribute('data-gp-include-kind') || 'name').toLowerCase();
+      if (kind === 'schedule') {
+        const dateCtrl = tlGpDrawerCtrl(box, 'scheduleDate');
+        const date = dateCtrl ? String(dateCtrl.value == null ? '' : dateCtrl.value).trim()
+          : String(box.getAttribute('data-gp-schedule-date') || '');
+        const ev = tlFindScheduleEventForInclude(name, date);
+        const body = box.querySelector('.gp-include-body');
+        if (body) {
+          body.innerHTML = ev
+            ? tlGpIncludeTextBodyHtml(String(ev.notes || '') || ('日程「' + name + '」· ' + (date || ev.date) + '（没有备注内容）'))
+            : tlGpIncludeMissingHtml(name, 'schedule', date);
+        }
+        const label = box.querySelector('.gp-include-label-text');
+        if (label) label.textContent = String(name);
+        box.setAttribute('data-gp-include', String(name));
+        box.setAttribute('data-gp-schedule-date', date);
+        return;
+      }
       const key = (kind === 'term' ? 'term:' : '') + String(name).toLowerCase();
       const bodies = tlGpDrawerBodiesRead();
       const index = (typeof window !== 'undefined' && window.tlGpDrawerIndex) || null;
@@ -5473,10 +5527,44 @@
       tlGpDrawerSync(box);
       return true;
     }
+    // 🆕 2026-12-26：结果折叠按钮（legend 行内「▶ 展开结果 / ▼ 折叠结果」）＋会话内手动态记忆。
+    //   ★ 保留旧 .gp-include-fold ▾ 箭头：新按钮用原生 <label for> 指向同一个 checkbox，
+    //     两个入口共享同一 checked 状态，纯 CSS :has(:checked) 驱动正文显隐，零新增 JS 切换逻辑。
+    //   ★ 会话内只存内存、⛔不写回 .md；退出应用清空，回到指令 folded=true/false 默认态。
+    let _tlGpFoldSeq = 0;
+    const tlGpFoldMem = new Map();
+    function tlGpFoldControlHtml(folded) {
+      const id = 'tlGpFold_' + (++_tlGpFoldSeq);
+      const foldAttr = folded === true ? ' checked data-gp-fold-default="1"'
+        : folded === false ? ' data-gp-fold-default="0"' : '';
+      return '<label class="gp-include-fold" title="折叠/展开内容"><input type="checkbox" id="' + id +
+        '" class="gp-include-fold-cb"' + foldAttr + '><span class="gp-include-fold-ico">\u25BE</span></label>' +
+        '<label class="gp-include-fold-btn" for="' + id + '" title="展开/折叠结果内容">' +
+        '<span class="gp-include-fold-btn-open">\u25B6 展开结果</span>' +
+        '<span class="gp-include-fold-btn-close">\u25BC 折叠结果</span></label>';
+    }
+    function tlGpFoldMemKey(box, ord) {
+      const dir = box && box.querySelector ? box.querySelector('.gp-include-directive') : null;
+      return String(ord) + '\u0000' + (dir ? String(dir.textContent || '').trim() : '');
+    }
+    function tlGpFoldMemApply(scope) {
+      if (!tlGpFoldMem.size || !scope || !scope.querySelectorAll) return;
+      const boxes = Array.prototype.slice.call(scope.querySelectorAll('.gp-include-box') || []);
+      boxes.forEach((box, ord) => {
+        const key = tlGpFoldMemKey(box, ord);
+        if (!tlGpFoldMem.has(key)) return;
+        const want = !!tlGpFoldMem.get(key);
+        const foldCb = box.querySelector ? box.querySelector('.gp-include-fold-cb') : null;
+        const drawerCb = box.querySelector ? box.querySelector('.gp-param-drawer [data-gp-temp-param="folded"]') : null;
+        if (foldCb) foldCb.checked = want;
+        if (drawerCb) drawerCb.checked = want;
+      });
+    }
     function tlGpDrawerHydrate(root) {
       const scope = root && root.querySelectorAll ? root : document;
       if (!scope || !scope.querySelectorAll) return;
       tlGpEmojiApplyFold(scope);
+      tlGpFoldMemApply(scope);
       const boxes = Array.prototype.slice.call(scope.querySelectorAll('.gp-include-box') || []);
       const state = tlDrawerStateRead();
       boxes.forEach((box, ord) => {
@@ -5563,6 +5651,14 @@
         }
         if (ev.type === 'input' && t.getAttribute && t.getAttribute('data-gp-temp-param') === 'emoji') {
           t.setAttribute('data-gp-emoji-touched', '1');
+        }
+        // ★ legend 箭头与结果折叠按钮共用 .gp-include-fold-cb：记住手动态并同步抽屉 folded 控件，
+        //   让「当前执行」指令的 folded=true/false 与实际结果显隐一致。
+        if (t.classList && t.classList.contains('gp-include-fold-cb')) {
+          const ord = Array.prototype.indexOf.call(document.querySelectorAll('.gp-include-box'), box);
+          if (ord >= 0) tlGpFoldMem.set(tlGpFoldMemKey(box, ord), !!t.checked);
+          const drawerCb = box.querySelector('.gp-param-drawer [data-gp-temp-param="folded"]');
+          if (drawerCb) drawerCb.checked = !!t.checked;
         }
         tlGpDrawerSync(box);
         tlGpEmojiApplyFold(box);
@@ -5676,12 +5772,17 @@
       if (box.classList && box.classList.contains('gp-menu-box') && box.getAttribute('data-gp-list-as-menu') !== '1') return;
       if ('includeName' in p && box.classList && box.classList.contains('gp-include-box')) {
         const nameCtrl = tlGpDrawerCtrl(box, 'includeName');
-        const chosen = String(p.includeName == null ? '' : p.includeName);
-        if (nameCtrl) nameCtrl.value = chosen;
+        const chosenRaw = String(p.includeName == null ? '' : p.includeName);
+        const pick = chosenRaw.split('\u241F');
+        const chosen = pick[0] || '';
+        const dateCtrl = tlGpDrawerCtrl(box, 'scheduleDate');
+        if (dateCtrl && pick[1]) dateCtrl.value = pick[1];
+        if (nameCtrl) nameCtrl.value = chosenRaw;
         // ★ 2026-12-24：名称未变时⛔不可用 Plain payload 覆写正文（会抹掉 1～3 层已渲染的结果框）；
-        //   仅用户真的改了名称才从 payload 重渲染。
+        //   仅用户真的改了名称（或日程 DATE 改了）才从 payload 重渲染。
         const cur = String(box.getAttribute('data-gp-include') || '').trim().toLowerCase();
-        if (chosen && chosen.trim().toLowerCase() !== cur) tlGpDrawerApplyName(box, chosen);
+        const dateChanged = 'scheduleDate' in p && String(p.scheduleDate || '').trim() !== String(box.getAttribute('data-gp-schedule-date') || '').trim();
+        if (chosen && (chosen.trim().toLowerCase() !== cur || dateChanged)) tlGpDrawerApplyName(box, chosen);
       }
       // ★ breakdown 的输入框是 TERM 本体：换词要重算关系树，⛔不能落进 gp-name-list-box 的 pattern 过滤。
       if (box.classList && box.classList.contains('gp-breakdown-box')) {
@@ -5819,19 +5920,21 @@
       }
       return tlGpIncludeTextBodyPlainHtml(prepared);
     }
-    function tlGpIncludeMissingHtml(name, kind) {
-      const label = kind === 'term' ? '术语围栏' : (kind === 'picture' ? '图片' : '围栏小事件群');
+    function tlGpIncludeMissingHtml(name, kind, date) {
+      const label = kind === 'schedule' ? ('日程事件' + (date ? '（' + date + '）' : ''))
+        : (kind === 'term' ? '术语围栏' : (kind === 'picture' ? '图片' : '围栏小事件群'));
       return '<div class="gp-include-missing" role="status">找不到' + label + '「' + tlEscapeHtml(name || '') + '」：没有可插入的内容。</div>';
     }
-    function tlGpIncludeBoxHtml(raw, name, showLabel, directive, showDirective, kind, folded, indexArg, missing) {
+    function tlGpIncludeBoxHtml(raw, name, showLabel, directive, showDirective, kind, folded, indexArg, missing, date, headWord) {
       const nameChoices = indexArg && indexArg.nameChoices ? indexArg.nameChoices : indexArg;
       if (indexArg && typeof indexArg.get === 'function' && typeof window !== 'undefined') window.tlGpDrawerIndex = indexArg;
       // picture=：图片走独立路径，不跑 markdown/term/marker 管线（避免文件名被当术语或链接解析）。
       //   <img> 只带 data-gp-pic 文件名，真实 src 由各端「同目录路径解析」注入（见 noteResolveIncludePictures / tlHydrateIncludePictures）。
       const isPicture = kind === 'picture' || /\{include\s+picture\s*=/i.test(directive || '');
+      const isSchedule = !isPicture && (kind === 'schedule' || /\{include\s+(?:SCHEDULE|STICKY)\s*=/i.test(directive || ''));
       let html;
       if (missing) {
-        html = tlGpIncludeMissingHtml(name, kind);
+        html = tlGpIncludeMissingHtml(name, kind, date);
       } else if (isPicture) {
         const pic = tlEscapeHtml(name || '');
         html = '<img class="gp-include-picture" data-gp-pic="' + pic + '" alt="' + pic + '">';
@@ -5840,11 +5943,13 @@
       }
       // <fieldset> 的 <legend> 天然骑在虚线边框顶部左上角。
       //   用 div 时 legend 无效，故整包改用 fieldset（display:block，能合法包 <p>/<ul>）。
-      // 徽标常显（与 showLabel 无关，供视觉区分）：TERM → 📖 书徽标；NAME → 🏷️ 标签牌徽标（与 gp 围栏名称徽标同款）。
-      //   只显示徽标、不显示 "TERM" 文字；showLabel=true 时徽标后附名称。directive 即原始 {include …} token，据此判来源。
-      const isTerm = !isPicture && (kind === 'term' || /\{include\s+TERM\s*=/i.test(directive || ''));
+      // 徽标常显（与 showLabel 无关，供视觉区分）：TERM → 📖；SCHEDULE/STICKY → 📅；NAME → { } 标签牌徽标。
+      //   只显示徽标、不显示头字；showLabel=true 时徽标后附名称。directive 即原始 {include …} token，据此判来源。
+      const isTerm = !isPicture && !isSchedule && (kind === 'term' || /\{include\s+TERM\s*=/i.test(directive || ''));
       const badge = isPicture
         ? '<span class="gp-include-badge is-picture" title="同目录图片">\u{1F5BC}\uFE0F</span>'
+        : isSchedule
+        ? '<span class="gp-include-badge is-schedule" title="日程事件">\u{1F4C5}</span>'
         : isTerm
         ? '<span class="gp-include-badge is-term" title="术语详细说明">\u{1F4D6}</span>'
         : '<span class="gp-include-badge is-name" title="围栏名称引用"><span class="gp-brace-mark">{ }</span></span>';
@@ -5853,22 +5958,46 @@
       //   folded 三态：true → 指令要求默认折叠（checked + data-gp-fold-default="1"）；
       //                false → 指令要求默认展开（data-gp-fold-default="0"，不 checked）；
       //                null/未指定 → 不带标记，沿用主进程 store 旧行为（保持用户手动折叠态）。
-      const foldAttr = folded === true ? ' checked data-gp-fold-default="1"'
-        : folded === false ? ' data-gp-fold-default="0"' : '';
-      const fold = '<label class="gp-include-fold" title="折叠/展开内容"><input type="checkbox" class="gp-include-fold-cb"' + foldAttr + '><span class="gp-include-fold-ico">\u25BE</span></label>';
+      const fold = tlGpFoldControlHtml(folded);
       const legend = '<legend class="gp-include-label">' + fold + badge +
         '<span class="gp-include-label-text"' + (showLabel ? '' : ' hidden') + '>' + tlEscapeHtml(name) + '</span></legend>';
       // showDirective：始终渲染，初始 hidden 由指令决定；临时控件可切换显示。（永不折叠）
       const dirHtml = '<div class="gp-include-directive"' + (showDirective ? '' : ' hidden') + '>' + tlEscapeHtml(directive || '') + '</div>' + tlGpExecDirectiveHtml(showDirective);
       const incKind = String(kind || 'name').toLowerCase();
       const paramBar = tlGpTempBar([
-        incKind === 'picture' ? '' : tlGpNameSelectHtml(incKind === 'term' ? 'TERM' : 'NAME', name, nameChoices),
+        incKind === 'picture' ? '' : (isSchedule ? tlGpScheduleNameSelectHtml(name, date) : tlGpNameSelectHtml(incKind === 'term' ? 'TERM' : 'NAME', name, nameChoices)),
         tlGpTempToggle('showLabel', '显示名称', !!showLabel, '临时切换 showLabel'),
         tlGpTempToggle('showDirective', '显示指令', !!showDirective, '临时切换 showDirective'),
         tlGpTempToggle('folded', '折叠', !!folded, '临时切换 folded（与折叠箭头同步）')
       ]);
-      return '<fieldset class="gp-include-box" data-gp-include="' + tlEscapeHtml(name) + '" data-gp-include-kind="' + tlEscapeHtml(kind || 'name') + '">' + legend + dirHtml + tlGpDrawerHtml(paramBar, directive) +
+      const schedAttrs = isSchedule
+        ? ' data-gp-schedule-date="' + tlEscapeHtml(date || '') + '" data-gp-schedule-head="' + tlEscapeHtml(headWord || 'SCHEDULE') + '"'
+        : '';
+      return '<fieldset class="gp-include-box" data-gp-include="' + tlEscapeHtml(name) + '" data-gp-include-kind="' + tlEscapeHtml(kind || 'name') + '"' + schedAttrs + '>' + legend + dirHtml + tlGpDrawerHtml(paramBar, directive) +
         '<div class="gp-include-body">' + html + '</div></fieldset>';
+    }
+    function tlGpScheduleNameSelectHtml(current, date) {
+      const sep = '\u241F';
+      const seen = new Set(), list = [];
+      tlCollectGpScheduleList().forEach((it) => {
+        const k = it.title + sep + it.date;
+        if (seen.has(k)) return;
+        seen.add(k);
+        list.push(k);
+      });
+      const cur = String(current == null ? '' : current);
+      const curDate = String(date == null ? '' : date);
+      if (cur && !list.some((x) => x.split(sep)[0] === cur)) list.unshift(cur + (curDate ? sep + curDate : ''));
+      const opts = list.map((x) => {
+        const parts = x.split(sep);
+        const t = parts[0], d = parts[1] || '';
+        const sel = t === cur && (!curDate || d === curDate);
+        return '<option value="' + tlEscapeHtml(x) + '"' + (sel ? ' selected' : '') + '>' + tlEscapeHtml(t + (d ? ' · ' + d : '')) + '</option>';
+      }).join('');
+      return '<label class="gp-temp-name" title="选择要引用的日程事件">' +
+        '<span>日程</span><select data-gp-temp-param="includeName">' + opts + '</select></label>' +
+        '<label class="gp-temp-name" title="日程日期（可留空）"><span>日期</span>' +
+        '<input type="text" data-gp-temp-param="scheduleDate" value="' + tlEscapeHtml(date || '') + '" placeholder="YYYY-MM-DD"></label>';
     }
     // ================= 🆕 2026-12-15：{macro name="别名"} 花刮号宏指令 =================
     // 语义：NAME="花刮号‑宏定义库" 围栏内存「"别名" : "完整花刮号指令源码"」映射；
@@ -6154,6 +6283,7 @@
       let prepared = tlListNameToMenuTokens(macroExp.text);
       const srcText = prepared;
       const hasPicture = /\{include\s+picture\s*=/i.test(srcText);
+      const hasSchedule = /\{include\s+(?:SCHEDULE|STICKY)\s*=/i.test(srcText);
       const hasList = TL_LIST_RE_ANY.test(srcText);
       const hasPmenu = TL_PMENU_RE_ANY.test(srcText);
       const hasTermList = TL_TERM_LIST_RE_ANY.test(srcText);
@@ -6164,7 +6294,7 @@
       const hasLocate = TL_LOCATE_RE_ANY.test(srcText);
       const hasEnum = TL_ENUM_RE_ANY.test(srcText);
       const hasMenu = tlScanMenuTokens(srcText).length > 0;
-      if (!hasList && !hasPmenu && !hasEnum && !hasMenu && !hasTermList && !hasWhereuse && !hasWhereuseName && !hasWhereuseText && !hasBreakdown && !hasLocate && !/\{include\s+(?:name|TERM|picture)\s*=/i.test(srcText)) {
+      if (!hasList && !hasPmenu && !hasEnum && !hasMenu && !hasTermList && !hasWhereuse && !hasWhereuseName && !hasWhereuseText && !hasBreakdown && !hasLocate && !/\{include\s+(?:name|TERM|picture|SCHEDULE|STICKY)\s*=/i.test(srcText)) {
         return tlRestoreMacroDefLines(tlMacroRestoreErrors(renderMarkdown(tlRenderNameRefs(tlRenderTermDefs(tlRenderNoteMarkersLines(prepared)))), macroExp.errors), macroDefProtect.payloads);
       }
       // ⚠️ 占位符必须是普通 ASCII：真实 renderMarkdown 的后处理会剥离 NUL(\u0000) 控制字符，
@@ -6181,10 +6311,10 @@
           return tok;
         }, index, 0);
       }
-      if (hasList || (index && index.size) || hasPicture) {
-        prepared = tlExpandGpIncludes(prepared, index, (raw, nm, showLabel, directive, showDirective, kind, folded, missing) => {
+      if (hasList || (index && index.size) || hasPicture || hasSchedule) {
+        prepared = tlExpandGpIncludes(prepared, index, (raw, nm, showLabel, directive, showDirective, kind, folded, missing, date, headWord) => {
           const tok = '%%TLINC_' + (seq++) + '_ZZ%%';
-          ph.set(tok, { raw, nm, showLabel, directive, showDirective, kind, folded, missing });
+          ph.set(tok, { raw, nm, showLabel, directive, showDirective, kind, folded, missing, date, headWord });
           return tok;
         });
       }
@@ -6268,7 +6398,7 @@
           : v.isTermList ? tlGpTermListBoxHtml(v.list, v.showCount, v.directive, v.folded, v.pattern, v.showDirective, v.onlyFenced)
           : v.isList && v.kind === 'SCHEDULE' ? tlGpScheduleListBoxHtml(v.list, v.showCount, v.directive, v.folded, v.pattern, v.showDirective, v.onlySticky)
           : v.isList ? tlGpNameListBoxHtml(v.list, v.showCount, v.directive, v.folded, v.pattern, v.showDirective)
-          : tlGpIncludeBoxHtml(v.raw, v.nm, v.showLabel, v.directive, v.showDirective, v.kind, v.folded, index, v.missing);
+          : tlGpIncludeBoxHtml(v.raw, v.nm, v.showLabel, v.directive, v.showDirective, v.kind, v.folded, index, v.missing, v.date, v.headWord);
         if (v.isWhereuse || v.isWhereuseName || v.isWhereuseText) whereuseHits[v.boxNo] = v.hits;
         html = html.split(tok).join(box);
       });
@@ -6286,6 +6416,7 @@
       const macroExp = tlExpandMacros(line, TL_MACRO_RE_ANY.test(String(line == null ? '' : line)) ? tlCollectGpMacroTable() : new Map());
       line = tlListNameToMenuTokens(macroExp.text);
       const hasPicture = /\{include\s+picture\s*=/i.test(String(line));
+      const hasSchedule = /\{include\s+(?:SCHEDULE|STICKY)\s*=/i.test(String(line));
       const hasList = TL_LIST_RE_ANY.test(String(line));
       const hasPmenu = TL_PMENU_RE_ANY.test(String(line));
       const hasTermList = TL_TERM_LIST_RE_ANY.test(String(line));
@@ -6309,10 +6440,10 @@
           return tok;
         }, index, i);
       }
-      if ((index && index.size) || hasPicture) {
-        prepared = tlExpandGpIncludes(line, index, (raw, nm, showLabel, directive, showDirective, kind, folded, missing) => {
+      if ((index && index.size) || hasPicture || hasSchedule) {
+        prepared = tlExpandGpIncludes(line, index, (raw, nm, showLabel, directive, showDirective, kind, folded, missing, date, headWord) => {
           const tok = '%%TLINC_' + (seq++) + '_ZZ%%';
-          ph.set(tok, { raw, nm, showLabel, directive, showDirective, kind, folded, missing });
+          ph.set(tok, { raw, nm, showLabel, directive, showDirective, kind, folded, missing, date, headWord });
           return tok;
         });
       }
@@ -6394,7 +6525,7 @@
           : v.isTermList ? tlGpTermListBoxHtml(v.list, v.showCount, v.directive, v.folded, v.pattern, v.showDirective, v.onlyFenced)
           : v.isList && v.kind === 'SCHEDULE' ? tlGpScheduleListBoxHtml(v.list, v.showCount, v.directive, v.folded, v.pattern, v.showDirective, v.onlySticky)
           : v.isList ? tlGpNameListBoxHtml(v.list, v.showCount, v.directive, v.folded, v.pattern, v.showDirective)
-          : tlGpIncludeBoxHtml(v.raw, v.nm, v.showLabel, v.directive, v.showDirective, v.kind, v.folded, index, v.missing);
+          : tlGpIncludeBoxHtml(v.raw, v.nm, v.showLabel, v.directive, v.showDirective, v.kind, v.folded, index, v.missing, v.date, v.headWord);
         if (v.isWhereuse || v.isWhereuseName || v.isWhereuseText) whereuseHits[v.boxNo] = v.hits;
         html = html.split(tok).join(box);
       });
@@ -6599,9 +6730,7 @@
               ' title="跳转到围栏：' + tlEscapeHtml(it.name) + '"><span class="gp-brace-mark">{ }</span> ' + tlEscapeHtml(it.name) + '</span>' + cnt + '</li>';
           }).join('') + '</ul>'
         : tlGpListMissingHtml('name', pattern));
-      const foldAttr = folded === true ? ' checked data-gp-fold-default="1"'
-        : folded === false ? ' data-gp-fold-default="0"' : '';
-      const fold = '<label class="gp-include-fold" title="折叠/展开内容"><input type="checkbox" class="gp-include-fold-cb"' + foldAttr + '><span class="gp-include-fold-ico">\u25BE</span></label>';
+      const fold = tlGpFoldControlHtml(folded);
       const legend = '<legend class="gp-include-label">' + fold + '<span class="gp-include-badge is-name" title="具名围栏清单"><span class="gp-brace-mark">{ }</span></span>围栏名称清单 <span class="gp-name-list-total"' + (showCount ? '' : ' hidden') + '>' + initCount + '</span></legend>';
       const dirHtml = '<div class="gp-include-directive"' + (showDir ? '' : ' hidden') + '>' + tlEscapeHtml(directive || '') + '</div>' + tlGpExecDirectiveHtml(showDir);
       return '<fieldset class="gp-include-box gp-name-list-box" data-gp-name-list="1"' +
@@ -6658,8 +6787,7 @@
         const sticky = it.sticky ? ' <span class="gp-schedule-sticky">便利贴' + (showCount ? ' ×' + it.sticky : '') + '</span>' : '';
         return '<li' + (hidden ? ' hidden' : '') + ' data-list-item-name="' + tlEscapeHtml(it.title) + '" data-list-item-date="' + tlEscapeHtml(it.date) + '" data-list-item-src="' + tlEscapeHtml(it.src) + '" data-list-filter-text="' + tlEscapeHtml(it.title + ' ' + it.date + ' ' + it.src) + '" data-gp-has-sticky="' + (it.sticky ? '1' : '0') + '"><span class="gp-schedule-seq">' + seq + '</span>' + ref + count + sticky + '</li>';
       }).join('') + '</ul>' : tlGpListMissingHtml('schedule', pattern));
-      const foldAttr = folded === true ? ' checked data-gp-fold-default="1"' : folded === false ? ' data-gp-fold-default="0"' : '';
-      const fold = '<label class="gp-include-fold" title="折叠/展开内容"><input type="checkbox" class="gp-include-fold-cb"' + foldAttr + '><span class="gp-include-fold-ico">\u25BE</span></label>';
+      const fold = tlGpFoldControlHtml(folded);
       const legend = '<legend class="gp-include-label">' + fold + '<span class="gp-include-badge is-name"><span class="gp-brace-mark">{ }</span></span>' +
         (toMenu ? '选单指令' : '日程清单') + ' <span class="gp-name-list-total"' + ((toMenu || showCount) ? '' : ' hidden') + '>' +
         (toMenu ? menuItems.length : visibleCount) + '</span></legend>';
@@ -6875,9 +7003,7 @@
           '<button type="button" class="gp-pmenu-nav-btn" hidden title="跳转到该围栏小事件群">定位</button></div>' +
           '<div class="gp-pmenu-content">选择上方菜单项目以显示围栏小事件群的内容</div>'
         : tlGpListMissingHtml(useTerm ? 'pmenu-term' : 'name', pattern));
-      const foldAttr = folded === true ? ' checked data-gp-fold-default="1"'
-        : folded === false ? ' data-gp-fold-default="0"' : '';
-      const fold = '<label class="gp-include-fold" title="折叠/展开内容"><input type="checkbox" class="gp-include-fold-cb"' + foldAttr + '><span class="gp-include-fold-ico">\u25BE</span></label>';
+      const fold = tlGpFoldControlHtml(folded);
       const legend = '<legend class="gp-include-label">' + fold + badge +
         (useTerm ? '术语内容选单' : '围栏内容选单') + ' <span class="gp-name-list-total">' + initCount + '</span></legend>';
       const dirHtml = '<div class="gp-include-directive"' + (showDir ? '' : ' hidden') + '>' + tlEscapeHtml(directive || '') + '</div>' + tlGpExecDirectiveHtml(showDir);
@@ -7201,9 +7327,7 @@
       const spec = JSON.stringify(arr.map((it) => ({ label: it.name, quote: it.quote, directive: it.directive })))
         .replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
       const badge = '<span class="gp-include-badge is-name" title="选单项再执行指令">{ }</span>';
-      const foldAttr = folded === true ? ' checked data-gp-fold-default="1"'
-        : folded === false ? ' data-gp-fold-default="0"' : '';
-      const fold = '<label class="gp-include-fold" title="折叠/展开内容"><input type="checkbox" class="gp-include-fold-cb"' + foldAttr + '><span class="gp-include-fold-ico">\u25BE</span></label>';
+      const fold = tlGpFoldControlHtml(folded);
       const legend = '<legend class="gp-include-label">' + fold + badge + '选单指令 <span class="gp-name-list-total">' + arr.length + '</span></legend>';
       const dirHtml = '<div class="gp-include-directive"' + (showDir ? '' : ' hidden') + '>' + tlEscapeHtml(directive || '') + '</div>' + tlGpExecDirectiveHtml(showDir);
       // ★ 2026-12-24：行首「全部关闭」徽标（⛔不带 gp-menu-chip，避免被 ordinal 计数与选中回填误认）
@@ -7473,9 +7597,7 @@
       const action = (parsed && parsed.action) || 'show';
       const spec = JSON.stringify((parsed && parsed.items) || []).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
       const badge = '<span class="gp-include-badge is-name" title="主动列举选单"><span class="gp-brace-mark">{ }</span></span>';
-      const foldAttr = folded === true ? ' checked data-gp-fold-default="1"'
-        : folded === false ? ' data-gp-fold-default="0"' : '';
-      const fold = '<label class="gp-include-fold" title="折叠/展开内容"><input type="checkbox" class="gp-include-fold-cb"' + foldAttr + '><span class="gp-include-fold-ico">\u25BE</span></label>';
+      const fold = tlGpFoldControlHtml(folded);
       const legend = '<legend class="gp-include-label">' + fold + badge + '枚举选单 <span class="gp-name-list-total">' + ((items || []).length) + '</span></legend>';
       const dirHtml = '<div class="gp-include-directive"' + (showDir ? '' : ' hidden') + '>' + tlEscapeHtml(directive || '') + '</div>' + tlGpExecDirectiveHtml(showDir);
       const filterBar = '<div class="gp-list-filter-bar">' +
@@ -8097,9 +8219,7 @@
               ' title="术语：' + tlEscapeHtml(it.name) + (it.hasFence ? '（点击定位到围栏）' : '') + '">📖 ' + fenceBrace + tlEscapeHtml(it.name) + '</span>' + cnt + '</li>';
           }).join('') + '</ul>'
         : tlGpListMissingHtml('term', pattern));
-      const foldAttr = folded === true ? ' checked data-gp-fold-default="1"'
-        : folded === false ? ' data-gp-fold-default="0"' : '';
-      const fold = '<label class="gp-include-fold" title="折叠/展开内容"><input type="checkbox" class="gp-include-fold-cb"' + foldAttr + '><span class="gp-include-fold-ico">\u25BE</span></label>';
+      const fold = tlGpFoldControlHtml(folded);
       const legend = '<legend class="gp-include-label">' + fold +
         '<span class="gp-include-badge is-term" title="术语清单">\u{1F4D6}</span>' + (toMenu ? '选单指令' : '术语清单') +
         ' <span class="gp-name-list-total"' + ((toMenu || showCount) ? '' : ' hidden') + '>' +
@@ -8377,9 +8497,7 @@
         tlGpTempToggle('folded', '折叠', !!folded, '临时切换 folded（与折叠箭头同步）') +
         '<span class="gp-list-filter-count">' + initCount + '/' + initCount + '</span></div>';
       const body = tlWhereuseListHtml(term, hits, kind);
-      const foldAttr = folded === true ? ' checked data-gp-fold-default="1"'
-        : folded === false ? ' data-gp-fold-default="0"' : '';
-      const fold = '<label class="gp-include-fold" title="折叠/展开内容"><input type="checkbox" class="gp-include-fold-cb"' + foldAttr + '><span class="gp-include-fold-ico">\u25BE</span></label>';
+      const fold = tlGpFoldControlHtml(folded);
       const legendTitle = isName ? '围栏小事件群名称清单' : '文字出现位置清单';
       const legend = '<legend class="gp-include-label">' + fold +
         '<span class="gp-include-badge is-whereuse' + (isName ? ' gp-brace-mark' : '') + '" title="' + legendTitle + '">' + (isName ? '{ }' : '\u{1F4CD}') + '</span>' +
@@ -8580,9 +8698,7 @@
         tlGpTempToggle('showDirective', '显示指令', showDir, '临时切换 showDirective') +
         tlGpTempToggle('folded', '折叠', !!folded, '临时切换 folded（与折叠箭头同步）') +
         '<span class="gp-list-filter-count">' + total + '/' + total + '</span></div>';
-      const foldAttr = folded === true ? ' checked data-gp-fold-default="1"'
-        : folded === false ? ' data-gp-fold-default="0"' : '';
-      const fold = '<label class="gp-include-fold" title="折叠/展开内容"><input type="checkbox" class="gp-include-fold-cb"' + foldAttr + '><span class="gp-include-fold-ico">\u25BE</span></label>';
+      const fold = tlGpFoldControlHtml(folded);
       const legend = '<legend class="gp-include-label">' + fold +
         '<span class="gp-include-badge is-term" title="术语关系树（父阶双向递归）">\u{1F4D6}</span>术语关系树 <span class="gp-name-list-total"' + (showCount ? '' : ' hidden') + '>' + total + '</span></legend>';
       const dirHtml = '<div class="gp-include-directive"' + (showDir ? '' : ' hidden') + '>' + tlEscapeHtml(directive || '') + '</div>' + tlGpExecDirectiveHtml(showDir);

@@ -1023,17 +1023,23 @@
 //       APP_VERSION/manifest 1.10.248→1.10.249。
 // v438（2026-12-23）：{menu} 选项预览区内的嵌套 menu 禁止被同 key 记忆跨位置自动回填（calendar-editor.js 两端同口径）。
 //       APP_VERSION/manifest 1.10.249→1.10.250。
-const CACHE_NAME = 'md-editor-lite-v446';
+// v447（2026-12-26）：{include SCHEDULE="标题" DATE="YYYY-MM-DD"} 插入对应日程事件的备注正文
+//       （SCHEDULE/STICKY 等价、DATE 可选、属性抽屉与快捷插字同步；三端 tl/cal/gp 同口径）。
+//       APP_VERSION/manifest 1.10.258→1.10.259。
+// v448（2026-12-26）：结果框新增「▶ 展开结果 / ▼ 折叠结果」文字按钮（与旧 ▾ 箭头共享 checked，
+//       会话内内存记忆、⛔不写回 .md；tl/cal/gp/desktop-note 四端同口径）。
+//       APP_VERSION/manifest 1.10.259→1.10.260。
+const CACHE_NAME = 'md-editor-lite-v448';
 const ASSETS = [
   './',
   './index.html',
-  './style.css',
+  './style.css?v=lite-result-fold-btn-20261226',
   './lunar.js',
   './almanac-s2t.js',
   './app.js',
   './md-renderer.js',
   './md-table-grid.js',
-  './calendar-editor.js?v=lite-term-to-menu-20261225',
+  './calendar-editor.js?v=lite-result-fold-btn-20261226',
   '/vsr.js?v=lite-macro-20261220',
   './marker-quick-insert-lite.js',
   './sticky-settings.js',
