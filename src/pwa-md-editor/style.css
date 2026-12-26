@@ -896,6 +896,27 @@ body {
 .gp-enum-chips.is-menu::-webkit-scrollbar-thumb { background: rgba(120,120,120,.5); border-radius: 999px; border: .17em solid transparent; background-clip: content-box; }
 .gp-enum-chips.is-menu::-webkit-scrollbar-thumb:hover { background: rgba(120,120,120,.8); background-clip: content-box; }
 .gp-enum-chips.is-menu .gp-enum-chip { flex: 0 0 auto; white-space: nowrap; }
+/* 🆕 2026-12-26：Markdown 表格超出围栏/容器时水平滚动（复用 .json-table-wrapper 与上方细滚动条口径） */
+/* ⛔同样不可写 scrollbar-width：新版 Chromium 会覆盖 ::-webkit-scrollbar 自定义细条 */
+/* 🆕 表格水平延展上限可动态切换（--gp-table-max-w 由 gpCycleTableWidth 纯内存写入，默认 1×）；
+   ⛔ min-width:max-content 优先级高于 max-width，必须改 min-width:100% 上限才生效；超限单元格换行不丢内容 */
+.md-table-shell { display: flex; flex-direction: column; }
+.md-table-width-btn {
+  align-self: flex-end; margin: 0 0 .25em; padding: .05em .45em;
+  font: inherit; font-size: .78em; line-height: 1.25;
+  cursor: pointer; user-select: none;
+  border: 1px solid var(--gp-border, rgba(127,127,127,.45)); border-radius: 999px;
+  background-color: rgba(127,127,127,.08); color: var(--ev-muted, #888);
+}
+.md-table-width-btn:hover { color: var(--ev-text, #333); }
+.md-table-scroll { width: 100%; max-width: 100%; overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch; }
+.md-table-scroll > table { width: max-content; min-width: 100%; max-width: var(--gp-table-max-w, 100%); }
+.md-table-scroll > table.fixed-cols { width: 100%; min-width: 0; max-width: none; }  /* {{cols}} 明確指定列寬時尊重作者設定 */
+.md-table-scroll > table th, .md-table-scroll > table td { overflow-wrap: anywhere; word-break: break-word; }
+.md-table-scroll::-webkit-scrollbar { height: .6em; }
+.md-table-scroll::-webkit-scrollbar-track { background: transparent; }
+.md-table-scroll::-webkit-scrollbar-thumb { background: rgba(120,120,120,.5); border-radius: 999px; border: .17em solid transparent; background-clip: content-box; }
+.md-table-scroll::-webkit-scrollbar-thumb:hover { background: rgba(120,120,120,.8); background-clip: content-box; }
 .gp-enum-chip {
   font: inherit; font-size: .85em; padding: .3em .65em; white-space: nowrap;
   border: 1px solid rgba(212,175,55,.55); border-radius: 999px;

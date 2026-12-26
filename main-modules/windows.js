@@ -14,6 +14,22 @@ const StickySettings = require('../src/pwa-md-editor/sticky-settings.js');
 // 应用根目录（本模组位于 main-modules/ 子目录，回退一级即 electron-crawler 根）
 const APP_ROOT = path.join(__dirname, '..');
 
+// ── [PERF] 临时耗时埋点（定位完成后统一移除）──
+const PERF_LOG_FILE = path.join(APP_ROOT, 'perf-trace.log');
+const _perfT0 = Date.now();
+function perfLog(scope, msg) {
+  const line = '[PERF] +' + (Date.now() - _perfT0) + 'ms [' + scope + '] ' + msg;
+  try { console.log(line); } catch (e) {}
+  try { fs.appendFileSync(PERF_LOG_FILE, line + '\n'); } catch (e) {}
+}
+function perfWatchConsole(wc, scope) {
+  if (!wc || typeof wc.on !== 'function') return;
+  wc.on('console-message', (e, level, message) => {
+    const s = String(message || '');
+    if (s.indexOf('[PERF]') === 0) perfLog(scope, s);
+  });
+}
+
 let mainWindow = null;
 let stickyCalendarReadyWindowId = null;
 // 🆕 主窗刚被便利贴重建时，名称跳转请求要等 init 完成（sticky-calendar-ready）才下发；
@@ -198,6 +214,7 @@ function createWindow(options = {}) {
 
   // 同步主窗口引用回 main.js（供其他模组/逻辑访问）
   setMainWindowCallback(mainWindow);
+  perfWatchConsole(mainWindow.webContents, 'MAIN-RENDERER');
 
   if (isCalendarMode || isTodolistMode || isStickyMode) {
     // 🆕 独立模式：加载 TodoList（内含已迁移完整的行事历功能：列表/月/周/日视图、标签过滤、Todo 关联）。
@@ -280,6 +297,7 @@ function holdStickyPageWhileWaking() {
   }
 }
 function showMainWindow(options) {
+  perfLog('MAIN', 'showMainWindow enter destroyed=' + (!mainWindow || mainWindow.isDestroyed()));
   if (!mainWindow || mainWindow.isDestroyed()) {
     holdStickyPageWhileWaking();
     createWindow(Object.assign({ show: true, skipStickyRestore: true }, options || {}));
@@ -292,6 +310,7 @@ function showMainWindow(options) {
   if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
     mainWindow.webContents.send('main-window-shown');
   }
+  perfLog('MAIN', 'showMainWindow exit');
   return mainWindow;
 }
 
@@ -1082,6 +1101,7 @@ function createStickyNoteWindow(key, idx) {
   //    x 一律被放到系统自选落点（~221），造成「重启后便利贴向右移动一段距离」的假象。
   //    解法（已用最小 repro 实证）：建窗后立刻 setPosition 显式钉回存档位置。
   win.setPosition(x, y);
+  perfWatchConsole(win.webContents, 'STICKY');
   const search = '?file=' + encodeURIComponent(stickyNoteFile) +
                  '&key=' + encodeURIComponent(key) +
                  '&idx=' + encodeURIComponent(String(idx));
@@ -1140,6 +1160,7 @@ function createFlipStickyWindow() {
   });
   // ⚠️ 同分体窗：macOS 会无视构造 x，建窗后 setPosition 钉回存档位置（详见 createStickyNoteWindow 注释）
   win.setPosition(x, y);
+  perfWatchConsole(win.webContents, 'STICKY-FLIP');
   const search = '?mode=flip&file=' + encodeURIComponent(stickyNoteFile);
   guardStickyNoteNavigation(win);   // 必须在 loadFile 前挂好，首帧导航也归护栏管
   win.loadFile('src/plugins/todolist/desktop-note.html', { search });
@@ -1953,6 +1974,7 @@ ipcMain.handle('sticky-note-save-edit-result', (event, payload) => {
   return { success: true };
 });
 ipcMain.handle('sticky-calendar-ready', (event) => {
+  perfLog('MAIN', 'sticky-calendar-ready received');
   if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.id !== event.sender.id) {
     return { success: false };
   }
@@ -1962,6 +1984,7 @@ ipcMain.handle('sticky-calendar-ready', (event) => {
   const readyJumps = pendingStickyJumpRequests.filter((p) => p.webContentsId === readyId && !p.sent);
   readyJumps.forEach((pending) => {
     pending.sent = true;
+    perfLog('IPC', 'pending jump READY flush');
     if (pending.timer) clearTimeout(pending.timer);
     pending.send();
   });
@@ -2477,6 +2500,7 @@ ipcMain.handle('sticky-note-close-page', (e, arg) => {
 // ⚠️ 「新建便利贴」不走这里：它在便利贴窗内自己开浮层 → sticky-note-create（不必把用户带到 Calendar 表单）。
 ipcMain.handle('wake-main-from-note', (e, arg) => {
   const act = arg && arg.action;
+  perfLog('IPC', 'wake-main-from-note enter action=' + String(act || '(default)') + ' key=' + String((arg && arg.key) || '').slice(0, 40));
   // 🆕 2026-11-20：calendar 主窗被主动关闭后，便利贴点 {NAME=X} 不再唤起主窗、不再同步滚动 calendar。
   //   改为回送发起的这个便利贴窗，让它在本张内容里找同名围栏 → 滚到标题＋闪烁（本地定位）。
   //   这样既满足「calendar 关着就别动 calendar」，也不会点了完全没反应。
@@ -2667,7 +2691,7 @@ ipcMain.handle('wake-main-from-note', (e, arg) => {
       const at = pendingStickyJumpRequests.indexOf(pending);
       if (at >= 0) pendingStickyJumpRequests.splice(at, 1);
       // 兜底：主窗始终没回报 ready 时，至少等页面载入完再送，不让这次点击石沉大海
-      const fire = () => { if (!pending.sent) { pending.sent = true; pending.send(); } };
+      const fire = () => { if (!pending.sent) { pending.sent = true; perfLog('IPC', 'pending jump TIMEOUT fire'); pending.send(); } };
       if (!win.isDestroyed() && win.webContents.isLoading()) win.webContents.once('did-finish-load', fire);
       else fire();
     }, 4000);
@@ -2677,6 +2701,7 @@ ipcMain.handle('wake-main-from-note', (e, arg) => {
   } else {
     notifySticky();
   }
+  perfLog('IPC', 'wake-main-from-note exit channel=' + channel + ' ready=' + (stickyCalendarReadyWindowId === win.webContents.id));
   return true;
 });
 

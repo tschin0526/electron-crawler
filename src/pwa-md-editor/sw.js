@@ -1029,15 +1029,27 @@
 // v448（2026-12-26）：结果框新增「▶ 展开结果 / ▼ 折叠结果」文字按钮（与旧 ▾ 箭头共享 checked，
 //       会话内内存记忆、⛔不写回 .md；tl/cal/gp/desktop-note 四端同口径）。
 //       APP_VERSION/manifest 1.10.259→1.10.260。
-const CACHE_NAME = 'md-editor-lite-v448';
+// v449（2026-12-26）：Markdown 表格超出围栏/容器时提供水平滚动条（renderMarkdown 末尾统一包 .md-table-scroll，
+//       复用 .json-table-wrapper 与 .gp-enum-chips.is-menu 细滚动条口径；桌面+LITE 同口径）。
+//       APP_VERSION/manifest 1.10.260→1.10.261。
+// v450（2026-12-26）：表格水平延展上限＝显示器宽度 ×1.5（--gp-screen-w 由 gpSyncScreenWidth 四端写入，
+//       min-width:100% + max-width:calc(var(--gp-screen-w,100vw)*1.5) + 单元格自动换行；桌面+LITE 同口径）。
+//       APP_VERSION/manifest 1.10.261→1.10.262。
+// v451（2026-12-26）：表格宽度上限改为纯内存动态循环（默认 1×，便利贴同宽→0.6→0.8→1→1.2→1.5→循环；
+//       每张表带「↔ 1×」胶囊、点任一颗统一切换全窗；⛔不写回 .md / 不 localStorage；桌面+LITE 同口径）。
+//       APP_VERSION/manifest 1.10.262→1.10.263。
+// v452（2026-12-26）：性能修复——window.resize 时 screen.width 未变不再写 :root，倍率直接解析成 px，
+//       避免启动/拖窗期间全文档表格反复重排（实测 40 表 ~65ms/次）；桌面+LITE 同口径。
+//       APP_VERSION/manifest 1.10.263→1.10.264。
+const CACHE_NAME = 'md-editor-lite-v452';
 const ASSETS = [
   './',
   './index.html',
-  './style.css?v=lite-result-fold-btn-20261226',
+  './style.css?v=lite-table-perf-20261226',
   './lunar.js',
   './almanac-s2t.js',
   './app.js',
-  './md-renderer.js',
+  './md-renderer.js?v=lite-table-perf-20261226',
   './md-table-grid.js',
   './calendar-editor.js?v=lite-result-fold-btn-20261226',
   '/vsr.js?v=lite-macro-20261220',

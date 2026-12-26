@@ -180,7 +180,28 @@ function slugify(t) {
 }
 
 // ========== 主渲染管線 ==========
+// ★ 2026-12-26：与桌面 index.html::renderMarkdown 同口径的有界结果缓存（纯函数结果，零漂移）。
+//   key 含 force 与当前表格宽度档位（wrapTablesForScroll 会把档位写进按钮属性）。
+const __mdCache = new Map();
+const __MD_CACHE_MAX = 4000;
+const __MD_CACHE_MAX_CHARS = 4000;
 function renderMarkdown(text, opts) {
+  const _force = !!(opts && opts.force);
+  const _wKey = (typeof gpTableWidthStep === 'function') ? gpTableWidthStep().key : '1';
+  const _ck = (typeof text === 'string' && text.length <= __MD_CACHE_MAX_CHARS)
+    ? (_force ? 'F|' : 'N|') + _wKey + '|' + text : '';
+  if (_ck) {
+    const _hit = __mdCache.get(_ck);
+    if (_hit !== undefined) return _hit;
+  }
+  const _out = renderMarkdownReal(text, opts);
+  if (_ck) {
+    if (__mdCache.size >= __MD_CACHE_MAX) __mdCache.delete(__mdCache.keys().next().value);
+    __mdCache.set(_ck, _out);
+  }
+  return _out;
+}
+function renderMarkdownReal(text, opts) {
   if (!text) return '';
 
   // KaTeX 已渲染 HTML 短路：只跑輕量後處理
@@ -315,8 +336,31 @@ function renderMarkdown(text, opts) {
   html = processSortTables(html);
   html = assignHeadingIds(html);
   html = processToc(html);
+  // 🆕 表格超出围栏/容器时提供水平滚动条（与桌面 renderMarkdown 同口径，放在所有表格后处理之后）
+  html = wrapTablesForScroll(html);
 
   return html;
+}
+
+// 🆕 2026-12-26：給每個 Markdown <table> 外包 .md-table-scroll（冪等，重複渲染不疊加）。
+//   與既有 .json-table-wrapper 同口徑：外層 overflow-x:auto，表格 min-width:max-content；
+//   放在所有表格後處理之後，{{cols}}/calc/sort 的 DOM 解析完全不受影響。
+function wrapTablesForScroll(html) {
+  if (!html || typeof html !== 'string' || html.indexOf('<table') < 0) return html;
+  var label = typeof gpTableWidthLabel === 'function' ? gpTableWidthLabel() : '\u2194 1\u00d7';
+  var key = typeof gpTableWidthStep === 'function' ? gpTableWidthStep().key : '1';
+  return html
+    .replace(/(<table\b)/gi, function (m, tag, offset, str) {
+      var before = str.slice(Math.max(0, offset - 96), offset);
+      return /<div\b[^>]*class="[^"]*\bmd-table-scroll\b[^"]*"[^>]*>\s*$/.test(before) ? m
+        : '<div class="md-table-shell"><button type="button" class="md-table-width-btn" data-gp-table-width-btn data-gp-table-width="' + key +
+          '" title="点击切换表格宽度（便利贴同宽→0.6→0.8→1→1.2→1.5）">' + label +
+          '</button><div class="md-table-scroll">' + m;
+    })
+    .replace(/(<\/table>)/gi, function (m, tag, offset, str) {
+      var after = str.slice(offset + m.length, offset + m.length + 96);
+      return /^\s*<\/div>\s*<\/div>/.test(after) ? m : m + '</div></div>';
+    });
 }
 
 // ========== 後處理函數 ==========
@@ -1326,4 +1370,82 @@ function processToc(html) {
     p.replaceWith(ul);
   }
   return doc.body.innerHTML;
+}
+
+// ══ 🆕 2026-12-26：Markdown 表格宽度倍率（纯内存、不存值、默认 1×） ══
+//   与桌面 view-sticky-rules.js 同名同口径。
+//   点击表格上方胶囊循环：便利贴同宽 → 0.6 → 0.8 → 1 → 1.2 → 1.5 → 便利贴同宽。
+//   「便利贴同宽」＝100%（当前滚动容器宽＝便利贴内容区，无横向滚动）；其余＝显示器宽度 × 倍率。
+//   ★ 性能：window.resize 时 screen.width 几乎不变；值未变时 ⛔ 不写 :root 变量，
+//     否则每次拖窗／启动多窗 resize 都会触发全文档所有表格重排（实测 40 表 ~65ms/次）。
+var GP_TABLE_WIDTH_STEPS = [
+  { key: 'note', label: '\u2194 便利贴同宽', factor: 0 },
+  { key: '0.6', label: '\u2194 0.6\u00d7', factor: 0.6 },
+  { key: '0.8', label: '\u2194 0.8\u00d7', factor: 0.8 },
+  { key: '1', label: '\u2194 1\u00d7', factor: 1 },
+  { key: '1.2', label: '\u2194 1.2\u00d7', factor: 1.2 },
+  { key: '1.5', label: '\u2194 1.5\u00d7', factor: 1.5 }
+];
+var _gpTableWidthIdx = 3; // 默认 1×
+var _gpScreenWidthPx = 0;
+var _gpTableMaxW = '';
+function gpScreenWidthPx() {
+  var w = (typeof screen !== 'undefined' && screen.width) ? screen.width : 0;
+  return w > 0 ? Math.round(w) : 0;
+}
+function gpTableMaxFor(step, sw) {
+  return step.factor > 0 ? Math.round(sw * step.factor) + 'px' : '100%';
+}
+function gpSyncScreenWidth() {
+  if (typeof document === 'undefined' || !document.documentElement) return 0;
+  var w = gpScreenWidthPx();
+  if (!w || w === _gpScreenWidthPx) return _gpScreenWidthPx;
+  _gpScreenWidthPx = w;
+  document.documentElement.style.setProperty('--gp-screen-w', w + 'px');
+  var next = gpTableMaxFor(gpTableWidthStep(), w);
+  if (next !== _gpTableMaxW) {
+    _gpTableMaxW = next;
+    document.documentElement.style.setProperty('--gp-table-max-w', next);
+  }
+  return w;
+}
+function gpTableWidthStep() { return GP_TABLE_WIDTH_STEPS[_gpTableWidthIdx]; }
+function gpTableWidthLabel() { return gpTableWidthStep().label; }
+function gpApplyTableWidth(idx) {
+  _gpTableWidthIdx = ((idx % GP_TABLE_WIDTH_STEPS.length) + GP_TABLE_WIDTH_STEPS.length) % GP_TABLE_WIDTH_STEPS.length;
+  var step = gpTableWidthStep();
+  var max = gpTableMaxFor(step, _gpScreenWidthPx || gpScreenWidthPx() || 1512);
+  if (typeof document !== 'undefined' && document.documentElement && max !== _gpTableMaxW) {
+    _gpTableMaxW = max;
+    document.documentElement.style.setProperty('--gp-table-max-w', max);
+    var btns = document.querySelectorAll('[data-gp-table-width-btn]');
+    for (var i = 0; i < btns.length; i++) {
+      btns[i].textContent = step.label;
+      btns[i].setAttribute('data-gp-table-width', step.key);
+    }
+  }
+  return step;
+}
+function gpCycleTableWidth() { return gpApplyTableWidth(_gpTableWidthIdx + 1); }
+function gpOnTableWidthClick(e) {
+  var target = e && e.target;
+  if (!target || !target.closest) return;
+  if (!target.closest('[data-gp-table-width-btn]')) return;
+  if (e.stopPropagation) e.stopPropagation();
+  if (e.preventDefault) e.preventDefault();
+  gpCycleTableWidth();
+}
+if (typeof window !== 'undefined') {
+  gpSyncScreenWidth();
+  gpApplyTableWidth(_gpTableWidthIdx);
+  window.addEventListener('resize', gpSyncScreenWidth);
+  window.addEventListener('DOMContentLoaded', gpSyncScreenWidth);
+  window.gpSyncScreenWidth = gpSyncScreenWidth;
+  window.gpTableWidthLabel = gpTableWidthLabel;
+  window.gpApplyTableWidth = gpApplyTableWidth;
+  window.gpCycleTableWidth = gpCycleTableWidth;
+}
+if (typeof document !== 'undefined') {
+  // 捕获阶段拦截：避免胶囊点击冒泡到正文点击委托
+  document.addEventListener('click', gpOnTableWidthClick, true);
 }

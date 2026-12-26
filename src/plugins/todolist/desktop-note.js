@@ -604,6 +604,7 @@ function normalizeMeteor(m) {
 const state = { w: DEFAULT_W, h: DEFAULT_H, color: STICKY_DEF_BG, opacity: 100, minimized: false, minH: 0, fontScale: 1, fontColor: STICKY_DEF_FG, fontWeight: 400, undoneChecksOnly: false, sortMode: 'orig', scrollPos: 0, meteor: { on: false, speed: 12, size: 12, shape: 'comet', color: '#ffae00', follow: false, rainbow: false, flame: 160 } };
 
 async function init() {
+  console.log('[PERF] sticky init START key=' + String(KEY || '').slice(0, 40) + ' idx=' + IDX);
   // {include} 折叠按钮 change 委托必须早于 IS_FLIP 早退：翻页模式是「单窗循环」，
   // 若挂在 init() 后半段，翻页窗永远走不到 → 点折叠不会写回主进程 store →
   // 翻走再翻回时 HTML 注入拿不到折叠态，看起来「修改完全没作用」。
@@ -896,6 +897,7 @@ function setupControls() {
   document.getElementById('miCalendar').onclick = (e) => { e.stopPropagation(); closeMenu(); ipcRenderer.invoke('activate-main-window'); };
   // 📜 滚动：唤起主程式并滚动定位到该行程（不打开编辑框）
   document.getElementById('miCalendarScroll').onclick = (e) => {
+    console.log('[PERF] menu miCalendarScroll CLICK');
     e.stopPropagation(); closeMenu();
     const at = noteFirstVisibleLine();   // 🆕 把便利贴当前第一行带给 calendar，滚到同一处
     ipcRenderer.invoke('wake-main-from-note', { key: KEY, action: 'scroll', line: at }).catch(() => {});
@@ -12705,4 +12707,7 @@ function noteMarkerOnKeydown(e) {
   };
 })();
 
-init();
+// [PERF] 临时埋点（定位完成后统一移除）
+const __stickyInitT0 = performance.now();
+Promise.resolve(init()).then(() => console.log('[PERF] sticky init END ms=' + (performance.now() - __stickyInitT0).toFixed(1) + ' domNodes=' + document.getElementsByTagName('*').length))
+  .catch((e) => console.log('[PERF] sticky init ERROR ' + e));

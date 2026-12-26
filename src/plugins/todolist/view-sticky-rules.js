@@ -2656,7 +2656,21 @@
     return (_gpPass.index ? gpDrawerBodiesPayload(_gpPass.index, D) : '')
       + (Object.keys(hits).length ? gpWhereusePayload(hits, D) : '');
   }
+  // ★ 2026-12-26：单次 buildRef 的 D 上按 renderText 函数身份缓存展开结果（pass 结束自动释放）。
+  //   不同 renderText 语义（checkbox 行 / 普通块 / 纯文本层）用 WeakMap 隔开，绝不串味。
   function gpRenderWithIncludes(rawText, renderText, D) {
+    const cacheRoot = (D && typeof D.esc === 'function' && typeof D.inline === 'function') ? D : null;
+    if (!cacheRoot || typeof renderText !== 'function') return gpRenderWithIncludesReal(rawText, renderText, D);
+    if (!cacheRoot._gpRenderCache) cacheRoot._gpRenderCache = new WeakMap();
+    let byFn = cacheRoot._gpRenderCache.get(renderText);
+    if (!byFn) { byFn = new Map(); cacheRoot._gpRenderCache.set(renderText, byFn); }
+    const key = String(rawText == null ? '' : rawText) + '\u0001' + _gpIncludeBodyDepth;
+    if (byFn.has(key)) return byFn.get(key);
+    const out = gpRenderWithIncludesReal(rawText, renderText, D);
+    if (byFn.size < 8000) byFn.set(key, out);
+    return out;
+  }
+  function gpRenderWithIncludesReal(rawText, renderText, D) {
     // ★ 2026-12-24：超过 4 层的内容（含 {menu} 选项预计算）一律只显示文本，⛔不再生成结果框。
     if (_gpIncludeBodyDepth >= 4) return gpGpRenderLayerText(rawText, renderText, D);
     gpPassNoteIndex(D && D.gpIncludeIndex);
@@ -5459,6 +5473,84 @@
     });
   }
 
+  // ══ 🆕 2026-12-26：Markdown 表格宽度倍率（纯内存、不存值、默认 1×） ══
+  //   与 LITE md-renderer.js 同名同口径；桌面四份 HTML 共用本文件。
+  //   点击表格上方胶囊循环：便利贴同宽 → 0.6 → 0.8 → 1 → 1.2 → 1.5 → 便利贴同宽。
+  //   「便利贴同宽」＝100%（当前滚动容器宽＝便利贴内容区，无横向滚动）；其余＝显示器宽度 × 倍率。
+  //   ★ 性能：window.resize 时 screen.width 几乎不变；值未变时 ⛔ 不写 :root 变量，
+  //     否则每次拖窗／启动多窗 resize 都会触发全文档所有表格重排（实测 40 表 ~65ms/次）。
+  var GP_TABLE_WIDTH_STEPS = [
+    { key: 'note', label: '\u2194 便利贴同宽', factor: 0 },
+    { key: '0.6', label: '\u2194 0.6\u00d7', factor: 0.6 },
+    { key: '0.8', label: '\u2194 0.8\u00d7', factor: 0.8 },
+    { key: '1', label: '\u2194 1\u00d7', factor: 1 },
+    { key: '1.2', label: '\u2194 1.2\u00d7', factor: 1.2 },
+    { key: '1.5', label: '\u2194 1.5\u00d7', factor: 1.5 }
+  ];
+  var _gpTableWidthIdx = 3; // 默认 1×
+  var _gpScreenWidthPx = 0;
+  var _gpTableMaxW = '';
+  function gpScreenWidthPx() {
+    var w = (typeof screen !== 'undefined' && screen.width) ? screen.width : 0;
+    return w > 0 ? Math.round(w) : 0;
+  }
+  function gpTableMaxFor(step, sw) {
+    return step.factor > 0 ? Math.round(sw * step.factor) + 'px' : '100%';
+  }
+  function gpSyncScreenWidth() {
+    if (typeof document === 'undefined' || !document.documentElement) return 0;
+    var w = gpScreenWidthPx();
+    if (!w || w === _gpScreenWidthPx) return _gpScreenWidthPx;
+    _gpScreenWidthPx = w;
+    document.documentElement.style.setProperty('--gp-screen-w', w + 'px');
+    var next = gpTableMaxFor(gpTableWidthStep(), w);
+    if (next !== _gpTableMaxW) {
+      _gpTableMaxW = next;
+      document.documentElement.style.setProperty('--gp-table-max-w', next);
+    }
+    return w;
+  }
+  function gpTableWidthStep() { return GP_TABLE_WIDTH_STEPS[_gpTableWidthIdx]; }
+  function gpTableWidthLabel() { return gpTableWidthStep().label; }
+  function gpApplyTableWidth(idx) {
+    _gpTableWidthIdx = ((idx % GP_TABLE_WIDTH_STEPS.length) + GP_TABLE_WIDTH_STEPS.length) % GP_TABLE_WIDTH_STEPS.length;
+    var step = gpTableWidthStep();
+    var max = gpTableMaxFor(step, _gpScreenWidthPx || gpScreenWidthPx() || 1512);
+    if (typeof document !== 'undefined' && document.documentElement && max !== _gpTableMaxW) {
+      _gpTableMaxW = max;
+      document.documentElement.style.setProperty('--gp-table-max-w', max);
+      var btns = document.querySelectorAll('[data-gp-table-width-btn]');
+      for (var i = 0; i < btns.length; i++) {
+        btns[i].textContent = step.label;
+        btns[i].setAttribute('data-gp-table-width', step.key);
+      }
+    }
+    return step;
+  }
+  function gpCycleTableWidth() { return gpApplyTableWidth(_gpTableWidthIdx + 1); }
+  function gpOnTableWidthClick(e) {
+    var target = e && e.target;
+    if (!target || !target.closest) return;
+    if (!target.closest('[data-gp-table-width-btn]')) return;
+    if (e.stopPropagation) e.stopPropagation();
+    if (e.preventDefault) e.preventDefault();
+    gpCycleTableWidth();
+  }
+  if (typeof window !== 'undefined') {
+    gpSyncScreenWidth();
+    gpApplyTableWidth(_gpTableWidthIdx);
+    window.addEventListener('resize', gpSyncScreenWidth);
+    window.addEventListener('DOMContentLoaded', gpSyncScreenWidth);
+    window.gpSyncScreenWidth = gpSyncScreenWidth;
+    window.gpTableWidthLabel = gpTableWidthLabel;
+    window.gpApplyTableWidth = gpApplyTableWidth;
+    window.gpCycleTableWidth = gpCycleTableWidth;
+  }
+  if (typeof document !== 'undefined') {
+    // 捕获阶段拦截：避免胶囊点击冒泡到便利贴/主窗的正文点击委托
+    document.addEventListener('click', gpOnTableWidthClick, true);
+  }
+
   global.ViewStickyRules = {
     KEY_PREFIX: KEY_PREFIX, viewKeyOf: viewKeyOf, isViewKey: isViewKey,
     ROW_TYPES: ROW_TYPES, ROW_TYPE_LABEL: ROW_TYPE_LABEL, MARKERS: MARKERS,
@@ -5480,6 +5572,11 @@
     parseIncludeToken: gpParseIncludeToken,
     // ★ 2026-12-25：include 选项与编辑小圆点区块共用同一份独立窗体打开逻辑
     contentWindowTheme: contentWindowTheme,
-    openContentWindow: openContentWindow
+    openContentWindow: openContentWindow,
+    // ★ 2026-12-26：表格水平延展上限与倍率循环（与 LITE md-renderer.js 同名同口径）
+    gpSyncScreenWidth: gpSyncScreenWidth,
+    gpTableWidthLabel: gpTableWidthLabel,
+    gpApplyTableWidth: gpApplyTableWidth,
+    gpCycleTableWidth: gpCycleTableWidth
   };
 })(typeof window !== 'undefined' ? window : globalThis);

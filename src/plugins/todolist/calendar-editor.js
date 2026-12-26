@@ -2696,6 +2696,22 @@
     //    evpN 是当前 Markdown 分块位置生成的临时 key，重排事件后可能变化；刷新时由标题/日期回退定位旧便利贴。
     //    html 复用主程式 tlRenderNotes/renderMarkdown 管线（含 [[cp:]]→✅、[[dl:]]→📅、checkbox），
     //    渲染好的 HTML 交给便利贴窗口显示 → 单一可信来源，两处渲染永不漂移。
+    // ★ 2026-12-26：启动期 tlStickyNoteRefs 被 open-sticky-notes / tlLoadCustomViewRules /
+    //   view-sticky-rules-changed / tlPushStickyRefreshes 连续重复调用，每次都把 tl*+gp* 两套
+    //   引擎全档展开一遍（实测 ~6.4 万次调用 / 10s）。按「事件全集指纹 + VIEW 规则 + 临时贴集合」
+    //   缓存本会话结果；文档或设定一改指纹即失效，⛔不写回 .md、不跨会话。
+    let _tlStickyRefsCacheKey = null;
+    let _tlStickyRefsCache = null;
+    function tlStickyRefsFingerprint(list) {
+      let s = list.length + '#';
+      for (let i = 0; i < list.length; i++) {
+        const ev = list[i] || {};
+        s += String(ev.uid || '') + ':' + tlFpSample(String(ev.title || '')) + ':' +
+          tlFpSample(String(ev.notes || '')) + ':' + (parseInt(ev.sticky, 10) || 0) + ':' +
+          String(ev.ro ? ev.src || '' : '') + '|';
+      }
+      return s;
+    }
     function tlStickyNoteRefs(events) {
       // ⚠️ 无参时务必走「实时」事件全集（tlLiveCalEvents），而非 tlCalEvents 快照：
       //    tlCalEvents 只有在「事件视图重绘」时才会把 include 进来的 calendar-*.md 事件并入
@@ -2704,6 +2720,13 @@
       //    会在便利贴里整批消失。tlLiveCalEvents() 直接重读 textarea 并 .concat(tlIncludedEvents)，
       //    与 tlPushStickyRefreshes 同一数据源，保证 include 事件不漏。tlPushStickyRefreshes 已用它，这里补齐。
       const list = Array.isArray(events) ? events : tlLiveCalEvents();
+      const _key = tlStickyRefsFingerprint(list) + '||' +
+        JSON.stringify([tlCustomViewRules, tlBuiltinViewRule]) + '||' +
+        Array.from(tlTempStickyUids).sort().join(',');
+      if (_tlStickyRefsCache && _tlStickyRefsCacheKey === _key) {
+        console.log('[PERF] tlStickyNoteRefs CACHE HIT refs=' + _tlStickyRefsCache.length);
+        return _tlStickyRefsCache;
+      }
       const out = [];
       // 🆕 VIEW 便利贴永远第一张（有内容才出现）：清单、翻页、分体开窗都从这里拿
       const viewRef = tlViewStickyRef(list);
@@ -2768,6 +2791,8 @@
           temp: true
         });
       });
+      _tlStickyRefsCacheKey = _key;
+      _tlStickyRefsCache = out;
       return out;
     }
     // 🆕 主程式事件变更后，把便利贴最新状态推给主进程（再由主进程中转给便利贴窗）
@@ -6253,7 +6278,9 @@
     //   嵌套 include/menu 递归与同一 notes 内的多个块共享命中收集器，避免逐层/逐块重复序列化全档语料。
     let _tlGpPass = null;
     function tlGpPassEnter() {
-      if (!_tlGpPass) _tlGpPass = { hits: {}, index: null, depth: 0 };
+      // ★ 2026-12-26：单次文档 pass 内复用相同展开结果（菜单选项会被 tlExpandGpMenus
+      //   与 tlProtectMenuTokensForNotes 各预渲染一次，嵌套 include 还会指数级重复）。
+      if (!_tlGpPass) _tlGpPass = { hits: {}, index: null, depth: 0, renderCache: new Map() };
       _tlGpPass.depth++;
       return _tlGpPass.depth === 1;
     }
@@ -6268,7 +6295,18 @@
       return (_tlGpPass.index && _tlGpPass.index.size ? tlGpDrawerBodiesPayload(_tlGpPass.index) : '')
         + (Object.keys(hits).length ? tlGpWhereusePayload(hits) : '');
     }
+    // ★ 2026-12-26：pass 内展开结果去重（_tlGpPass 随单次文档渲染结束自动释放，⛔不跨文档缓存）。
+    //   同一 pass 内 index 与 hits 收集器共享，相同 (text, 递归深度) 的结果完全一致。
     function tlRenderWithIncludes(text, index) {
+      if (!_tlGpPass || !_tlGpPass.renderCache) return tlRenderWithIncludesReal(text, index);
+      const cache = _tlGpPass.renderCache;
+      const key = String(text == null ? '' : text) + '\u0001' + _tlIncludeBodyDepth;
+      if (cache.has(key)) return cache.get(key);
+      const out = tlRenderWithIncludesReal(text, index);
+      if (cache.size < 8000) cache.set(key, out);
+      return out;
+    }
+    function tlRenderWithIncludesReal(text, index) {
       // ★ 2026-12-24：超过 4 层的内容（含 {menu} 选项预计算）一律只显示文本，⛔不再生成结果框。
       if (_tlIncludeBodyDepth >= 4) return tlGpRenderLayerText(text);
       tlGpPassNoteIndex(index);
@@ -11420,6 +11458,7 @@
       if (!ev) return false;
       const date = (typeof tlEventDisplayDate === 'function') ? tlEventDisplayDate(ev) : (ev.date || '');
       if (!date) return false;
+      const prevSelected = tlCalSelected;
       const d = new Date(date + 'T00:00:00');
       if (!isNaN(d.getTime())) tlCalCursor = d;
       tlCalSelected = date;
@@ -11428,7 +11467,13 @@
       if (tlCalMode === 'month') tlMonthAutoScrollPending = true;
       if (tlCalMode === 'list') tlListScrollAnchorPending = true;
       else tlDetailListScrollPending = true;
-      tlRenderEventsContent();
+      // ★ 主窗刚因 main-window-shown 完整渲染过、且目标日期与当时选中日相同 → 省掉一次 2.6s 整档重渲染
+      const justShown = (typeof window !== 'undefined' && window.__tlJustShownRendered && (Date.now() - window.__tlJustShownRendered) < 1500);
+      if (justShown && prevSelected === date) {
+        console.log('[PERF] tlScrollToEventByUid SKIP duplicate full render date=' + date);
+      } else {
+        tlRenderEventsContent();
+      }
       setTimeout(function () {
         const activeList = typeof tlActiveDetailList === 'function' ? tlActiveDetailList() : null;
         const eventCards = activeList && typeof activeList.querySelectorAll === 'function'
@@ -12096,7 +12141,19 @@
     }
 
     // ===== 渲染 =====
+    // [PERF] 临时埋点（定位完成后统一移除）
     function tlRenderEventsContent() {
+      const _t0 = performance.now();
+      const _n0 = document.getElementsByTagName('*').length;
+      try { return tlRenderEventsContentReal(); }
+      finally {
+        const _ta = document.getElementById('taskText');
+        console.log('[PERF] tlRenderEventsContent ms=' + (performance.now() - _t0).toFixed(1) +
+          ' mode=' + tlCalMode + ' taskLen=' + (_ta ? _ta.value.length : 0) +
+          ' domDelta=' + (document.getElementsByTagName('*').length - _n0));
+      }
+    }
+    function tlRenderEventsContentReal() {
       if (!calEventsView) return;
       // ★ 2026-12-23：--sticky 启动主窗 show:false，把整档 701KB 草稿展开成数 MB DOM 会卡死隐藏渲染线程；
       //   便利贴内容由 tlStickyNoteRefs 独立下发，不依赖此 DOM。仅保留 tlCalEvents 快照供指令索引使用。
