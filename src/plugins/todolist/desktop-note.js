@@ -5389,6 +5389,7 @@ function noteSetBodyHtml(html) {
   const body = document.getElementById('body');
   if (!body) return;
   body.innerHTML = html;
+  noteUserScrollSinceRender = false;   // ★ 正文重建后恢复「夹小保护」，直到用户主动卷动
   noteRestorePmenuSelection();   // ★ 同步回填已选菜单项的结果（选中态已由主进程注入 selected）
   noteRestoreGpParamFilters();   // ★ 主进程注入的临时参数值要立刻作用到 option/li 显隐
   noteResolveIncludePictures();
@@ -7178,8 +7179,14 @@ let noteAddScrollPending = false;   // confirmAddCheck 新增分支置位；comm
 // ★ 2026-12-18：延迟重建把 scrollTop 夹小 → 修复 + 临时诊断
 //   noteScrollUserGen：用户真实输入代数（wheel/touchmove/pointerdown）；程序性补位跨代即放弃，绝不覆盖用户滚动。
 let noteScrollUserGen = 0;
+//   ★ 2026-12-27：用户主动卷动后解除「夹小保护」。
+//     重建/还原位置时置 false（此刻 scrollTop 可能是浏览器夹小的，禁止把夹小值写回正确存档）；
+//     用户一旦 wheel/touchmove/pointerdown 就置 true，此后以用户卷到的新位置为准，
+//     否则旧存档大于当前 max 时会把用户每一次滚动都拦掉，离开再翻回来又跳回旧位置。
+let noteUserScrollSinceRender = false;
 //   「夹小」判据：存档位置还在，但当前内容高度撑不到 → scrollTop 一定是浏览器夹过的，不能写回存档。
 function noteScrollClamped() {
+  if (noteUserScrollSinceRender) return false;
   const body = document.getElementById('body');
   if (!body || typeof state.scrollPos !== 'number') return false;
   const max = Math.max(0, body.scrollHeight - body.clientHeight);
@@ -7345,6 +7352,7 @@ function noteFirstVisibleText() {
 function restoreScrollPos(reason) {
   const body = document.getElementById('body');
   if (!body) return;
+  noteUserScrollSinceRender = false;   // ★ 位置还原后恢复「夹小保护」，直到用户主动卷动
   const tag = reason ? ('restore(' + reason + ')') : 'restore';
   noteDiagScroll(tag + ':进入');
   // 🆕 2026-12-15：新增写回后滚到新增项目（末尾）；其余维持原位锁。
@@ -7425,6 +7433,7 @@ function scheduleScrollSave() {
 function noteUserScrollUnlock() {
   noteScrollUserGen++;   // ★ 程序性补位到此为止：用户已经自己卷了，别再抢
   if (noteCheckScrollGuardUntil) noteCheckScrollGuardUntil = 0;
+  noteUserScrollSinceRender = true;   // ★ 用户主动卷动 → 解除夹小保护，尊重新位置
 }
 function flushScrollSave() {
   if (scrollSaveTimer) { clearTimeout(scrollSaveTimer); scrollSaveTimer = null; }
@@ -10133,9 +10142,6 @@ async function renderFlipPage(i) {
   // 透明度面板同步到当前便利贴自身状态
   const op = document.getElementById('opacity');
   if (op) { op.value = String(state.opacity); document.getElementById('opacityVal').textContent = state.opacity + '%'; }
-  updateZoomInd();
-  updateFlipInd();
-  syncEditSeg();
   updateZoomInd();
   updateFlipInd();
   syncEditSeg();
