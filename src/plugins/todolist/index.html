@@ -8370,13 +8370,15 @@
     // ★ 2026-12-23：--sticky 启动时主窗 show:false，tlRenderEventsContent 短路跳过整档 DOM 渲染；
     //   主窗真正显示后主进程广播 main-window-shown，这里补一次完整日历渲染（仅一次）。
     function tlOnMainWindowShown() {
-      console.log('[PERF] tlOnMainWindowShown START sticky=' + !!window.__todoOpenSticky + ' shown=' + !!window.__todoMainShown);
       if (!window.__todoOpenSticky || window.__todoMainShown) return;
       window.__todoMainShown = true;
       try { if (typeof tlRenderEventsContent === 'function') tlRenderEventsContent(); }
       catch (e) { console.warn('[TodoList] 主窗显示后补渲染失败:', e); }
       window.__tlJustShownRendered = Date.now(); // 紧接的滚动定位若目标同日，可省掉一次整档重渲染
-      console.log('[PERF] tlOnMainWindowShown END wrapCalls=' + (typeof __perf !== 'undefined' ? __perf.wrapCalls : -1) + ' wrapMs=' + (typeof __perf !== 'undefined' ? __perf.wrapMs.toFixed(1) : -1) + ' domNodes=' + document.getElementsByTagName('*').length);
+      // ★ 2026-12-27：主窗画面已就位，此刻才触发延后的自订 VIEW 投影贴计算（~8.2s），
+      //   避免它阻塞主窗显示与便利贴首屏；配合拆缓存，13 张正式贴不重复渲染。
+      try { if (typeof tlFireDeferredCustomViewRules === 'function') tlFireDeferredCustomViewRules(); }
+      catch (e) { console.warn('[TodoList] 延后套用自订 VIEW 规则失败:', e); }
     }
     if (window.electronAPI && typeof window.electronAPI.onMainWindowShown === 'function') {
       window.electronAPI.onMainWindowShown(function () { tlOnMainWindowShown(); });
@@ -8387,7 +8389,6 @@
     //    先把游标/选中日/列表锚点设到该行程日期并渲染，落地后再精定位 [data-uid] 事件行＋金色闪烁；
     //    年/月网格无事件行时退而闪日期格。
     function tlOnStickyScrollToEvent(payload) {
-      console.log('[PERF] tlOnStickyScrollToEvent START key=' + String((payload && payload.key) || '').slice(0, 40));
       const key = payload && payload.key;
       // ★ 手动定位点：便利贴直接带 uid 过来，⛔不能再只靠 tlCalEvents 快照把 key 转 uid
       //   （快照 uid 过期 / key 为空 → 反查失败 → 主窗完全不动）
@@ -8429,7 +8430,6 @@
       //    payload.text＝该行纯文字，正文行没有 data-line 锚点时按内容兜底定位
       const ok = (typeof tlScrollToEventByUid === 'function') && tlScrollToEventByUid(uid, payload && payload.line, payload && payload.text);
       if (!ok && typeof showToast === 'function') showToast('找不到该行程的日期', 'danger');
-      console.log('[PERF] tlOnStickyScrollToEvent END ok=' + ok + ' domNodes=' + document.getElementsByTagName('*').length);
     }
     if (window.electronAPI && typeof window.electronAPI.onStickyScrollToEvent === 'function') {
       window.electronAPI.onStickyScrollToEvent(function (p) { tlOnStickyScrollToEvent(p); });
@@ -11996,8 +11996,6 @@
       if (changed) relayoutAfterEmbed();
     }
 
-    // [PERF] 临时埋点（定位完成后统一移除）
-    const __perf = { wrapCalls: 0, wrapMs: 0, renderCalls: 0, renderMs: 0, samples: 0, cacheHits: 0 };
     // ★ 2026-12-26：renderMarkdown 纯函数结果缓存（同口径复用 readTextFileCached 的 Map 缓存）。
     //   启动期 tl*/gp* 两套引擎会对同一段文本反复做 13 万次 Markdown 解析；
     //   key 含 force 与当前表格宽度档位（wrapTablesForScroll 会把档位写进按钮属性），结果零漂移。
@@ -12005,26 +12003,15 @@
     const __MD_CACHE_MAX = 4000;
     const __MD_CACHE_MAX_CHARS = 4000;
     function renderMarkdown(text, opts) {
-      // [PERF] 临时调用栈采样（定位完成后统一移除）
-      __perf.renderCalls++;
-      if (__perf.renderCalls % 2000 === 0 && __perf.samples < 40) {
-        __perf.samples++;
-        const _st = (new Error()).stack || '';
-        console.log('[PERF] renderMarkdown #' + __perf.renderCalls + ' len=' + String(text || '').length +
-          ' head=' + JSON.stringify(String(text || '').slice(0, 100)) +
-          ' stack=' + _st.split('\n').slice(1, 9).join(' | '));
-      }
       const _force = !!(opts && opts.force);
       const _wKey = (typeof gpTableWidthStep === 'function') ? gpTableWidthStep().key : '1';
       const _ck = (typeof text === 'string' && text.length <= __MD_CACHE_MAX_CHARS)
         ? (_force ? 'F|' : 'N|') + _wKey + '|' + text : '';
       if (_ck) {
         const _hit = __mdCache.get(_ck);
-        if (_hit !== undefined) { __perf.cacheHits++; return _hit; }
+        if (_hit !== undefined) return _hit;
       }
-      const _t0 = performance.now();
       const _out = renderMarkdownReal(text, opts);
-      __perf.renderMs += performance.now() - _t0;
       if (_ck) {
         if (__mdCache.size >= __MD_CACHE_MAX) __mdCache.delete(__mdCache.keys().next().value);
         __mdCache.set(_ck, _out);
@@ -12229,12 +12216,10 @@
     //   与既有 .json-table-wrapper 同口径：外层 overflow-x:auto，表格 min-width:max-content；
     //   放在所有表格后处理之后，{{cols}}/calc/sort 的 DOM 解析完全不受影响。
     function wrapTablesForScroll(html) {
-      const _t0 = performance.now();
-      __perf.wrapCalls++;
-      if (!html || typeof html !== 'string' || html.indexOf('<table') < 0) { __perf.wrapMs += performance.now() - _t0; return html; }
+      if (!html || typeof html !== 'string' || html.indexOf('<table') < 0) return html;
       const label = typeof gpTableWidthLabel === 'function' ? gpTableWidthLabel() : '\u2194 1\u00d7';
       const key = typeof gpTableWidthStep === 'function' ? gpTableWidthStep().key : '1';
-      const out = html
+      return html
         .replace(/(<table\b)/gi, (m, tag, offset, str) => {
           const before = str.slice(Math.max(0, offset - 96), offset);
           return /<div\b[^>]*class="[^"]*\bmd-table-scroll\b[^"]*"[^>]*>\s*$/.test(before) ? m
@@ -12246,8 +12231,6 @@
           const after = str.slice(offset + m.length, offset + m.length + 96);
           return /^\s*<\/div>\s*<\/div>/.test(after) ? m : m + '</div></div>';
         });
-      __perf.wrapMs += performance.now() - _t0;
-      return out;
     }
 
     // 归一化 style 属性里的「非 ASCII 连字符/破折号」→ ASCII '-'
@@ -16707,13 +16690,6 @@
     }
 
     async function init() {
-      console.log('[PERF] init START taskTextLen=' + ((document.getElementById('taskText') || {}).value || '').length);
-      // [PERF] 临时心跳：定位 25.6s 主线程阻塞空档（定位完成后统一移除）
-      let __hbTicks = 0;
-      const __hb = setInterval(() => {
-        console.log('[PERF] hb#' + (++__hbTicks) + ' t=' + Math.round(performance.now()) + ' ready=' + document.readyState);
-        if (__hbTicks >= 60) clearInterval(__hb);
-      }, 1000);
       // 🆕 阅读进度：先恢复上次会话记住的卡片滚动位置（localStorage），再渲染
       loadCardScrollPositions();
       // 🆕 画廊画面滚动位置：恢复上次离开时的整体 viewport 位置
@@ -16747,7 +16723,6 @@
       // 🆕 搜索历史：恢复上次会话记住的搜索内容（下拉选单用）
       loadSearchHistory();
       await loadTodos();
-      console.log('[PERF] loadTodos DONE');
       // 🆕 Sheet 页签：todo 数据就位后刷新 todo 页签标题（对齐卡片左上角标题 + 修正旧脏标题）
       refreshTodoTabTitles();
       renderTagFilter();
@@ -16769,9 +16744,7 @@
       initMdPreviewEmbedObserver();
       // 📅 直接启动行程视图（--calendar）：用上次加载的 calendar.md 为默认值自动进入行程视图
       if (window.__todoOpenCal) {
-        console.log('[PERF] tlAutoOpenCalendar START');
         try { await tlAutoOpenCalendar(); } catch (e) { console.warn('[TodoList] 自动进入行程视图失败:', e); }
-        console.log('[PERF] tlAutoOpenCalendar DONE');
         // 🆕 自动收起右侧「操作面板」抽屉，避免遮挡日历视图
         tlCloseEditorSidebar();
         // 🆕 桌面便利贴模式：自动弹出桌面便利贴窗口（传入当前 calendar.md 路径）
@@ -16780,6 +16753,10 @@
             if (window.electronAPI && window.electronAPI.invoke) {
               // ⚠️ 先等 include 外部档合并完，否则草稿档的便利贴会被漏算（页次少几张）
               if (typeof tlEnsureIncludesLoaded === 'function') { try { await tlEnsureIncludesLoaded(); } catch (e) {} }
+              // ★ 2026-12-27「规则前置读档 + 延后投影贴」：open-sticky-notes 前按 calendar.md 路径
+              //   提前读自订 VIEW 规则（~1ms），但不立即套用/重算；待首屏与主窗显示后再套用，
+              //   避免 132 事件下 8.2s buildRefs 阻塞便利贴启动与主窗「滚动」显示。
+              if (typeof tlLoadCustomViewRules === 'function') { try { await tlLoadCustomViewRules(externalFilePath, { defer: true }); } catch (e) {} }
               // 🆕 当日临时便利贴（固化逻辑）：把今天的普通行程播进本会话临时集合，再一起下发给主进程
               if (typeof tlInitAutoTempToday === 'function') { try { tlInitAutoTempToday(); } catch (e) {} }
               const refs = (typeof tlStickyNoteRefs === 'function') ? tlStickyNoteRefs() : [];
@@ -16800,13 +16777,9 @@
       //    rr.ok 并同步过按钮状态；再查一次会让主进程并发触发第二次 refresh（两次 2s 超时
       //    → 两次 sticky-note-sync → 便利贴窗页次重复弹出）。此处与 tlOpenStickyNotes 同口径。
       tlUpdateStickyBadge();
-      console.log('[PERF] init BEFORE sticky-calendar-ready wrapCalls=' + __perf.wrapCalls + ' wrapMs=' + __perf.wrapMs.toFixed(1));
       if (window.electronAPI && window.electronAPI.invoke) {
         await window.electronAPI.invoke('sticky-calendar-ready');
       }
-      console.log('[PERF] init END wrapCalls=' + __perf.wrapCalls + ' wrapMs=' + __perf.wrapMs.toFixed(1) +
-        ' renderMs=' + __perf.renderMs.toFixed(1) + ' cacheHits=' + __perf.cacheHits);
-      clearInterval(__hb);
     }
 
     // 🆕 监听 #mdPreview 内容变化，自动补填其中的文件嵌入占位。

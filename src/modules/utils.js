@@ -36,7 +36,9 @@ const CN_COLORS = {
 //   空字串 / 純空白 → 回傳空字串（表示「未設定」，CSS 走 var 兜底）。
 function resolveColorName(input) {
   if (!input) return '';
-  const s = String(input).trim();
+  // ★ 渲染轨才可归一化：Unicode 连字符（‑ / – / − / － 等）统一成 ASCII '-'，
+  //   否则「金‑7 / 黑‑2」原样注入 --gp-bg → 非法 CSS 值 → 抽屉背景透明（写回仍保留原文）。
+  const s = String(input).trim().replace(/[\u2010-\u2015\u2212\uFE58\uFE63\uFF0D]/g, '-');
   if (!s) return '';
   if (CN_COLORS[s]) return CN_COLORS[s];                    // 中文精確匹配
   if (/^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(s)) return s;  // hex

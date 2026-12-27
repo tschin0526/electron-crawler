@@ -185,7 +185,7 @@ function tlMkParseAlertMarker(text) {
 // 🆕 三下 Shift 时从选区反查该开哪一个插字表单：只认花刮号指令，产出 { def, preset }。
 //   参数值口径与 tlMkDirectiveQuote 一致（双引号/单引号/中文引号/裸值），大小写不敏感。
 function tlMkParseDirectiveAttrs(token) {
-  const m = String(token || '').trim().match(/^\{([A-Za-z_][\w-]*)([\s\S]*)\}$/);
+  const m = String(token || '').trim().match(/^\{[ \t]*([A-Za-z_][\w-]*)([\s\S]*)\}$/);
   if (!m) return null;
   const bodyRaw = m[2] || '';
   // {NAME="X"} 这种「头＋=＋值」写法没有空格，bodyRaw 以 = 开头；剥掉 = 后统一交给各 head 分支解析。
@@ -277,7 +277,7 @@ function tlMkDetectFromSelection(raw) {
     const def = TL_MK_DEFS.find((d) => d.id === 'menu');
     return def ? { def: def, preset: { raw: String(p.body || '').trim() } } : null;
   }
-  // ★ 2026-12-06：{NAME="X"} 是独立名称引用，不是 {include NAME=...}；主窗/VIEW 都要求 { 紧邻 NAME=。
+  // ★ 2026-12-06：{NAME="X"} 是独立名称引用，不是 {include NAME=...}；主窗/VIEW 仅容 '{' 与 NAME 间半角空白、仍不认 '|NAME='。
   if (head === 'name') {
     let name = String(p.attrs.name || '').trim();
     if (!name && /^=/.test(String(p.bodyRaw || '').trim())) {
@@ -330,11 +330,15 @@ function tlMkDetectFromSelection(raw) {
     return { def: TL_MK_DEFS.find((d) => d.id === id), preset };
   }
   if (head === 'locate') {
-    // 🆕 2026-12-09：STICKY 与 SCHEDULE 通用——两种写法都读得到标题，组字时保留原文头字。
-    const hasSticky = Object.prototype.hasOwnProperty.call(p.attrs, 'sticky');
-    const headWord = (!hasSticky && Object.prototype.hasOwnProperty.call(p.attrs, 'schedule')) ? 'SCHEDULE' : 'STICKY';
+    // 🆕 2026-12-27：{locate NAME="X"} / {locate TERM="X"} → 同一 locate 表单，定位类型下拉自动切换。
+    //   STICKY/SCHEDULE 仍走三栏，保留原文头字；NAME/TERM 忽略附带 DATE/LINE（与渲染层同口径）。
+    const nameVal = p.attrs.name || '';
+    const termVal = p.attrs.term || '';
+    const locateKind = nameVal ? 'NAME' : (termVal ? 'TERM'
+      : (Object.prototype.hasOwnProperty.call(p.attrs, 'schedule') ? 'SCHEDULE' : 'STICKY'));
     return { def: TL_MK_DEFS.find((d) => d.id === 'locate'),
-      preset: { sticky: p.attrs.sticky || p.attrs.schedule || '', headWord: headWord,
+      preset: { locateKind: locateKind, headWord: locateKind, name: nameVal || termVal,
+        sticky: p.attrs.sticky || p.attrs.schedule || '',
         date: p.attrs.date || tlMkInputDateTime(Date.now()).slice(0, 10),
         line: p.attrs.line || '1' } };
   }
@@ -361,9 +365,18 @@ async function tlMkLoadGpNameChoices() {
   const a = tlMkApi();
   try {
     const out = typeof a.gpNameChoices === 'function' ? await a.gpNameChoices() : null;
-    return { NAME: (out && out.NAME) || [], TERM: (out && out.TERM) || [], MACRO: (out && out.MACRO) || [] };
+    const res = { NAME: (out && out.NAME) || [], TERM: (out && out.TERM) || [], MACRO: (out && out.MACRO) || [],
+      // 🆕 2026-12-27：locate TERM 只列「围栏设定中有 TERM」的术语，与 tlJumpToGpTerm 同口径。
+      LOCATE_TERM: (out && out.LOCATE_TERM) || [] };
+    try {
+      if (typeof a.fencedTermChoices === 'function') {
+        const fenced = await a.fencedTermChoices();
+        if (Array.isArray(fenced)) res.LOCATE_TERM = fenced;
+      }
+    } catch (_) { /* 回退既有候选池，仍可手输 */ }
+    return res;
   } catch (_) {
-    return { NAME: [], TERM: [], MACRO: [] };
+    return { NAME: [], TERM: [], MACRO: [], LOCATE_TERM: [] };
   }
 }
 // ★ 2026-12-06：locate 标题栏向 combo「手动定位点设定」看齐——同一颗输入栏、同一套候选清单。
@@ -914,17 +927,33 @@ const TL_MK_DEFS = [
   tlMkPmenuDirectiveDef('TERM', 'gp-pmenu-term', '📖🔽 {pmenu TERM} 术语选单'),
   {
     id: 'locate', label: '📍 {locate} 跳转定位', forbid: '"}',
-    syntax: '{locate STICKY="标题" DATE="YYYY-MM-DD" LINE=N}',
+    syntax: '{locate STICKY="标题" DATE="YYYY-MM-DD" LINE=N}／{locate NAME="围栏名"}／{locate TERM="术语"}',
     fields: [
+      { key: 'locateKind', label: '定位类型', type: 'select', def: 'STICKY',
+        options: [['STICKY', 'STICKY 日程'], ['SCHEDULE', 'SCHEDULE 日程'],
+          ['NAME', 'NAME 具名围栏'], ['TERM', 'TERM 围栏说明']] },
       { key: 'sticky', label: '便利贴标题', type: 'sticky-pick', required: true, forbid: '"}',
         placeholder: '目标便利贴标题（双击或点 ▼ 从选单挑）' },
       { key: 'date', label: '日期', type: 'text', required: true, forbid: '"}',
         def: () => tlMkInputDateTime(Date.now()).slice(0, 10), placeholder: 'YYYY-MM-DD' },
       { key: 'line', label: '行号', type: 'number', required: true, min: 1, def: '1' },
+      { key: 'name', label: '围栏名称', type: 'name-pick', gpKind: 'NAME', required: true, forbid: '"}',
+        placeholder: '围栏名称或术语（双击或点 ▼ 从选单挑）' },
     ],
-    check: (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v.date || '').trim()) ? '' : '日期格式必须是 YYYY-MM-DD',
-    build: (v) => '{locate ' + (tlMkHeadWord || 'STICKY') + '=' + tlMkDirectiveQuote(v.sticky) + ' DATE=' +
-      tlMkDirectiveQuote(String(v.date || '').trim()) + ' LINE=' + (parseInt(v.line, 10) || 1) + '}'
+    check: (v) => {
+      const k = String(v.locateKind || '').toUpperCase();
+      if (k === 'NAME' || k === 'TERM') return '';
+      return /^\d{4}-\d{2}-\d{2}$/.test(String(v.date || '').trim()) ? '' : '日期格式必须是 YYYY-MM-DD';
+    },
+    build: (v) => {
+      const k = String(v.locateKind || tlMkHeadWord || 'STICKY').toUpperCase();
+      tlMkHeadWord = k;
+      if (k === 'NAME' || k === 'TERM') {
+        return '{locate ' + k + '=' + tlMkDirectiveQuote(String(v.name || '').trim()) + '}';
+      }
+      return '{locate ' + k + '=' + tlMkDirectiveQuote(v.sticky) + ' DATE=' +
+        tlMkDirectiveQuote(String(v.date || '').trim()) + ' LINE=' + (parseInt(v.line, 10) || 1) + '}';
+    }
   },
   {
     id: 'breakdown', label: '🌳 {BREAKDOWN} 术语关系树', forbid: '"}',
@@ -1325,6 +1354,42 @@ function tlMkSyncAlertSchedule() {
   const days = mode.parentElement && mode.parentElement.querySelector('.nm-schedule-days');
   if (days) days.hidden = mode.value !== 'selected-days';
 }
+// 🆕 2026-12-27：locate 表单「定位类型」下拉联动——STICKY/SCHEDULE 显三栏、NAME/TERM 显名称栏。
+//   名称栏候选按类型分池：NAME→choices.NAME，TERM→choices.LOCATE_TERM（仅有围栏详细说明者）。
+function tlMkApplyLocateKind(form, def, nameChoices, preset) {
+  if (!form || !def || def.id !== 'locate') return;
+  const sel = form.querySelector('#nmf_locateKind');
+  if (!sel) return;
+  const kind = String(sel.value || tlMkHeadWord || 'STICKY').toUpperCase();
+  tlMkHeadWord = kind;
+  const isName = kind === 'NAME' || kind === 'TERM';
+  ['sticky', 'date', 'line'].forEach((key) => {
+    const row = form.querySelector('[data-nm-field="' + key + '"]');
+    if (row) row.hidden = isName;
+  });
+  const nameRow = form.querySelector('[data-nm-field="name"]');
+  if (nameRow) {
+    nameRow.hidden = !isName;
+    if (isName) {
+      const label = nameRow.querySelector('.nm-label');
+      if (label) label.textContent = kind === 'TERM' ? '术语（围栏说明）' : '围栏名称';
+      const ctl = nameRow.querySelector('.nm-ctl');
+      if (ctl) {
+        ctl.textContent = '';
+        const choices = kind === 'TERM'
+          ? ((nameChoices && nameChoices.LOCATE_TERM) || [])
+          : ((nameChoices && nameChoices.NAME) || []);
+        ctl.appendChild(tlMkNamePickControl({ key: 'name', label: label ? label.textContent : '名称',
+          required: true, forbid: '"}' }, choices));
+        const nmVal = preset && preset.name ? String(preset.name) : '';
+        if (nmVal) {
+          const input = document.getElementById('nmf_name');
+          if (input) input.value = nmVal;
+        }
+      }
+    }
+  }
+}
 function tlMkApplyPreset(def, preset) {
   if (!preset) return;
   Object.keys(preset).forEach((key) => {
@@ -1453,6 +1518,15 @@ async function tlMkShowForm(def, preset, reference, onDone) {
   }
   tlMkSyncAlertSchedule();
   tlMkApplyPreset(def, preset);
+  // 🆕 2026-12-27：locate 表单「定位类型」下拉联动显隐三栏 / 名称栏。
+  const locateKindSel = form.querySelector('#nmf_locateKind');
+  if (locateKindSel) {
+    locateKindSel.addEventListener('change', () => {
+      tlMkApplyLocateKind(form, def, nameChoices, null);
+      tlMkUpdatePreview();
+    });
+  }
+  tlMkApplyLocateKind(form, def, nameChoices, preset);
   // 🆕 2026-12-09：预设（选区反查的 itemsText）写进隐藏 #nmf_items 之后要重画项目清单。
   tlMkEnumSyncers.forEach((fn) => { try { fn(); } catch (_) { /* 清单重绘失败不影响表单取值 */ } });
   // ★ 已有属性值只显示在栏位下方当参照（⛔不写 value，否则插入时会一起落盘）。
@@ -1524,7 +1598,11 @@ function tlMkReadValues(def) {
     const value = el ? String(el.value == null ? '' : el.value) : '';
     return trim === false ? value : value.trim();
   };
+  const formEl = document.getElementById('tlMkForm');
   def.fields.forEach((f) => {
+    // 🆕 2026-12-27：隐藏的栏位不校验、不读值（locate 定位类型切换）。
+    const rowEl = formEl && formEl.querySelector('[data-nm-field="' + f.key + '"]');
+    if (rowEl && rowEl.hidden) return;
     if (f.type === 'bool') {
       const el = document.getElementById('nmf_' + f.key);
       values[f.key] = el && el.checked ? 'true' : 'false';

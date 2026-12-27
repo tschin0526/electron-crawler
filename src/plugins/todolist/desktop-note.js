@@ -604,7 +604,6 @@ function normalizeMeteor(m) {
 const state = { w: DEFAULT_W, h: DEFAULT_H, color: STICKY_DEF_BG, opacity: 100, minimized: false, minH: 0, fontScale: 1, fontColor: STICKY_DEF_FG, fontWeight: 400, undoneChecksOnly: false, sortMode: 'orig', scrollPos: 0, meteor: { on: false, speed: 12, size: 12, shape: 'comet', color: '#ffae00', follow: false, rainbow: false, flame: 160 } };
 
 async function init() {
-  console.log('[PERF] sticky init START key=' + String(KEY || '').slice(0, 40) + ' idx=' + IDX);
   // {include} 折叠按钮 change 委托必须早于 IS_FLIP 早退：翻页模式是「单窗循环」，
   // 若挂在 init() 后半段，翻页窗永远走不到 → 点折叠不会写回主进程 store →
   // 翻走再翻回时 HTML 注入拿不到折叠态，看起来「修改完全没作用」。
@@ -897,7 +896,6 @@ function setupControls() {
   document.getElementById('miCalendar').onclick = (e) => { e.stopPropagation(); closeMenu(); ipcRenderer.invoke('activate-main-window'); };
   // 📜 滚动：唤起主程式并滚动定位到该行程（不打开编辑框）
   document.getElementById('miCalendarScroll').onclick = (e) => {
-    console.log('[PERF] menu miCalendarScroll CLICK');
     e.stopPropagation(); closeMenu();
     const at = noteFirstVisibleLine();   // 🆕 把便利贴当前第一行带给 calendar，滚到同一处
     ipcRenderer.invoke('wake-main-from-note', { key: KEY, action: 'scroll', line: at }).catch(() => {});
@@ -1498,6 +1496,25 @@ function setupControls() {
     if (locateGo) {
       e.preventDefault();
       e.stopPropagation();
+      // 🆕 2026-12-27：{locate NAME/TERM} → 与 list NAME/TERM 胶囊同链回主窗（返回栈来源仍取 locate 指令行）。
+      const locateKind = String(locateGo.getAttribute('data-gp-locate-kind') || '').toUpperCase();
+      if (locateKind === 'NAME' || locateKind === 'TERM') {
+        const name = String(locateGo.getAttribute('data-gp-locate-name') || '').trim();
+        if (name) {
+          const isTerm = locateKind === 'TERM';
+          noteRecordGpJumpHistory(name, isTerm);
+          const titleText = (document.getElementById('title') || {}).textContent || '';
+          ipcRenderer.invoke('wake-main-from-note', {
+            key: KEY, idx: IDX,
+            action: isTerm ? 'gp-term-jump' : 'gp-name-jump', name: name,
+            scrollTop: currentScrollTop(),
+            localUnit: noteLocalUnitFromRef(locateGo),
+            locate: noteLocateFromLocateRef(locateGo),
+            label: '便利贴「' + String(titleText).trim().slice(0, 24) + '」'
+          }).catch(() => {});
+        }
+        return;
+      }
       const fields = {
         title: String(locateGo.getAttribute('data-gp-locate-title') || '').trim(),
         date: String(locateGo.getAttribute('data-gp-locate-date') || '').trim(),
@@ -4235,7 +4252,8 @@ function noteGcFillSelects() {
 }
 // 把「标记里的值」拆成下拉／级数／渐变端点，供开窗回填
 function noteGcParseValue(raw) {
-  const s = String(raw == null ? '' : raw).trim();
+  // ★ 归一化 Unicode 连字符（‑ / – / − / － 等），与四端 *ResolveColorName 同口径；写回仍保留原文。
+  const s = String(raw == null ? '' : raw).trim().replace(/[\u2010-\u2015\u2212\uFE58\uFE63\uFF0D]/g, '-');
   const out = { sel: GC_NONE, dir: '', level: '', grad: false, from: '白', to: '蓝' };
   if (!s) return out;
   const gm = s.match(/^渐变\s*\(\s*([^→)]+?)\s*→\s*([^)]+?)\s*\)$/);
@@ -4303,7 +4321,8 @@ function noteGcCompose() {
 }
 // 预览用：把「标记值」近似成 CSS（级数用 color-mix 近似 HSL 亮度；写入仍是标记原文）
 function noteGcToCss(raw) {
-  const s = String(raw == null ? '' : raw).trim();
+  // ★ 归一化 Unicode 连字符（‑ / – / − / － 等），与四端 *ResolveColorName 同口径；写回仍保留原文。
+  const s = String(raw == null ? '' : raw).trim().replace(/[\u2010-\u2015\u2212\uFE58\uFE63\uFF0D]/g, '-');
   if (!s) return '';
   const gm = s.match(/^渐变\s*\(\s*([^→)]+?)\s*→\s*([^)]+?)\s*\)$/);
   if (gm) {
@@ -10117,6 +10136,9 @@ async function renderFlipPage(i) {
   updateZoomInd();
   updateFlipInd();
   syncEditSeg();
+  updateZoomInd();
+  updateFlipInd();
+  syncEditSeg();
 }
 
 function updateFlipInd() {
@@ -10763,7 +10785,7 @@ function noteMarkerParseAlertMarker(text) {
 // 🆕 三下 Shift 时从选区反查该开哪一个插字表单：只认花刮号指令，产出 { def, preset }。
 //   参数值口径与 noteMarkerDirectiveQuote 一致（双引号/单引号/中文引号/裸值），大小写不敏感。
 function noteMarkerParseDirectiveAttrs(token) {
-  const m = String(token || '').trim().match(/^\{([A-Za-z_][\w-]*)([\s\S]*)\}$/);
+  const m = String(token || '').trim().match(/^\{[ \t]*([A-Za-z_][\w-]*)([\s\S]*)\}$/);
   if (!m) return null;
   const bodyRaw = m[2] || '';
   // {NAME="X"} 这种「头＋=＋值」写法没有空格，bodyRaw 以 = 开头；剥掉 = 后统一交给各 head 分支解析。
@@ -10855,7 +10877,7 @@ function noteMarkerDetectFromSelection(raw) {
     const def = NOTE_MARKER_DEFS.find((d) => d.id === 'menu');
     return def ? { def: def, preset: { raw: String(p.body || '').trim() } } : null;
   }
-  // ★ 2026-12-06：{NAME="X"} 是独立名称引用，不是 {include NAME=...}；主窗/VIEW 都要求 { 紧邻 NAME=。
+  // ★ 2026-12-06：{NAME="X"} 是独立名称引用，不是 {include NAME=...}；主窗/VIEW 仅容 '{' 与 NAME 间半角空白、仍不认 '|NAME='。
   if (head === 'name') {
     let name = String(p.attrs.name || '').trim();
     if (!name && /^=/.test(String(p.bodyRaw || '').trim())) {
@@ -10908,11 +10930,15 @@ function noteMarkerDetectFromSelection(raw) {
     return { def: NOTE_MARKER_DEFS.find((d) => d.id === id), preset };
   }
   if (head === 'locate') {
-    // 🆕 2026-12-09：STICKY 与 SCHEDULE 通用——两种写法都读得到标题，组字时保留原文头字。
-    const hasSticky = Object.prototype.hasOwnProperty.call(p.attrs, 'sticky');
-    const headWord = (!hasSticky && Object.prototype.hasOwnProperty.call(p.attrs, 'schedule')) ? 'SCHEDULE' : 'STICKY';
+    // 🆕 2026-12-27：{locate NAME="X"} / {locate TERM="X"} → 同一 locate 表单，定位类型下拉自动切换。
+    //   STICKY/SCHEDULE 仍走三栏，保留原文头字；NAME/TERM 忽略附带 DATE/LINE（与渲染层同口径）。
+    const nameVal = p.attrs.name || '';
+    const termVal = p.attrs.term || '';
+    const locateKind = nameVal ? 'NAME' : (termVal ? 'TERM'
+      : (Object.prototype.hasOwnProperty.call(p.attrs, 'schedule') ? 'SCHEDULE' : 'STICKY'));
     return { def: NOTE_MARKER_DEFS.find((d) => d.id === 'locate'),
-      preset: { sticky: p.attrs.sticky || p.attrs.schedule || '', headWord: headWord,
+      preset: { locateKind: locateKind, headWord: locateKind, name: nameVal || termVal,
+        sticky: p.attrs.sticky || p.attrs.schedule || '',
         date: p.attrs.date || noteMarkerInputDateTime(Date.now()).slice(0, 10),
         line: p.attrs.line || '1' } };
   }
@@ -10978,6 +11004,8 @@ async function noteMarkerLoadGpNameChoices() {
   });
   out.NAME = Array.from(seen.NAME.values());
   out.TERM = Array.from(seen.TERM.values());
+  // 🆕 2026-12-27：便利贴 TERM 候选本就来自围栏 r.termName（仅有围栏详细说明者），直接供 locate TERM 分池复用。
+  out.LOCATE_TERM = out.TERM.slice();
   return out;
 }
 // ★ 2026-12-06：locate 标题栏向 combo「手动定位点设定」看齐——同一颗输入栏、同一套候选清单。
@@ -11554,17 +11582,33 @@ const NOTE_MARKER_DEFS = [
   noteMarkerPmenuDirectiveDef('TERM', 'gp-pmenu-term', '📖🔽 {pmenu TERM} 术语选单'),
   {
     id: 'locate', label: '📍 {locate} 跳转定位', forbid: '"}',
-    syntax: '{locate STICKY="标题" DATE="YYYY-MM-DD" LINE=N}',
+    syntax: '{locate STICKY="标题" DATE="YYYY-MM-DD" LINE=N}／{locate NAME="围栏名"}／{locate TERM="术语"}',
     fields: [
+      { key: 'locateKind', label: '定位类型', type: 'select', def: 'STICKY',
+        options: [['STICKY', 'STICKY 日程'], ['SCHEDULE', 'SCHEDULE 日程'],
+          ['NAME', 'NAME 具名围栏'], ['TERM', 'TERM 围栏说明']] },
       { key: 'sticky', label: '便利贴标题', type: 'sticky-pick', required: true, forbid: '"}',
         placeholder: '目标便利贴标题（双击或点 ▼ 从选单挑）' },
       { key: 'date', label: '日期', type: 'text', required: true, forbid: '"}',
         def: () => noteMarkerInputDateTime(Date.now()).slice(0, 10), placeholder: 'YYYY-MM-DD' },
       { key: 'line', label: '行号', type: 'number', required: true, min: 1, def: '1' },
+      { key: 'name', label: '围栏名称', type: 'name-pick', gpKind: 'NAME', required: true, forbid: '"}',
+        placeholder: '围栏名称或术语（双击或点 ▼ 从选单挑）' },
     ],
-    check: (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v.date || '').trim()) ? '' : '日期格式必须是 YYYY-MM-DD',
-    build: (v) => '{locate ' + (noteMarkerHeadWord || 'STICKY') + '=' + noteMarkerDirectiveQuote(v.sticky) + ' DATE=' +
-      noteMarkerDirectiveQuote(String(v.date || '').trim()) + ' LINE=' + (parseInt(v.line, 10) || 1) + '}'
+    check: (v) => {
+      const k = String(v.locateKind || '').toUpperCase();
+      if (k === 'NAME' || k === 'TERM') return '';
+      return /^\d{4}-\d{2}-\d{2}$/.test(String(v.date || '').trim()) ? '' : '日期格式必须是 YYYY-MM-DD';
+    },
+    build: (v) => {
+      const k = String(v.locateKind || noteMarkerHeadWord || 'STICKY').toUpperCase();
+      noteMarkerHeadWord = k;
+      if (k === 'NAME' || k === 'TERM') {
+        return '{locate ' + k + '=' + noteMarkerDirectiveQuote(String(v.name || '').trim()) + '}';
+      }
+      return '{locate ' + k + '=' + noteMarkerDirectiveQuote(v.sticky) + ' DATE=' +
+        noteMarkerDirectiveQuote(String(v.date || '').trim()) + ' LINE=' + (parseInt(v.line, 10) || 1) + '}';
+    }
   },
   {
     id: 'breakdown', label: '🌳 {BREAKDOWN} 术语关系树', forbid: '"}',
@@ -11961,6 +12005,41 @@ function noteMarkerSyncAlertSchedule() {
   const days = mode.parentElement && mode.parentElement.querySelector('.nm-schedule-days');
   if (days) days.hidden = mode.value !== 'selected-days';
 }
+// 🆕 2026-12-27：与 marker-quick-insert-main.js::tlMkApplyLocateKind 同口径。
+function noteMarkerApplyLocateKind(form, def, nameChoices, preset) {
+  if (!form || !def || def.id !== 'locate') return;
+  const sel = form.querySelector('#nmf_locateKind');
+  if (!sel) return;
+  const kind = String(sel.value || noteMarkerHeadWord || 'STICKY').toUpperCase();
+  noteMarkerHeadWord = kind;
+  const isName = kind === 'NAME' || kind === 'TERM';
+  ['sticky', 'date', 'line'].forEach((key) => {
+    const row = form.querySelector('[data-nm-field="' + key + '"]');
+    if (row) row.hidden = isName;
+  });
+  const nameRow = form.querySelector('[data-nm-field="name"]');
+  if (nameRow) {
+    nameRow.hidden = !isName;
+    if (isName) {
+      const label = nameRow.querySelector('.nm-label');
+      if (label) label.textContent = kind === 'TERM' ? '术语（围栏说明）' : '围栏名称';
+      const ctl = nameRow.querySelector('.nm-ctl');
+      if (ctl) {
+        ctl.textContent = '';
+        const choices = kind === 'TERM'
+          ? ((nameChoices && nameChoices.LOCATE_TERM) || [])
+          : ((nameChoices && nameChoices.NAME) || []);
+        ctl.appendChild(noteMarkerNamePickControl({ key: 'name', label: label ? label.textContent : '名称',
+          required: true, forbid: '"}' }, choices));
+        const nmVal = preset && preset.name ? String(preset.name) : '';
+        if (nmVal) {
+          const input = document.getElementById('nmf_name');
+          if (input) input.value = nmVal;
+        }
+      }
+    }
+  }
+}
 function noteMarkerApplyPreset(def, preset) {
   if (!preset) return;
   Object.keys(preset).forEach((key) => {
@@ -12089,6 +12168,15 @@ async function noteMarkerShowForm(def, preset, reference, onDone) {
   }
   noteMarkerSyncAlertSchedule();
   noteMarkerApplyPreset(def, preset);
+  // 🆕 2026-12-27：locate 表单「定位类型」下拉联动显隐三栏 / 名称栏。
+  const locateKindSel = form.querySelector('#nmf_locateKind');
+  if (locateKindSel) {
+    locateKindSel.addEventListener('change', () => {
+      noteMarkerApplyLocateKind(form, def, nameChoices, null);
+      noteMarkerUpdatePreview();
+    });
+  }
+  noteMarkerApplyLocateKind(form, def, nameChoices, preset);
   // 🆕 2026-12-09：预设（选区反查的 itemsText）写进隐藏 #nmf_items 之后要重画项目清单。
   noteMarkerEnumSyncers.forEach((fn) => { try { fn(); } catch (_) { /* 清单重绘失败不影响表单取值 */ } });
   // ★ 已有属性值只显示在栏位下方当参照（⛔不写 value，否则插入时会一起落盘）。
@@ -12175,7 +12263,11 @@ function noteMarkerReadValues(def) {
     const value = el ? String(el.value == null ? '' : el.value) : '';
     return trim === false ? value : value.trim();
   };
+  const formEl = document.getElementById('noteMarkerForm');
   def.fields.forEach((f) => {
+    // 🆕 2026-12-27：隐藏的栏位不校验、不读值（locate 定位类型切换）。
+    const rowEl = formEl && formEl.querySelector('[data-nm-field="' + f.key + '"]');
+    if (rowEl && rowEl.hidden) return;
     if (f.type === 'bool') {
       const el = document.getElementById('nmf_' + f.key);
       values[f.key] = el && el.checked ? 'true' : 'false';
@@ -12707,7 +12799,4 @@ function noteMarkerOnKeydown(e) {
   };
 })();
 
-// [PERF] 临时埋点（定位完成后统一移除）
-const __stickyInitT0 = performance.now();
-Promise.resolve(init()).then(() => console.log('[PERF] sticky init END ms=' + (performance.now() - __stickyInitT0).toFixed(1) + ' domNodes=' + document.getElementsByTagName('*').length))
-  .catch((e) => console.log('[PERF] sticky init ERROR ' + e));
+init();

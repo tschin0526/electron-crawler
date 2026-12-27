@@ -1076,23 +1076,42 @@
     const s = String(token == null ? '' : token);
     const lineRaw = gpLocateParam(s, ['LINE', 'ROW']);
     const line = /^\d+$/.test(lineRaw) ? +lineRaw : 0;
+    // 🆕 2026-12-27：{locate NAME="X"} / {locate TERM="X"} → 与桌面 tl / LITE cal 同口径。
+    const nameRaw = gpLocateParam(s, ['NAME']);
+    const termRaw = gpLocateParam(s, ['TERM']);
+    const kind = nameRaw ? 'NAME' : (termRaw ? 'TERM' : '');
     // 🆕 2026-12-09：STICKY 与 SCHEDULE 通用（两种写法都认，取先出现者）。
-    return { title: gpLocateParam(s, ['STICKY', 'SCHEDULE']), date: gpLocateParam(s, ['DATE']), line: line, directive: s };
+    return {
+      kind: kind, name: kind === 'NAME' ? nameRaw : termRaw,
+      title: gpLocateParam(s, ['STICKY', 'SCHEDULE']), date: gpLocateParam(s, ['DATE']),
+      line: line, directive: s
+    };
   }
   function gpLocateChipHtml(p, D) {
     const esc = D && typeof D.esc === 'function' ? D.esc : (v) => String(v == null ? '' : v);
+    const kindRaw = String(p && p.kind || '').toUpperCase();
+    const kind = kindRaw === 'TERM' ? 'TERM' : (kindRaw === 'NAME' ? 'NAME' : '');
+    const name = String(p && p.name || '').trim();
     const title = String(p && p.title || '').trim();
     const date = String(p && p.date || '').trim();
     const line = +((p && p.line) || 0);
-    const label = (title || '(未指定名称)') + ' · ' + (date || '(未指定日期)') + ' · 第' + (line || '?') + '行';
+    const label = kind ? (name || '(未指定名称)')
+      : (title || '(未指定名称)') + ' · ' + (date || '(未指定日期)') + ' · 第' + (line || '?') + '行';
+    // ★ 2026-12-27：花括号统一复用 .gp-brace-mark，与 {list NAME}/{list TERM} 结果胶囊同款。
+    const prefixText = kind === 'TERM' ? '\u{1F4D6} { } ' : (kind === 'NAME' ? '{ } ' : '');
+    const braceHtml = kind === 'TERM'
+      ? '<span class="gp-brace-mark" title="有围栏详细说明">{ }</span> '
+      : (kind === 'NAME' ? '<span class="gp-brace-mark">{ }</span> ' : '');
     const directive = String(p && p.directive || '');
     return '<button type="button" class="gp-locate-go"' +
+      (kind ? ' data-gp-locate-kind="' + kind + '"' +
+        ' data-gp-locate-name="' + esc(name) + '"' : '') +
       ' data-gp-locate-title="' + esc(title) + '"' +
       ' data-gp-locate-date="' + esc(date) + '"' +
       ' data-gp-locate-line="' + (line || '') + '"' +
       ' data-gp-locate-directive="' + esc(directive) + '"' +
-      ' title="按手动定位逻辑定位：' + esc(label) + '">' +
-      '\u2316 定位：' + esc(label) + '</button>';
+      ' title="' + (kind ? (kind === 'TERM' ? '定位到 TERM 围栏说明：' : '定位到具名围栏：') : '按手动定位逻辑定位：') + esc(prefixText + label) + '">' +
+      '\u2316 定位：' + (kind === 'TERM' ? '\u{1F4D6} ' : '') + braceHtml + esc(label) + '</button>';
   }
   // 2026-11-18：名称类恢复兼容读取；写回仍统一输出 NAME="X"。
   function gpQuotedVal(raw) {
@@ -3323,12 +3342,11 @@
   function gpWhereuseNameHit(text, pattern) {
     const s = String(text == null ? '' : text);
     const cands = [];
-    s.replace(/\{NAME=(?:"([^"\n]*)"|'([^'\n]*)'|“([^”\n]*)”|‘([^’\n]*)’|([^{}\n]+))\}/g,
-      (m, a, b, c, d, e) => {
-        const nm = String(a || b || c || d || e || '').trim();
-        if (nm) cands.push(nm);
-        return m;
-      });
+    s.replace(/\{[ \t]*NAME[ \t]*=[ \t]*([^{}\n]*?)[ \t]*\}/g, (m, rawVal) => {
+      const nm = gpQuotedVal(rawVal);
+      if (nm) cands.push(nm);
+      return m;
+    });
     if (!cands.length) return false;
     return cands.some((c) => gpGpNamePatternHit(c, pattern));
   }
@@ -3345,8 +3363,8 @@
       if (gpWhereuseNameHit(title, q)) push({ kind: 'card' }, title.slice(0, 200), 'title', -1);
       (Array.isArray(ev.lines) ? ev.lines : []).forEach((raw, i) => {
         if (!gpWhereuseNameHit(raw, q)) return;
-        const m = raw.match(/\{NAME=(?:"([^"\n]*)"|'([^'\n]*)'|“([^”\n]*)”|‘([^’\n]*)’|([^{}\n]+))\}/);
-        const hitName = m ? String(m[1] || m[2] || m[3] || m[4] || m[5] || '').trim() : '';
+        const m = raw.match(/\{[ \t]*NAME[ \t]*=[ \t]*([^{}\n]*?)[ \t]*\}/);
+        const hitName = m ? gpQuotedVal(m[1]) : '';
         push({ kind: 'block', start: i, end: i, name: hitName, line: i, focus: 'content' },
           raw.trim().slice(0, 200), 'fence', i);
       });
@@ -3707,17 +3725,41 @@
   // 🆕 2026-11-22：正则通用化，{pmenu NAME} 与 {pmenu TERM} 共用同一条链。
   const GP_PMENU_RE_ANY = /\{pmenu\s+(?:NAME|TERM)\b[^}]*\}/i;
   const GP_PMENU_RE_ONE = /\{pmenu\s+(?:NAME|TERM)\b[^}]*\}/gi;
+  // ★ 2026-12-27：pmenu / enum 选项正文的「单层 include 展开」，与桌面 tlRenderGpBodyShallowHtml 同口径。
+  //   复用 gpExpandIncludesText 的解析，仅展开选项正文里的 {include}，⛔不递归嵌套选单。
+  function gpRenderGpBodyShallowHtml(raw, D) {
+    const src = String(raw == null ? '' : raw);
+    const index = (D && D.gpIncludeIndex) || (_gpPass && _gpPass.index) ||
+      (typeof window !== 'undefined' && window.gpGpDrawerIndex) ||
+      (typeof gpIncludeIndexFromEvents === 'function' ? gpIncludeIndexFromEvents((D && D.gpEvents) || []) : new Map());
+    const ph = new Map();
+    let seq = 0;
+    const prepared = gpExpandIncludesText(src, index, 0, new Set(),
+      (sub, nm, showLabel, directive, showDirective, kind, folded, missing, date, headWord) => {
+        const tok = '%%TLINC_' + (seq++) + '_ZZ%%';
+        ph.set(tok, { sub, nm, showLabel, directive, showDirective, kind, folded, missing, date, headWord });
+        return tok;
+      }, D);
+    const boxOf = new Map();
+    ph.forEach((v, tok) => {
+      let body = v.sub;
+      boxOf.forEach((innerHtml, innerTok) => {
+        if (body.indexOf(innerTok) >= 0) body = body.split(innerTok).join(innerHtml);
+      });
+      const saved = _gpIncludeBodyDepth;
+      _gpIncludeBodyDepth = 3;
+      let box;
+      try {
+        box = gpIncludeBoxHtml(body, v.nm, D, v.showLabel, v.directive, v.showDirective, v.kind, v.folded, index, v.missing, v.date, v.headWord);
+      } finally { _gpIncludeBodyDepth = saved; }
+      boxOf.set(tok, box);
+    });
+    let html = gpIncludeTextBodyPlainHtml(prepared, D);
+    Array.from(ph).reverse().forEach(([tok]) => { html = html.split(tok).join(boxOf.get(tok)); });
+    return html;
+  }
   function gpRenderGpBodyHtml(raw, D) {
-    const prepared = String(raw == null ? '' : raw).split('\n').map((l) => {
-      const m = String(l || '').match(TASK_LINE_RE);
-      if (!m) return l;
-      const done = m[2] !== ' ';
-      const textProcessed = D.inline(D.noteMarkers(m[3] || '')).trim();
-      return m[1] + ' <span class="ev-md-check' + (done ? ' done' : '') + '">' +
-        '<span class="ev-cb">' + (done ? '\u2713' : '') + '</span>' +
-        '<span class="ev-md-check-text">' + textProcessed + '</span></span>';
-    }).join('\n');
-    let html = D.markdown(D.nameRefs(D.termDefs(noteMarkersLines(prepared, D))));
+    let html = gpRenderGpBodyShallowHtml(raw, D);
     if (/^<p>[\s\S]*<\/p>$/.test(html) && !/<\/p>\s*<p>/.test(html) && !/<ul[\s>]/.test(html) && !/<ol[\s>]/.test(html)) {
       html = html.replace(/^<p>([\s\S]*?)<\/p>\s*$/, '$1').trim();
     }
@@ -5109,7 +5151,9 @@
   }
   function resolveColorNameLocal(input) {
     if (!input) return '';
-    const s = String(input).trim();
+    // ★ 渲染轨才可归一化：Unicode 连字符（‑ / – / − / － 等）统一成 ASCII '-'，
+    //   否则「金‑7 / 黑‑2」原样注入 --gp-bg → 非法 CSS 值 → 抽屉背景透明（写回仍保留原文）。
+    const s = String(input).trim().replace(/[\u2010-\u2015\u2212\uFE58\uFE63\uFF0D]/g, '-');
     if (!s) return '';
     const gm = s.match(/^渐变\s*\(\s*([^→)]+)\s*→\s*([^)]+)\s*\)$/);
     if (gm) {

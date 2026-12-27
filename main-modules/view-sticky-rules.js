@@ -23,18 +23,22 @@ let getMainWindow = null;
 let getStickyNoteFile = null;   // 🆕 动态获取当前 calendar 档案路径（来自 windows.js）
 let rulesWindow = null;
 
-function rulesPath() {
+function rulesPath(overrideFile) {
   // 🆕 优先跟 sticky-notes-state.json 同目录（calendar.md 的 dirname）：
   //   sticky-notes-state.json 永远跟 calendar.md 同目录 → view-sticky-rules.json 也应该这样。
-  //   calendar 路径可能还没设定（程式刚启动，用户还没开便利贴）→ fallback 到 PLUGINS_DATA_DIR。
+  //   ★ 规则前置：open-sticky-notes 之前 stickyNoteFile 尚未设定，渲染端可把已知 calendar.md 路径
+  //     透传过来（overrideFile），避免此时 fallback 到 PLUGINS_DATA_DIR 读到空规则、事后二次全档重算。
+  //   calendar 路径可能还没设定 → fallback 到 PLUGINS_DATA_DIR。
   try {
-    const calFile = (typeof getStickyNoteFile === 'function') ? getStickyNoteFile() : '';
+    const calFile = (overrideFile && typeof overrideFile === 'string' && overrideFile)
+      ? overrideFile
+      : ((typeof getStickyNoteFile === 'function') ? getStickyNoteFile() : '');
     if (calFile) return path.join(path.dirname(calFile), RULES_FILE);
   } catch (e) { /* getStickyNoteFile 抛错 → 跳过，走 fallback */ }
   return path.join(PLUGINS_DATA_DIR || APP_ROOT, RULES_FILE);
 }
-function readRulesFile() {
-  const p = rulesPath();
+function readRulesFile(overrideFile) {
+  const p = rulesPath(overrideFile);
   try {
     if (!fs.existsSync(p)) return { ok: true, canWrite: true, rules: [] };
     const text = fs.readFileSync(p, 'utf8');
@@ -105,9 +109,11 @@ function init(shared) {
   getStickyNoteFile = (shared && shared.getStickyNoteFile) || null;
 
   // 读规则（渲染端启动时拉一次；维护窗打开时也拉一次）
-  ipcMain.handle('vsr-list', async () => {
-    const r = readRulesFile();
-    return { success: true, rules: r.rules, readable: r.ok, path: rulesPath() };
+  //   arg.file 可选：open-sticky-notes 前渲染端已拿到 calendar.md 路径，提前按正确目录读规则。
+  ipcMain.handle('vsr-list', async (event, arg) => {
+    const ov = (arg && arg.file) ? String(arg.file) : '';
+    const r = readRulesFile(ov);
+    return { success: true, rules: r.rules, readable: r.ok, path: rulesPath(ov) };
   });
 
   // 存规则：整个阵列覆盖写入（维护窗是唯一写入端，规则条数少，不做合并）

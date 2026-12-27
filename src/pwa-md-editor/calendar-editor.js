@@ -1298,7 +1298,9 @@ function calShiftBrightness(baseHex, op, n) {
 }
 function calResolveColorName(input) {
   if (!input) return '';
-  const s = String(input).trim();
+  // ★ 渲染轨才可归一化：Unicode 连字符（‑ / – / − / － 等）统一成 ASCII '-'，
+  //   否则「金‑7 / 黑‑2」原样注入 --gp-bg → 非法 CSS 值 → 抽屉背景透明（写回仍保留原文）。
+  const s = String(input).trim().replace(/[\u2010-\u2015\u2212\uFE58\uFE63\uFF0D]/g, '-');
   if (!s) return '';
   const gm = s.match(/^渐变\s*\(\s*([^→)]+)\s*→\s*([^)]+)\s*\)$/);
   if (gm) {
@@ -1348,7 +1350,8 @@ function calRenderNameRefs(text, baseLine) {
   return String(text == null ? '' : text).split('\n').map(function (line, lineIdx) {
     if (/^\s*(```|~~~)/.test(line)) { inFence = !inFence; return line; }
     if (inFence) return line;
-    return line.replace(/\{NAME=([^{}\n]+)\}/g, function (m, rawVal) {
+    // ★ 与桌面 tlRenderNameRefs 同口径：{ / NAME / = / } 周边半角空白容忍；仍不误中围栏开行 '{gpX|…|NAME=…}'
+    return line.replace(/\{[ \t]*NAME[ \t]*=[ \t]*([^{}\n]*?)[ \t]*\}/g, function (m, rawVal) {
       const nm = calQuotedVal(rawVal);
       if (!nm) return m;
       // ★ 与桌面 tlRenderNameRefs 同口径：带来源行号，返回点记「被点引用那一行」而非整块围栏。
@@ -2985,8 +2988,11 @@ function calGpIncludeTextBodyHtml(raw, indexArg) {
   const prepared = calGpIncludeBodyProtectSetext(calGpIncludeBodyCheckboxLines(raw));
   // ★ 2026-12-24：1～4 层交回完整展开链；仅进入前 _d>=3（即第 5 层内容）先保护源码指令只作文本。
   if (typeof calRenderWithIncludes === 'function' && _calIncludeBodyDepth < 5) {
+    // ★ 优先复用单次文档 pass 的索引，避免 pmenu/enum 逐个选项预渲染时重复全档扫描。
     const idx = (indexArg && typeof indexArg.get === 'function')
-      ? indexArg : (typeof calCollectGpIncludeIndex === 'function' ? calCollectGpIncludeIndex() : null);
+      ? indexArg : ((_calGpPass && _calGpPass.index) ||
+        (typeof window !== 'undefined' && window.calGpDrawerIndex) ||
+        (typeof calCollectGpIncludeIndex === 'function' ? calCollectGpIncludeIndex() : null));
     const prot = (_calIncludeBodyDepth >= 3) ? calProtectSourceDirectivesInBody(prepared) : { text: prepared, payloads: [] };
     _calIncludeBodyDepth++;
     try {
@@ -3636,12 +3642,41 @@ function calExpandGpLists(text, renderInsert, baseLine) {
 // 🆕 2026-11-22：正则通用化，{pmenu NAME} 与 {pmenu TERM} 共用同一条链。
 const CAL_PMENU_RE_ANY = /\{pmenu\s+(?:NAME|TERM)\b[^}]*\}/i;
 const CAL_PMENU_RE_ONE = /\{pmenu\s+(?:NAME|TERM)\b[^}]*\}/gi;
+// ★ 2026-12-27：pmenu / enum 选项正文的「单层 include 展开」，与桌面 tl / VIEW gp 同口径。
+//   复用 calExpandGpIncludes 的解析，仅展开选项正文里的 {include}，⛔不递归嵌套选单。
+function calRenderGpBodyShallowHtml(raw) {
+  const src = String(raw == null ? '' : raw);
+  const index = (_calGpPass && _calGpPass.index) ||
+    (typeof window !== 'undefined' && window.calGpDrawerIndex) ||
+    (typeof calCollectGpIncludeIndex === 'function' ? calCollectGpIncludeIndex() : new Map());
+  const ph = new Map();
+  let seq = 0;
+  const prepared = calExpandGpIncludes(src, index,
+    (sub, nm, showLabel, directive, showDirective, folded, missing, kind, date, headWord) => {
+      const tok = '%%TLINC_' + (seq++) + '_ZZ%%';
+      ph.set(tok, { sub, nm, showLabel, directive, showDirective, folded, missing, kind, date, headWord });
+      return tok;
+    });
+  const boxOf = new Map();
+  ph.forEach((v, tok) => {
+    let body = v.sub;
+    boxOf.forEach((innerHtml, innerTok) => {
+      if (body.indexOf(innerTok) >= 0) body = body.split(innerTok).join(innerHtml);
+    });
+    const saved = _calIncludeBodyDepth;
+    _calIncludeBodyDepth = 3;
+    let box;
+    try {
+      box = calGpIncludeBoxHtml(body, v.nm, v.showLabel, v.directive, v.showDirective, v.folded, index, v.missing, v.kind, v.date, v.headWord);
+    } finally { _calIncludeBodyDepth = saved; }
+    boxOf.set(tok, box);
+  });
+  let html = calGpIncludeTextBodyPlainHtml(prepared);
+  Array.from(ph).reverse().forEach(([tok]) => { html = html.split(tok).join(boxOf.get(tok)); });
+  return html;
+}
 function calRenderGpBodyHtml(raw) {
-  const CHK_RE = /^\s*[-*+]\s+\[[ xX]\]\s?/;
-  const prepared = String(raw == null ? '' : raw).split('\n').map((l) =>
-    (CHK_RE.test(l) && typeof calNoteCheckLineHtml === 'function')
-      ? calNoteCheckLineHtml(l, null, 0, false, {}) : calRenderNoteMarkers(l)).join('\n');
-  let html = renderMarkdown(calRenderNameRefs(calRenderTermDefs(calRenderNoteMarkersLines(prepared))));
+  let html = calRenderGpBodyShallowHtml(raw);
   if (/^<p>[\s\S]*<\/p>$/.test(html) && !/<\/p>\s*<p>/.test(html) && !/<ul[\s>]/.test(html) && !/<ol[\s>]/.test(html)) {
     html = html.replace(/^<p>([\s\S]*?)<\/p>\s*$/, '$1').trim();
   }
@@ -4930,8 +4965,16 @@ function calParseLocateToken(token) {
   const s = String(token == null ? '' : token);
   const lineRaw = calLocateParam(s, ['LINE', 'ROW']);
   const line = /^\d+$/.test(lineRaw) ? +lineRaw : 0;
+  // 🆕 2026-12-27：{locate NAME="X"} / {locate TERM="X"} → 与桌面 tl / VIEW gp 同口径。
+  const nameRaw = calLocateParam(s, ['NAME']);
+  const termRaw = calLocateParam(s, ['TERM']);
+  const kind = nameRaw ? 'NAME' : (termRaw ? 'TERM' : '');
   // 🆕 2026-12-09：STICKY 与 SCHEDULE 通用（两种写法都认，取先出现者）。
-  return { title: calLocateParam(s, ['STICKY', 'SCHEDULE']), date: calLocateParam(s, ['DATE']), line: line, directive: s };
+  return {
+    kind: kind, name: kind === 'NAME' ? nameRaw : termRaw,
+    title: calLocateParam(s, ['STICKY', 'SCHEDULE']), date: calLocateParam(s, ['DATE']),
+    line: line, directive: s
+  };
 }
 function calExpandGpLocates(text, renderInsert, baseLine) {
   const src = String(text == null ? '' : text);
@@ -4945,22 +4988,35 @@ function calExpandGpLocates(text, renderInsert, baseLine) {
   });
 }
 function calGpLocateChipHtml(p) {
+  // ★ LITE 全局 escapeHtml 未转义双引号；此处属性统一补 &quot;，与桌面 tlEscapeHtml 同口径。
+  const escAttr = (v) => escapeHtml(v).replace(/"/g, '&quot;');
+  const kindRaw = String(p && p.kind || '').toUpperCase();
+  const kind = kindRaw === 'TERM' ? 'TERM' : (kindRaw === 'NAME' ? 'NAME' : '');
+  const name = String(p && p.name || '').trim();
   const title = String(p && p.title || '').trim();
   const date = String(p && p.date || '').trim();
   const line = +((p && p.line) || 0);
-  const label = (title || '(未指定名称)') + ' · ' + (date || '(未指定日期)') + ' · 第' + (line || '?') + '行';
+  const label = kind ? (name || '(未指定名称)')
+    : (title || '(未指定名称)') + ' · ' + (date || '(未指定日期)') + ' · 第' + (line || '?') + '行';
+  // ★ 2026-12-27：花括号统一复用 .gp-brace-mark，与 {list NAME}/{list TERM} 结果胶囊同款。
+  const prefixText = kind === 'TERM' ? '\u{1F4D6} { } ' : (kind === 'NAME' ? '{ } ' : '');
+  const braceHtml = kind === 'TERM'
+    ? '<span class="gp-brace-mark" title="有围栏详细说明">{ }</span> '
+    : (kind === 'NAME' ? '<span class="gp-brace-mark">{ }</span> ' : '');
   const directive = String(p && p.directive || '');
   const srcLine = Number(p && p.srcLine);
   return '<button type="button" class="gp-locate-go"' +
-    ' data-gp-locate-title="' + escapeHtml(title) + '"' +
-    ' data-gp-locate-date="' + escapeHtml(date) + '"' +
+    (kind ? ' data-gp-locate-kind="' + kind + '"' +
+      ' data-gp-locate-name="' + escAttr(name) + '"' : '') +
+    ' data-gp-locate-title="' + escAttr(title) + '"' +
+    ' data-gp-locate-date="' + escAttr(date) + '"' +
     ' data-gp-locate-line="' + (line || '') + '"' +
     // ★ srcLine 是「指令所在行」(0-based，与 .gp-name-ref / calReturnLineOf 同口径)，
     //   和 data-gp-locate-line「跳转目标行(1-based)」完全不同，别混用。取用时统一 +1 转 1-based。
     ' data-gp-src-line="' + (Number.isFinite(srcLine) && srcLine >= 0 ? srcLine : '') + '"' +
-    ' data-gp-locate-directive="' + escapeHtml(directive) + '"' +
-    ' title="按手动定位逻辑定位：' + escapeHtml(label) + '">' +
-    '\u2316 定位：' + escapeHtml(label) + '</button>';
+    ' data-gp-locate-directive="' + escAttr(directive) + '"' +
+    ' title="' + (kind ? (kind === 'TERM' ? '定位到 TERM 围栏说明：' : '定位到具名围栏：') : '按手动定位逻辑定位：') + escAttr(prefixText + label) + '">' +
+    '\u2316 定位：' + (kind === 'TERM' ? '\u{1F4D6} ' : '') + braceHtml + escAttr(label) + '</button>';
 }
 let _calWhereuseBoxSeq = 0;   // 同一页多个 whereuse 框 → payload 序号必须全局唯一
 // ★ TERM 可能被贴进渲染后的术语胶囊 HTML → 还原纯词条名（与桌面/VIEW 同口径）。
@@ -5468,12 +5524,11 @@ function calParseWhereuseNameToken(token) {
 function calWhereuseNameHit(text, pattern) {
   const s = String(text == null ? '' : text);
   const cands = [];
-  s.replace(/\{NAME=(?:"([^"\n]*)"|'([^'\n]*)'|“([^”\n]*)”|‘([^’\n]*)’|([^{}\n]+))\}/g,
-    (m, a, b, c, d, e) => {
-      const nm = String(a || b || c || d || e || '').trim();
-      if (nm) cands.push(nm);
-      return m;
-    });
+  s.replace(/\{[ \t]*NAME[ \t]*=[ \t]*([^{}\n]*?)[ \t]*\}/g, (m, rawVal) => {
+    const nm = calQuotedVal(rawVal);
+    if (nm) cands.push(nm);
+    return m;
+  });
   if (!cands.length) return false;
   return cands.some((c) => calGpNamePatternHit(c, pattern));
 }
@@ -5490,8 +5545,8 @@ function calWhereuseNameSearchCorpus(corpus, namePattern) {
     if (calWhereuseNameHit(title, q)) push({ kind: 'card' }, title.slice(0, 200), 'title', -1);
     (Array.isArray(ev.lines) ? ev.lines : []).forEach((raw, i) => {
       if (!calWhereuseNameHit(raw, q)) return;
-      const m = raw.match(/\{NAME=(?:"([^"\n]*)"|'([^'\n]*)'|“([^”\n]*)”|‘([^’\n]*)’|([^{}\n]+))\}/);
-      const hitName = m ? String(m[1] || m[2] || m[3] || m[4] || m[5] || '').trim() : '';
+      const m = raw.match(/\{[ \t]*NAME[ \t]*=[ \t]*([^{}\n]*?)[ \t]*\}/);
+      const hitName = m ? calQuotedVal(m[1]) : '';
       push({ kind: 'block', start: i, end: i, name: hitName, line: i, focus: 'content' },
         raw.trim().slice(0, 200), 'fence', i);
     });
@@ -10502,6 +10557,17 @@ if (typeof window !== 'undefined' && !window.__calLocateBound) {
     if (!go) return;
     e.preventDefault();
     e.stopPropagation();
+    // 🆕 2026-12-27：{locate NAME/TERM} → 与 list NAME/TERM 胶囊同链就地定位围栏。
+    const locateKind = String(go.getAttribute('data-gp-locate-kind') || '').toUpperCase();
+    if (locateKind === 'NAME' || locateKind === 'TERM') {
+      const name = String(go.getAttribute('data-gp-locate-name') || '').trim();
+      if (name) {
+        const isTerm = locateKind === 'TERM';
+        calRecordGpJumpHistory(name, isTerm);
+        calReturnJumpWith(go, isTerm ? 'term' : 'name', () => calGpNavToFence(name, locateKind));
+      }
+      return;
+    }
     const fields = {
       title: String(go.getAttribute('data-gp-locate-title') || '').trim(),
       date: String(go.getAttribute('data-gp-locate-date') || '').trim(),

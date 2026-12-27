@@ -95,6 +95,18 @@
     termReference,
     locateCandidates,
     showLocatePicks,
+    // 🆕 2026-12-27：locate TERM 候选——只列「围栏设定中有 TERM」的术语（与桌面 tlCollectGpTermFences 同口径）。
+    fencedTermChoices: () => {
+      const out = [];
+      (state.calEvents || []).forEach((event) => {
+        const scan = calGpFenceScan(String(event.notes || '').split(/\r?\n/));
+        scan.ranges.forEach((range) => {
+          const v = String(range.termName || range.term || '').trim();
+          if (v && out.indexOf(v) < 0) out.push(v);
+        });
+      });
+      return out.sort((a, b) => a.localeCompare(b, 'zh'));
+    },
     gpNameChoices: () => {
       const choices = { NAME: [], TERM: [] };
       (state.calEvents || []).forEach((event) => {

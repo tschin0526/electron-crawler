@@ -1041,7 +1041,21 @@
 // v452（2026-12-26）：性能修复——window.resize 时 screen.width 未变不再写 :root，倍率直接解析成 px，
 //       避免启动/拖窗期间全文档表格反复重排（实测 40 表 ~65ms/次）；桌面+LITE 同口径。
 //       APP_VERSION/manifest 1.10.263→1.10.264。
-const CACHE_NAME = 'md-editor-lite-v452';
+// v453（2026-12-27）：{locate NAME="X"} / {locate TERM="X"} 四端同口径——沿用 .gp-locate-go
+//       新增 data-gp-locate-kind/name，点击走 list NAME/TERM 胶囊同款围栏定位链；
+//       calendar-editor.js 与 /vsr.js 改动，bump 让手机重拉；APP_VERSION/manifest 1.10.264→1.10.265。
+// v454（2026-12-27）：三下 Shift 快捷插字支持 {locate NAME/TERM} 自动感知与定位类型下拉
+//       （STICKY/SCHEDULE/NAME/TERM）；calendar-editor.js / marker-quick-insert-lite.js /
+//       /marker-quick-insert-main.js 改动，bump 让手机重拉；APP_VERSION/manifest 1.10.265→1.10.266。
+// v455（2026-12-27）：{locate NAME/TERM} 定位按钮补 .gp-brace-mark 花括号（与 list NAME/TERM 胶囊同款）；
+//       calendar-editor.js 与 /vsr.js 改动，bump 让手机重拉；APP_VERSION/manifest 1.10.266→1.10.267。
+// v456（2026-12-27）：{pmenu}/{enum} 选单正文改走完整 include 展开链，修复 TERM 围栏 MD 表格中
+//       嵌套 {include} 不渲染／列错位；calendar-editor.js 与 /vsr.js 改动，bump 让手机重拉；
+//       APP_VERSION/manifest 1.10.267→1.10.268。
+// v457（2026-12-27）：修复 v456 引发的启动性能回归——{pmenu}/{enum} 选项正文改「单层 include 展开」，
+//       只展开选项正文（含 MD 表格单元格）里的 {include}，禁嵌套 pmenu/enum 递归；
+//       calendar-editor.js 与 /vsr.js 改动，bump 让手机重拉；APP_VERSION/manifest 1.10.268→1.10.269。
+const CACHE_NAME = 'md-editor-lite-v457';
 const ASSETS = [
   './',
   './index.html',
@@ -1051,12 +1065,12 @@ const ASSETS = [
   './app.js',
   './md-renderer.js?v=lite-table-perf-20261226',
   './md-table-grid.js',
-  './calendar-editor.js?v=lite-result-fold-btn-20261226',
-  '/vsr.js?v=lite-macro-20261220',
-  './marker-quick-insert-lite.js',
+  './calendar-editor.js?v=lite-pmenu-shallow-20261227',
+  '/vsr.js?v=lite-pmenu-shallow-20261227',
+  './marker-quick-insert-lite.js?v=lite-locate-quick-20261227',
   './sticky-settings.js',
   './sticky-notes.js',
-  '/marker-quick-insert-main.js?v=macro-caption-20261220',
+  '/marker-quick-insert-main.js?v=lite-locate-quick-20261227',
   './manifest.json',
   './icon.svg',
   './icon-180.png',
