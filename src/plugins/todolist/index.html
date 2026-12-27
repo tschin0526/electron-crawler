@@ -8369,19 +8369,37 @@
     }
     // ★ 2026-12-23：--sticky 启动时主窗 show:false，tlRenderEventsContent 短路跳过整档 DOM 渲染；
     //   主窗真正显示后主进程广播 main-window-shown，这里补一次完整日历渲染（仅一次）。
-    function tlOnMainWindowShown() {
+    function tlOnMainWindowShown(payload) {
       if (!window.__todoOpenSticky || window.__todoMainShown) return;
       window.__todoMainShown = true;
-      try { if (typeof tlRenderEventsContent === 'function') tlRenderEventsContent(); }
-      catch (e) { console.warn('[TodoList] 主窗显示后补渲染失败:', e); }
-      window.__tlJustShownRendered = Date.now(); // 紧接的滚动定位若目标同日，可省掉一次整档重渲染
+      // ★ 便利贴「滚动」请求正在就绪门排队：先占住定位关键路径，等 tlScrollToEventByUid 落地再释放
+      if (payload && payload.scrollPending) window.__tlScrollLocateUntil = Date.now() + 30000;
+      // ★ 2026-12-28：init() 尚未读完档案时，便利贴「滚动」请求可能正排队等 sticky-calendar-ready；
+      //   此刻先不做整档补渲染，交给紧接的 tlScrollToEventByUid 按目标日期只渲一次。
+      //   若始终没有滚动请求，init() 末尾会补渲（__tlMainShownPendingRender）。
+      if (window.__tlStickyCalendarReady) {
+        try { if (typeof tlRenderEventsContent === 'function') tlRenderEventsContent(); }
+        catch (e) { console.warn('[TodoList] 主窗显示后补渲染失败:', e); }
+        window.__tlMainShownRenderedAt = Date.now(); // 真正渲染过才记时间，供滚动定位短路复用
+      } else {
+        window.__tlMainShownPendingRender = true;
+      }
       // ★ 2026-12-27：主窗画面已就位，此刻才触发延后的自订 VIEW 投影贴计算（~8.2s），
       //   避免它阻塞主窗显示与便利贴首屏；配合拆缓存，13 张正式贴不重复渲染。
+      //   ★ 2026-12-28：真正执行还要过「定位关键路径 + 空闲门」（见 tlFireDeferredCustomViewRules）。
       try { if (typeof tlFireDeferredCustomViewRules === 'function') tlFireDeferredCustomViewRules(); }
       catch (e) { console.warn('[TodoList] 延后套用自订 VIEW 规则失败:', e); }
     }
     if (window.electronAPI && typeof window.electronAPI.onMainWindowShown === 'function') {
       window.electronAPI.onMainWindowShown(function () { tlOnMainWindowShown(); });
+    }
+    // 🆕 init 末尾兜底：没有「滚动」请求接管补渲染时，补一次完整日历渲染（仅一次）
+    function tlMainWindowShownFallback() {
+      if (!window.__tlMainShownPendingRender || window.__tlScrollHandled) return;
+      window.__tlMainShownPendingRender = false;
+      try { if (typeof tlRenderEventsContent === 'function') tlRenderEventsContent(); }
+      catch (e) { console.warn('[TodoList] 主窗显示后补渲染失败:', e); }
+      window.__tlMainShownRenderedAt = Date.now();
     }
     // 🆕 便利贴菜单「滚动」：唤起主程式后滚动定位到该行程（不打开编辑框）
     //    两件事：① 用便利贴 key 解析出 uid；② 交给 calendar-editor.js::tlScrollToEventByUid 统一定位。
@@ -8425,6 +8443,8 @@
         }
       }
       if (!uid) { if (typeof showToast === 'function') showToast('找不到该行程', 'danger'); return; }
+      window.__tlScrollHandled = true;
+      window.__tlMainShownPendingRender = false;   // 滚动链已接管补渲染，取消 init 末尾兜底
       // 🆕 带上便利贴当前第一行的行号锚点 → 滚到同一行，而不是整张事件卡中间
       // 🆕 手动定位点设定：payload.line 带 gpManualPrevLines（与主窗同口径向前回退），
       //    payload.text＝该行纯文字，正文行没有 data-line 锚点时按内容兜底定位
@@ -16777,9 +16797,12 @@
       //    rr.ok 并同步过按钮状态；再查一次会让主进程并发触发第二次 refresh（两次 2s 超时
       //    → 两次 sticky-note-sync → 便利贴窗页次重复弹出）。此处与 tlOpenStickyNotes 同口径。
       tlUpdateStickyBadge();
+      window.__tlStickyCalendarReady = true;
       if (window.electronAPI && window.electronAPI.invoke) {
         await window.electronAPI.invoke('sticky-calendar-ready');
       }
+      // 🆕 兜底：若没有「滚动」请求接管补渲染（tlOnMainWindowShown 因 init 未完跳过），仍补一次完整日历渲染
+      setTimeout(() => { if (typeof tlMainWindowShownFallback === 'function') tlMainWindowShownFallback(); }, 120);
     }
 
     // 🆕 监听 #mdPreview 内容变化，自动补填其中的文件嵌入占位。

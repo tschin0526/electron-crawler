@@ -1912,6 +1912,7 @@
     function tlBlinkFound(el) {
       if (!el) return;
       tlLocateBeaconDismissed = false;   // 新一轮定位：允许显示
+      window.__tlBeaconSettledAt = 0;    // 新一轮定位：信标尚未落定，规则延后门挡住重算
       tlBindLocateBeaconDismiss();
       tlMarkLocateFlashing(el, 5200);   // 仍记锚点，供重建后重画信标
       // ★ 2026-12-21：与便利贴 flashOnce（7914）同口径——每次绘制都「重查目标」，
@@ -1932,14 +1933,47 @@
         }
         tlShowLocateBeaconAt(fresh);
       };
-      // ★ 双 rAF + 260/700/1200ms 多次补画：对齐便利贴双 rAF + 240ms 补闪，
-      //   1200ms 覆盖 smooth scroll 长距离尚未落位的情形，减少固定定时器撞重建的概率。
-      if (typeof requestAnimationFrame === 'function') {
-        requestAnimationFrame(() => requestAnimationFrame(drawBeacon));
-      }
-      setTimeout(drawBeacon, 260);
-      setTimeout(drawBeacon, 700);
-      setTimeout(drawBeacon, 1200);
+      // ★ 2026-12-28：等定位滚动落定后再画信标。
+      //   旧版双 rAF 就画，tlScrollLocateTarget 的 behavior:'smooth' 尚未走完 →
+      //   fixed 金框按目标旧 rect 框在错误位置，要靠后面的 700/1200ms 补画纠偏；
+      //   若此刻自订 VIEW 规则计算同步阻塞 ~8s，纠偏被冻住 → 用户看到「先后两次信标、隔约 7s」。
+      //   现在监听滚动容器的 scroll/scrollend，静默 120ms 视为落定，才画第一帧；
+      //   落定后再补 260/700ms 兜 DOM 重建，并记 __tlBeaconSettledAt 供规则延后门使用。
+      const scrollers = [];
+      const pushScroller = (s) => {
+        if (s && typeof s.addEventListener === 'function' && scrollers.indexOf(s) < 0) scrollers.push(s);
+      };
+      if (typeof tlActiveDetailList === 'function') pushScroller(tlActiveDetailList());
+      pushScroller(document.querySelector('#tlEvYearWrap .ev-month-scroll, #tlEvMonthWrap .ev-month-scroll'));
+      let settled = false;
+      let quietTimer = null;
+      const armQuiet = () => {
+        if (settled) return;
+        if (quietTimer) clearTimeout(quietTimer);
+        quietTimer = setTimeout(settle, 120);
+      };
+      const onScroll = armQuiet;
+      const settle = () => {
+        if (settled) return;
+        settled = true;
+        if (quietTimer) { clearTimeout(quietTimer); quietTimer = null; }
+        scrollers.forEach((s) => {
+          s.removeEventListener('scroll', onScroll);
+          s.removeEventListener('scrollend', settle);
+        });
+        drawBeacon();
+        window.__tlBeaconSettledAt = Date.now();
+        setTimeout(drawBeacon, 260);
+        setTimeout(drawBeacon, 700);
+      };
+      scrollers.forEach((s) => {
+        s.addEventListener('scroll', onScroll, { passive: true });
+        if ('onscrollend' in s) s.addEventListener('scrollend', settle, { once: true });
+      });
+      // 双 rAF 后先起静默计时（⛔不立即画）：避免 smooth scroll 首帧尚未发 scroll 事件就画错位置
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => requestAnimationFrame(armQuiet));
+      else armQuiet();
+      setTimeout(settle, 1200);   // 上限兜底：无滚动事件或 scrollend 未触发时也要画出来
     }
     // 🆕 重写：分 pending / done 两个 tab，两个都支持定位+闪烁
     function tlRenderAlarmPreview() {
@@ -2678,14 +2712,32 @@
     function tlFireDeferredCustomViewRules() {
       if (!tlDeferredRulesArmed || tlDeferredRulesFired) return;
       tlDeferredRulesFired = true;
-      setTimeout(() => {
-        if (!tlPendingCustomViewRules) return;
-        const rules = tlPendingCustomViewRules;
-        tlPendingCustomViewRules = null;
-        tlDeferredRulesArmed = false;
-        try { tlApplyCustomViewRulesNow(rules); }
-        catch (e) { console.error('[tlLoadCustomViewRules] deferred apply error:', e); }
-      }, 300);
+      const armAt = Date.now();
+      // ★ 2026-12-28：① 定位关键路径（__tlScrollLocateUntil）；② 信标落定后 260/700ms 补画窗口
+      //   （__tlBeaconSettledAt + 1000ms）都不跑 ~8.2s 的规则计算，否则信标纠偏被冻住；
+      //   超 30s 兜底不再等，避免投影贴永久缺席。
+      const guarded = () => (Date.now() - armAt < 30000) &&
+        (Date.now() < (window.__tlScrollLocateUntil || 0) ||
+         !window.__tlBeaconSettledAt ||
+         Date.now() < (window.__tlBeaconSettledAt + 1000));
+      const run = () => {
+        if (!tlDeferredRulesArmed || !tlPendingCustomViewRules) return;
+        if (guarded()) { setTimeout(run, 150); return; }
+        const idle = (cb) => (typeof requestIdleCallback === 'function')
+          ? requestIdleCallback(cb, { timeout: 3000 })
+          : setTimeout(cb, 200);
+        idle(() => {
+          if (!tlDeferredRulesArmed || !tlPendingCustomViewRules) return;
+          // ★ 空闲回调可能在排队后、定位开始前才触发 → 再核一次保护门，避免抢跑
+          if (guarded()) { setTimeout(run, 150); return; }
+          const rules = tlPendingCustomViewRules;
+          tlPendingCustomViewRules = null;
+          tlDeferredRulesArmed = false;
+          try { tlApplyCustomViewRulesNow(rules); }
+          catch (e) { console.error('[tlLoadCustomViewRules] deferred apply error:', e); }
+        });
+      };
+      setTimeout(run, 300);
     }
     function tlQueueDeferredCustomViewRules(rules) {
       tlPendingCustomViewRules = rules;
@@ -11621,10 +11673,17 @@
       if (tlCalMode === 'month') tlMonthAutoScrollPending = true;
       if (tlCalMode === 'list') tlListScrollAnchorPending = true;
       else tlDetailListScrollPending = true;
-      // ★ 主窗刚因 main-window-shown 完整渲染过、且目标日期与当时选中日相同 → 省掉一次 2.6s 整档重渲染
-      const justShown = (typeof window !== 'undefined' && window.__tlJustShownRendered && (Date.now() - window.__tlJustShownRendered) < 1500);
+      // ★ 2026-12-28：定位关键路径保护——期间延后的自订 VIEW 规则计算（~8.2s）必须让路
+      window.__tlScrollLocateUntil = Date.now() + 600;
+      // ★ 主窗刚因 main-window-shown 真正完整渲染过、且目标日期与当时选中日相同 → 省掉一次整档重渲染
+      const justShown = (typeof window !== 'undefined' && window.__tlMainShownRenderedAt && (Date.now() - window.__tlMainShownRenderedAt) < 1500);
       if (!(justShown && prevSelected === date)) tlRenderEventsContent();
-      setTimeout(function () {
+      let locateDone = false;
+      const finishLocate = () => { locateDone = true; window.__tlScrollLocateUntil = Date.now() + 150; };
+      let tries = 0;
+      const tryLocate = () => {
+        if (locateDone) return;
+        tries += 1;
         const activeList = typeof tlActiveDetailList === 'function' ? tlActiveDetailList() : null;
         const eventCards = activeList && typeof activeList.querySelectorAll === 'function'
           ? Array.prototype.slice.call(activeList.querySelectorAll('.ev-item[data-uid]')) : [];
@@ -11662,8 +11721,10 @@
               anchor.classList.add('tl-jump-flash');
               setTimeout(function () { anchor.classList.remove('tl-jump-flash'); }, 5200);
             }
+            finishLocate();
             return;
           }
+          finishLocate();
           if (typeof manualLineText === 'string') {
             showToast('找不到该行的段落，请检查行号', 'danger');
             return;
@@ -11672,9 +11733,12 @@
           return;
         }
         if (typeof manualLineText === 'string') {
+          finishLocate();
           showToast('当前列表中找不到该行的段落，请检查事件内容或行号', 'danger');
           return;
         }
+        if (tries < 12) { requestAnimationFrame(tryLocate); return; }   // DOM 尚未定稿 → 下一帧再试（上限 12 帧）
+        finishLocate();
         const cell = document.querySelector('#tlEvYearGrid .ev-year-day[data-date="' + date + '"], #tlEvMonthGrid .ev-cell[data-date="' + date + '"]');
         if (cell && cell.offsetParent) {
           cell.classList.remove('tl-jump-flash');
@@ -11682,7 +11746,11 @@
           cell.classList.add('tl-jump-flash');
           setTimeout(function () { cell.classList.remove('tl-jump-flash'); }, 5200);
         }
-      }, 400);
+      };
+      // ★ 2026-12-28：同步 tlRenderEventsContent 后 DOM 已就位，双帧 rAF（~32ms）命中即定位；
+      //   原固定 400ms 等待改为慢速布局兜底，不再每次白等。
+      requestAnimationFrame(tryLocate);
+      setTimeout(() => { if (!locateDone && tries < 12) tryLocate(); }, 400);
       return true;
     }
     // ★ 手动点 focus:'content'：按「清单显示的那句文字」在同一事件内找回那一行正文

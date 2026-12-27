@@ -290,7 +290,9 @@ function showMainWindow(options) {
   // ★ 2026-12-23：--sticky 启动的隐藏主窗在 tlRenderEventsContent 里短路了整档 DOM 渲染；
   //   真正显示时通知 renderer 补一次完整渲染（只补一次，幂等）。
   if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
-    mainWindow.webContents.send('main-window-shown');
+    // ★ 2026-12-28：便利贴「滚动」唤起时，通知 renderer 有定位请求排队，
+    //   在定位落地前不要跑 ~8.2s 的自订 VIEW 规则计算（init 耗时再长也不抢跑）
+    mainWindow.webContents.send('main-window-shown', { scrollPending: !!(options && options.scrollPending) });
   }
   return mainWindow;
 }
@@ -2534,7 +2536,7 @@ ipcMain.handle('wake-main-from-note', (e, arg) => {
   }
   // 🆕 新建主窗时必须指定这张便利贴自己的 calendar.md，否则新窗用「上次停留的档案」→
   //   sync 把便利贴清单换成别份（2/13 → 396/505）→ 画面被翻到 VIEW 贴。
-  const win = showMainWindow({ calFile: stickyNoteFile });
+  const win = showMainWindow({ calFile: stickyNoteFile, scrollPending: act === 'scroll' });
   // 🆕 action='glossary'：便利贴右键 TERM 胶囊 →「显示子／父节点／详细说明」→ 主窗开 📖 术语表
   //   mode='detail' 透传给渲染层：只显示该术语＋围栏 TERM=NAME 的详细说明，不做父阶过滤。
   const channel = act === 'scroll' ? 'scroll-sticky-event'
