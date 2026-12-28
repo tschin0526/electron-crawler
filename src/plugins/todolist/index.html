@@ -8945,7 +8945,7 @@
         const includeSrc = String((payload && payload.src) || (ev && ev.src) || '').trim();
         if (includeSrc && (!ev || ev.ro)) {
           if (typeof tlSaveIncludedEventNotes !== 'function') throw new Error('包含文件回写功能不可用');
-          const r = await tlSaveIncludedEventNotes(payload.key, (payload.notes != null) ? String(payload.notes) : '', includeSrc);
+          const r = await tlSaveIncludedEventNotes(payload.key, (payload.notes != null) ? String(payload.notes) : '', includeSrc, payload.idx);
           if (!r || !r.ok) throw new Error((r && r.error) || ('写入 ' + includeSrc + ' 失败'));
           if (typeof showToast === 'function') showToast('便利贴内容已保存到 ' + (r.file || includeSrc), 'success');
           await reply({ success: true, file: r.file || includeSrc });
@@ -8968,7 +8968,8 @@
         //       发 refresh 的 1799 行只在 split 分支）→ 便利贴画面停在旧内容。
         //       不带 force 时集合没变会走 2817 的 refs.forEach → 发 sticky-note-refresh → 画面刷新。
         //       集合真变了（新增/删除便利贴）仍由 2810 第二条件 setSig!==prevSig 兜住整份 sync，不漏建窗。
-        if (typeof tlPushStickyRefreshes === 'function') tlPushStickyRefreshes();
+        // 快推单贴与全量 refs 一并延后合并到空闲，不占回包关键路径
+        tlSchedulePushStickyRefreshes(false, ev, payload.idx);
         if (typeof showToast === 'function') showToast('便利贴内容已保存到 Calendar', 'success');
         await reply({ success: true });
         // 🆕 回包后只置脏标记（不重绘、不阻塞）；用户下次碰主窗时补绘一次，主窗不在行程视图则跳过。

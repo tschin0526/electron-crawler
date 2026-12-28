@@ -8,7 +8,6 @@ console.log('[便利贴] 已加载 — BUILD dotseq-v305-20261201（项次与只
 
 const fs = require('fs');
 const { ipcRenderer } = require('electron');
-
 // 背景色候选（含纯黑 #000000 与纯白 #FFFFFF；共 30 色，网格 6 列 = 5 行）
 const PALETTE = [
   '#FFFFFF', '#000000', '#FF3B30', '#FF9500', '#FFCC00', '#34C759',
@@ -1466,7 +1465,8 @@ function setupControls() {
       const all = {};
       Array.prototype.forEach.call(document.querySelectorAll('[data-gp-whereuse-hits]'), (el) => {
         try {
-          const o = JSON.parse(el.getAttribute('data-gp-whereuse-hits') || '{}');
+          let o = JSON.parse(el.getAttribute('data-gp-whereuse-hits') || '{}');
+          if (typeof gpWhereuseRehydrateLines === 'function') o = gpWhereuseRehydrateLines(o);
           // ★ payload 自 2026-11-24 起是 {hits:{boxNo:[...]}, corpus:[...]}；必须取 o.hits，
           //   不能把顶层键当 boxNo（否则 all[数字] 永远 undefined → 「找不到该位置的定位信息」）。兼容旧纯 map。
           const h = (o && o.hits) ? o.hits : o;

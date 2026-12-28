@@ -407,7 +407,9 @@
       const snapshot = { targetKey, source, includeRevision: tlAlarmIncludeRevision };
       const matchesSnapshot = (candidate) => candidate && candidate.targetKey === targetKey &&
         candidate.source === source && candidate.includeRevision === tlAlarmIncludeRevision;
-      if (matchesSnapshot(tlAlarmSyncSnapshot)) return;
+      if (matchesSnapshot(tlAlarmSyncSnapshot)) {
+        return;
+      }
       if (tlAlarmSyncPending && matchesSnapshot(tlAlarmSyncPending.snapshot)) {
         await tlAlarmSyncPending.promise;
         return;
@@ -812,7 +814,7 @@
     }
     // 便利贴「编辑回写」：把 notes 写入该行程的来源 include 文件（不碰 calendar.md）
     //   定位顺序：key 里的区块序号（ro-<文件序号>-<区块序号>-evp<N>）→ 标题+日期唯一匹配
-    async function tlSaveIncludedEventNotes(key, notes, srcName) {
+    async function tlSaveIncludedEventNotes(key, notes, srcName, idx) {
       const target = (tlCalEvents || []).find((e) => e.uid === key);
       const name = String(srcName || (target && target.src) || '').trim();
       if (!name) return { ok: false, error: '找不到该行程的来源文件' };
@@ -871,8 +873,13 @@
       if (mem) mem.notes = String(notes == null ? '' : notes);
       tlAlarmIncludeRevision++;
       await tlSyncAlarms();
-      if (typeof tlRenderEventsContent === 'function') tlRenderEventsContent();
-      if (typeof tlPushStickyRefreshes === 'function') tlPushStickyRefreshes();
+      // 与主档 tlOnStickyEdit 同口径：回包前不重建整张事件视图（实测 ~3.3s），由 2.5s debounce 补绘统一收口
+      if (typeof tlScheduleStickyRerender === 'function') tlScheduleStickyRerender();
+      else if (typeof tlRenderEventsContent === 'function') tlRenderEventsContent();
+      // 快推单贴与全量 refs（含自订 VIEW 投影贴重算）一并延后到空闲并合并连续编辑
+      const editedEv = mem || events[index];
+      if (editedEv) editedEv.notes = String(notes == null ? '' : notes);
+      tlSchedulePushStickyRefreshes(false, editedEv, idx);
       return { ok: true, file: name };
     }
 
@@ -2815,6 +2822,63 @@
       }
       return s;
     }
+    // 单张便利贴 ref 构造：全量 tlStickyNoteRefs 与保存后的「快推单贴」共用同一口径
+    function tlBuildStickyRef(ev, idx, isTemp) {
+      const key = ev.uid || ((ev.title || '') + '|' + (ev.date || ''));
+      const html = (typeof tlRenderNotes === 'function') ? tlRenderNotes(ev.notes, ev.uid || key, true, ev) : '';
+      const titleHtml = (typeof tlRenderInlineMarkdown === 'function') ? tlRenderInlineMarkdown(ev.title || '') : '';
+      const titleNode = document.createElement('div');
+      titleNode.innerHTML = titleHtml;
+      const title = (titleNode.textContent || titleNode.innerText || ev.title || '').replace(/\s+/g, ' ').trim();
+      const ref = {
+        key: key, idx: idx || 0, html: html, titleHtml: titleHtml, title: title,
+        date: ev.date || '', endDate: ev.endDate || '',
+        color: ev.color || '', done: !!ev.done, tags: Array.isArray(ev.tags) ? ev.tags : [],
+        notes: ev.notes || '',
+        spanDisplay: ev.spanDisplay || '',
+        src: ev.ro ? String(ev.src || '') : ''
+      };
+      if (isTemp) ref.temp = true;
+      return ref;
+    }
+    // 保存回包前只刷新被编辑的这一张（~几 ms），不触发 8–12s 的 VIEW 投影贴全档重算
+    function tlPushOneStickyRefresh(ev, idx) {
+      if (!ev || !window.electronAPI || !window.electronAPI.send) return false;
+      if (typeof tlStickyNotesOpen !== 'undefined' && !tlStickyNotesOpen) return false;
+      const n = parseInt(ev.sticky, 10) || 0;
+      const isTemp = n <= 0 && typeof tlTempStickyUids !== 'undefined' && tlTempStickyUids.has(ev.uid);
+      if (!(n > 0) && !isTemp) return false;
+      const first = (idx == null || !Number.isFinite(+idx)) ? 0 : +idx;
+      const last = (idx == null || !Number.isFinite(+idx)) ? (isTemp ? 0 : n - 1) : first;
+      for (let i = first; i <= last; i++) {
+        window.electronAPI.send('sticky-note-refresh', tlBuildStickyRef(ev, i, isTemp));
+      }
+      return true;
+    }
+    // 全量便利贴 refs（含自订 VIEW 投影贴重算）延后到空闲、连续编辑合并成一次
+    let tlDeferredRefreshesTimer = null;
+    let tlDeferredRefreshesForce = false;
+    let tlDeferredFastRefresh = null;
+    function tlSchedulePushStickyRefreshes(force, ev, idx) {
+      if (force) tlDeferredRefreshesForce = true;
+      if (ev) tlDeferredFastRefresh = { ev, idx };
+      if (tlDeferredRefreshesTimer) return;
+      tlDeferredRefreshesTimer = setTimeout(() => {
+        tlDeferredRefreshesTimer = null;
+        const f = tlDeferredRefreshesForce;
+        tlDeferredRefreshesForce = false;
+        const fast = tlDeferredFastRefresh;
+        tlDeferredFastRefresh = null;
+        const run = () => {
+          try {
+            if (fast) tlPushOneStickyRefresh(fast.ev, fast.idx);
+            tlPushStickyRefreshes(f);
+          } catch (e) { console.error('[TodoList] 延后便利贴刷新失败:', e); }
+        };
+        if (typeof requestIdleCallback === 'function') requestIdleCallback(run, { timeout: 3000 });
+        else setTimeout(run, 0);
+      }, 150);
+    }
     function tlStickyNoteRefs(events) {
       // ⚠️ 无参时务必走「实时」事件全集（tlLiveCalEvents），而非 tlCalEvents 快照：
       //    tlCalEvents 只有在「事件视图重绘」时才会把 include 进来的 calendar-*.md 事件并入
@@ -2865,26 +2929,7 @@
         list.forEach((ev) => {
           const n = parseInt(ev && ev.sticky, 10) || 0;
           if (n > 0) {
-            const key = ev.uid || ((ev.title || '') + '|' + (ev.date || ''));
-            // 🆕 便利贴层：include(ro) 行程也全開编辑（落回來源檔），故传 forceEditable=true；
-            //    并把 ev 一并传入（evOverride），确保这里必定走 canEdit 分支 → 正文有 .md-unit 区块，
-            //    「找出相同 → 切换」才能定位并闪烁非 checkbox 行（否则只有 checkbox 行有元素可定位）。
-            const html = (typeof tlRenderNotes === 'function') ? tlRenderNotes(ev.notes, ev.uid || key, true, ev) : '';
-            // 🆕 标题同样由主窗口渲染（与列表行同一 tlRenderInlineMarkdown 管线），避免便利贴里显示原始 <BIG> 等标签
-            const titleHtml = (typeof tlRenderInlineMarkdown === 'function') ? tlRenderInlineMarkdown(ev.title || '') : '';
-            const titleNode = document.createElement('div');
-            titleNode.innerHTML = titleHtml;
-            const title = (titleNode.textContent || titleNode.innerText || ev.title || '').replace(/\s+/g, ' ').trim();
-            for (let i = 0; i < n; i++) userRefs.push({
-              key, idx: i, html, titleHtml, title, date: ev.date || '', endDate: ev.endDate || '',
-              color: ev.color || '', done: !!ev.done, tags: Array.isArray(ev.tags) ? ev.tags : [],
-              notes: ev.notes || '',
-              // 🆕 显示方式：便利贴据此判断「显示在今天」→ meta 行改显示固定字样，不显示真实日期区间
-              spanDisplay: ev.spanDisplay || '',
-              // 🆕 来源文件名（仅 INCLUDE 外部文件的事件有值）：便利贴据此显示文档名徽标、
-              //    并把编辑结果写回该文件（而不是 calendar.md）
-              src: ev.ro ? String(ev.src || '') : ''
-            });
+            for (let i = 0; i < n; i++) userRefs.push(tlBuildStickyRef(ev, i, false));
           }
         });
         _tlUserRefsCacheKey = _fp;
@@ -2902,21 +2947,7 @@
           const ev = list.find(function (e) { return e && e.uid === uid; });
           if (!ev) return;
           if ((parseInt(ev.sticky, 10) || 0) > 0) return; // 已正式设为便利贴 → 交给 ②
-          const key = ev.uid || ((ev.title || '') + '|' + (ev.date || ''));
-          const html = (typeof tlRenderNotes === 'function') ? tlRenderNotes(ev.notes, ev.uid || key, true, ev) : '';
-          const titleHtml = (typeof tlRenderInlineMarkdown === 'function') ? tlRenderInlineMarkdown(ev.title || '') : '';
-          const titleNode = document.createElement('div');
-          titleNode.innerHTML = titleHtml;
-          const title = (titleNode.textContent || titleNode.innerText || ev.title || '').replace(/\s+/g, ' ').trim();
-          tempRefs.push({
-            key: key, idx: 0, html: html, titleHtml: titleHtml, title: title,
-            date: ev.date || '', endDate: ev.endDate || '',
-            color: ev.color || '', done: !!ev.done, tags: Array.isArray(ev.tags) ? ev.tags : [],
-            notes: ev.notes || '',
-            spanDisplay: ev.spanDisplay || '',
-            src: ev.ro ? String(ev.src || '') : '',
-            temp: true
-          });
+          tempRefs.push(tlBuildStickyRef(ev, 0, true));
         });
         _tlTempRefsCacheKey = _tKey;
         _tlTempRefsCache = tempRefs;
@@ -2972,7 +3003,9 @@
     function tlPushStickyRefreshes(force) {
       // 🆕 force=true 时不被 tlStickyNotesOpen 守卫拦截（规则刚加载时便利贴可能还没开）：
       //    先算好 refs、记好指纹，等下一次 open-sticky-notes 会重新调用 tlStickyNoteRefs() 拿最新集合。
-      if (!force && typeof tlStickyNotesOpen !== 'undefined' && !tlStickyNotesOpen) return;
+      if (!force && typeof tlStickyNotesOpen !== 'undefined' && !tlStickyNotesOpen) {
+        return;
+      }
       if (!window.electronAPI || !window.electronAPI.send) return;
       const liveEvents = tlLiveCalEvents();
       const refs = tlStickyNoteRefs(liveEvents);
@@ -5502,7 +5535,7 @@
         } catch (_) {
           html = '<div class="gp-include-missing">无法展开此指令：' + tlEscapeHtml(it.directive) + '</div>';
         }
-        return { kind: 'MENU', name: it.label, quote: it.quote, directive: it.directive, html: html, hasNav: false };
+        return { kind: 'MENU', name: it.label, quote: it.quote, directive: it.directive, html: tlGpMenuPreviewCap(html), hasNav: false };
       });
       const menuHtml = tlGpMenuBoxHtml(parsed, items, menuDir, parsed.showDirective !== false, parsed.folded, 0, index);
       const doc = box.ownerDocument || (typeof document !== 'undefined' ? document : null);
@@ -5534,6 +5567,15 @@
     }
     // ★ 2026-12-25：{list STICKY/SCHEDULE ... toMenu=true} 的日程菜单项（内容预览＋跳转按钮）。
     //   与 {list NAME} 同样保留 list 身份，只在结果区叠加 menu 选单；原文⛔不改。
+    const TL_GP_PREVIEW_EXPAND_MAX = 8000;   // 原文超过此长度不做完整花刮号展开（防 data-content 爆炸）
+    const TL_GP_PREVIEW_HTML_MAX = 8000;     // 展开后 HTML 超过此长度同样降级（原文短但指令展开巨大）
+    const TL_GP_PREVIEW_PLAIN_MAX = 4000;    // 降级预览只保留前 N 字符纯 Markdown 摘要
+    const TL_GP_MENU_HTML_MAX = 8000;        // {menu} 选项 data-content 上限（防巨型预览塞进 DOM 属性）
+    function tlGpMenuPreviewCap(html) {
+      if (typeof html !== 'string' || html.length <= TL_GP_MENU_HTML_MAX) return html;
+      return '<div class="gp-include-missing">预览内容过长（' + Math.round(html.length / 1024) +
+        'K），已省略；可右键选「以独立窗体显示内容」或经定位查看完整内容。</div>';
+    }
     function tlGpScheduleMenuItems(rows, pattern, onlySticky) {
       const events = (typeof tlLiveCalEvents === 'function') ? tlLiveCalEvents() : (tlCalEvents || []);
       const items = [];
@@ -5545,13 +5587,18 @@
         const ev = (events || []).find((x) => x && String(x.uid || '') === String(it.uid));
         const notes = ev ? String(ev.notes || '') : '';
         const body = notes || ('日程「' + it.title + '」· ' + it.date + '（没有备注内容）');
-        // ★ 2026-12-25：preview 走完整展开链（与便利贴窗口正文同口径），
-        //   ⛔不再用 tlGpIncludeTextBodyPlainHtml（纯 markdown、不展开花刮号），
-        //   否则独立窗体/右键预览只拿到「未展开的原文」，看不到 {list...toMenu} 等花刮号结果框。
+        // ★ 2026-12-28：preview 走完整展开链（与便利贴窗口正文同口径），
+        //   但备注原文 >8K 时降级为纯 Markdown 摘要（≤4K）＋省略提示，避免整份草稿档完整展开
+        //   成十几 M 字符塞进 chip 的 data-content；跳往完整正文仍走下方「⚶ 跳转到该日程／便利贴」。
         //   递归安全由 _tlIncludeBodyDepth<5 保护（第 5 层自动降级为纯文本）。
-        const preview = (typeof tlGpIncludeTextBodyHtml === 'function')
-          ? tlGpIncludeTextBodyHtml(body)
-          : tlGpIncludeTextBodyPlainHtml(body);
+        let preview = body.length <= TL_GP_PREVIEW_EXPAND_MAX
+          ? ((typeof tlGpIncludeTextBodyHtml === 'function') ? tlGpIncludeTextBodyHtml(body) : tlGpIncludeTextBodyPlainHtml(body))
+          : tlGpIncludeTextBodyPlainHtml(body.slice(0, TL_GP_PREVIEW_PLAIN_MAX) +
+            '\n\n…（备注过长，已省略预览；点下方按钮查看完整内容）');
+        if (preview.length > TL_GP_PREVIEW_HTML_MAX) {
+          preview = tlGpIncludeTextBodyPlainHtml(body.slice(0, TL_GP_PREVIEW_PLAIN_MAX) +
+            '\n\n…（预览内容过长，已省略；点下方按钮查看完整内容）');
+        }
         const jump = '<div class="gp-menu-schedule-nav"><button type="button" class="gp-schedule-ref"' +
           ' data-gp-schedule-uid="' + tlEscapeHtml(it.uid) + '"' +
           ' data-gp-schedule-title="' + tlEscapeHtml(it.title) + '"' +
@@ -5568,7 +5615,7 @@
         ' title="全部关闭（折叠显示结果）" aria-label="全部关闭">✕</button>';
       const chips = closeChip + items.map((it, i) => '<button type="button" class="gp-menu-chip" data-menu-idx="' + i + '"' +
         ' data-menu-directive="' + tlEscapeHtml(it.directive || '') + '"' +
-        ' data-content="' + tlEscapeHtml(it.html || '') + '">' + tlEscapeHtml(it.label || '') + '</button>').join('');
+        ' data-content="' + tlEscapeHtml(tlGpMenuPreviewCap(it.html || '')) + '">' + tlEscapeHtml(it.label || '') + '</button>').join('');
       return '<div class="gp-enum-chips is-menu gp-menu-chips">' + chips + '</div><div class="gp-menu-content"></div>';
     }
     // ★ 抽屉「✓ 确认」把日程清单就地预览成 menu 选单（保留 list 身份，⛔不写原文）。
@@ -7219,7 +7266,7 @@
         // ★ 初始仍按指令 pattern + all 隐藏；选项本体保留全量候选供临时过滤，⛔不改 .md。
         const passBase = tlGpNamePatternHit(it.name, pattern);
         const hide = (!passBase || (useTerm && !all && !it.hasFence)) ? ' hidden' : '';
-        return '<option value="' + i + '" data-content="' + tlEscapeHtml(html) + '" data-item-name="' + tlEscapeHtml(it.name) + '"' +
+        return '<option value="' + i + '" data-content="' + tlEscapeHtml(tlGpMenuPreviewCap(html)) + '" data-item-name="' + tlEscapeHtml(it.name) + '"' +
           ' data-fence="' + (it.hasFence ? '1' : '0') + '"' + navAttr + hide + '>' + prefix + brace + tlEscapeHtml(it.name) + '</option>';
       }).join('');
       const initCount = rawItems.filter((it) => (!useTerm || all || it.hasFence) && tlGpNamePatternHit(it.name, pattern)).length;
@@ -7473,7 +7520,7 @@
           } catch (_) {
             html = '<div class="gp-include-missing">无法展开此指令：' + tlEscapeHtml(it.directive) + '</div>';
           }
-          return { kind: 'MENU', name: it.label, quote: it.quote, directive: it.directive, html: html, hasNav: false };
+          return { kind: 'MENU', name: it.label, quote: it.quote, directive: it.directive, html: tlGpMenuPreviewCap(html), hasNav: false };
         });
         const srcLine = base + out.slice(0, t.index).split('\n').length - 1;
         const box = renderInsert(parsed, items, t.token, parsed.showDirective !== false, parsed.folded, srcLine);
@@ -7504,7 +7551,7 @@
           } catch (_) {
             html = '<div class="gp-include-missing">无法展开此指令：' + tlEscapeHtml(it.directive) + '</div>';
           }
-          return { kind: 'MENU', name: it.label, quote: it.quote, directive: it.directive, html: html, hasNav: false };
+          return { kind: 'MENU', name: it.label, quote: it.quote, directive: it.directive, html: tlGpMenuPreviewCap(html), hasNav: false };
         });
         const srcLine = src.slice(0, t.index).split('\n').length - 1;
         boxes.push(tlGpMenuBoxHtml(parsed, items, t.token, parsed.showDirective !== false, parsed.folded, srcLine, index));
@@ -7565,7 +7612,7 @@
         ' title="全部关闭（折叠显示结果）" aria-label="全部关闭">✕</button>';
       const chips = closeChip + arr.map((it, i) => '<button type="button" class="gp-menu-chip" data-menu-idx="' + i + '"' +
         ' data-menu-directive="' + tlEscapeHtml(it.directive || '') + '"' +
-        ' data-content="' + tlEscapeHtml(it.html || '') + '">' + tlEscapeHtml(it.name || '') + '</button>').join('');
+        ' data-content="' + tlEscapeHtml(tlGpMenuPreviewCap(it.html || '')) + '">' + tlEscapeHtml(it.name || '') + '</button>').join('');
       const filterBar = '<div class="gp-list-filter-bar">' +
         tlGpTempToggle('showDirective', '显示指令', showDir, '临时切换 showDirective') +
         tlGpTempToggle('folded', '折叠', !!folded, '临时切换 folded（与折叠箭头同步）') +
@@ -7716,7 +7763,7 @@
         const nav = it.hasNav ? ' data-nav-name="' + tlEscapeHtml(it.name) + '"' : '';
         const sched = isSched(it)
           ? ' data-nav-date="' + tlEscapeHtml(it.date || '') + '" data-nav-line="' + (it.line || 1) + '"' : '';
-        return ' data-content="' + tlEscapeHtml(html) + '" data-item-name="' + tlEscapeHtml(it.name) + '"' +
+        return ' data-content="' + tlEscapeHtml(tlGpMenuPreviewCap(html)) + '" data-item-name="' + tlEscapeHtml(it.name) + '"' +
           ' data-nav-kind="' + tlEscapeHtml(it.kind) + '"' + nav + sched;
       };
       const label = (it) => isSched(it) ? '\u{1F4C5} ' + tlEscapeHtml(it.name)
@@ -8741,10 +8788,38 @@
       return JSON.stringify(obj || {}).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
     }
     // 把命中位置与语料一起随 HTML 下发：便利贴窗没有主窗内存索引，既供点击定位，也供就地换 TERM 重搜。
+    // ★ 2026-12-28：每条 hit 的 anchor.gpManualLines 原本都复制整份事件行数组，按 uid 去重到 linesByUid。
     function tlGpWhereusePayload(byBox) {
       const list = (typeof tlLiveCalEvents === 'function') ? tlLiveCalEvents() : (tlCalEvents || []);
+      const linesByUid = {};
+      const hits = {};
+      Object.keys(byBox || {}).forEach((k) => {
+        hits[k] = (byBox[k] || []).map((h) => {
+          const a = h && h.anchor;
+          if (!a || !Array.isArray(a.gpManualLines)) return h;
+          const ref = String(h.uid || ((h.title || '') + '|' + (h.date || '')));
+          if (!linesByUid[ref]) linesByUid[ref] = a.gpManualLines;
+          const na = Object.assign({}, a);
+          delete na.gpManualLines;
+          na.gpManualLinesRef = ref;
+          return Object.assign({}, h, { anchor: na });
+        });
+      });
       return '<span hidden data-gp-whereuse-hits="' +
-        tlGpWhereuseJson({ hits: byBox || {}, corpus: tlWhereuseCorpusFromEvents(list) }) + '"></span>';
+        tlGpWhereuseJson({ hits: hits, corpus: tlWhereuseCorpusFromEvents(list), linesByUid: linesByUid }) + '"></span>';
+    }
+    function tlGpWhereuseRehydrateLines(o) {
+      const ref = o && o.linesByUid;
+      if (!ref || !o.hits) return o;
+      Object.keys(o.hits).forEach((k) => {
+        (o.hits[k] || []).forEach((h) => {
+          const a = h && h.anchor;
+          if (a && a.gpManualLinesRef && Array.isArray(ref[a.gpManualLinesRef])) {
+            a.gpManualLines = ref[a.gpManualLinesRef];
+          }
+        });
+      });
+      return o;
     }
     function tlGpWhereuseHitsRead() {
       // ⛔ 不缓存到 window：同一次会话里后续重绘会追加新的 payload span，缓存会让新框读到旧数据。
@@ -8752,7 +8827,7 @@
       const merged = { hits: {}, corpus: [] };
       Array.prototype.forEach.call(document.querySelectorAll('[data-gp-whereuse-hits]'), (el) => {
         try {
-          const obj = JSON.parse(el.getAttribute('data-gp-whereuse-hits') || '{}');
+          const obj = tlGpWhereuseRehydrateLines(JSON.parse(el.getAttribute('data-gp-whereuse-hits') || '{}'));
           const h = (obj && obj.hits) ? obj.hits : obj;   // 兼容旧格式
           Object.keys(h || {}).forEach((k) => { merged.hits[k] = h[k]; });
           if (Array.isArray(obj.corpus) && obj.corpus.length) merged.corpus = obj.corpus;
