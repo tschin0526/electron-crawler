@@ -5526,17 +5526,9 @@
       if (menuDir === dir) return false;
       const parsed = tlParseMenuToken(menuDir);
       const index = (typeof window !== 'undefined' && window.tlGpDrawerIndex) || null;
-      const items = (parsed.items || []).map((it) => {
-        let html = '';
-        try {
-          _tlIncludeBodyDepth++;
-          try { html = tlRenderWithIncludes(it.directive, index); }
-          finally { _tlIncludeBodyDepth--; }
-        } catch (_) {
-          html = '<div class="gp-include-missing">无法展开此指令：' + tlEscapeHtml(it.directive) + '</div>';
-        }
-        return { kind: 'MENU', name: it.label, quote: it.quote, directive: it.directive, html: tlGpMenuPreviewCap(html), hasNav: false };
-      });
+      const items = (parsed.items || []).map((it) => ({
+        kind: 'MENU', name: it.label, quote: it.quote, directive: it.directive, html: '', hasNav: false
+      }));
       const menuHtml = tlGpMenuBoxHtml(parsed, items, menuDir, parsed.showDirective !== false, parsed.folded, 0, index);
       const doc = box.ownerDocument || (typeof document !== 'undefined' ? document : null);
       if (!doc || !doc.createElement) return false;
@@ -5567,46 +5559,76 @@
     }
     // ★ 2026-12-25：{list STICKY/SCHEDULE ... toMenu=true} 的日程菜单项（内容预览＋跳转按钮）。
     //   与 {list NAME} 同样保留 list 身份，只在结果区叠加 menu 选单；原文⛔不改。
-    const TL_GP_PREVIEW_EXPAND_MAX = 8000;   // 原文超过此长度不做完整花刮号展开（防 data-content 爆炸）
-    const TL_GP_PREVIEW_HTML_MAX = 8000;     // 展开后 HTML 超过此长度同样降级（原文短但指令展开巨大）
-    const TL_GP_PREVIEW_PLAIN_MAX = 4000;    // 降级预览只保留前 N 字符纯 Markdown 摘要
-    const TL_GP_MENU_HTML_MAX = 8000;        // {menu} 选项 data-content 上限（防巨型预览塞进 DOM 属性）
-    function tlGpMenuPreviewCap(html) {
-      if (typeof html !== 'string' || html.length <= TL_GP_MENU_HTML_MAX) return html;
-      return '<div class="gp-include-missing">预览内容过长（' + Math.round(html.length / 1024) +
-        'K），已省略；可右键选「以独立窗体显示内容」或经定位查看完整内容。</div>';
+    // ★ 2026-12-28：全懒渲染按需现算（主窗本地有全量索引，直接同步展开；便利贴经 IPC 调本函数）。
+    function tlGpLazyCompute(descriptor) {
+      const d = descriptor || {};
+      const events = (typeof tlLiveCalEvents === 'function') ? tlLiveCalEvents() : (tlCalEvents || []);
+      const jumpOf = (uid, title, date, sticky) =>
+        '<div class="gp-menu-schedule-nav"><button type="button" class="gp-schedule-ref"' +
+        ' data-gp-schedule-uid="' + tlEscapeHtml(uid) + '"' +
+        ' data-gp-schedule-title="' + tlEscapeHtml(title) + '"' +
+        ' data-gp-schedule-date="' + tlEscapeHtml(date) + '"' +
+        ' title="' + (sticky ? '开启对应便利贴并定位' : '询问是否临时设为便利贴并定位') + '">' +
+        '\u2316 跳转到该日程／便利贴</button></div>';
+      const renderBody = (body) => (typeof tlGpIncludeTextBodyHtml === 'function')
+        ? tlGpIncludeTextBodyHtml(body) : tlGpIncludeTextBodyPlainHtml(body);
+      const renderDirective = (dir) => {
+        const idx = (typeof window !== 'undefined' && window.tlGpDrawerIndex) || null;
+        _tlIncludeBodyDepth++;
+        try { return String(tlRenderWithIncludes(dir, idx) || ''); }
+        finally { _tlIncludeBodyDepth--; }
+      };
+      const byFence = (kind, name) => {
+        const items = (typeof tlCollectGpPmenuItems === 'function')
+          ? tlCollectGpPmenuItems('', String(kind || 'NAME').toUpperCase(), true) : [];
+        const hit = (items || []).find((x) => x && String(x.name || '').toLowerCase() === String(name || '').toLowerCase());
+        return String((hit && hit.body) || '');
+      };
+      if (d.type === 'dir') {
+        const dir = String(d.directive || '');
+        let html = renderDirective(dir);
+        const tm = dir.match(/^\s*\{include\s+TERM\s*=\s*(?:"([^"]*)"|'([^']*)'|([^}\s]+))/i);
+        if (tm) {
+          const tn = tm[1] || tm[2] || tm[3] || '';
+          html += '<div class="gp-menu-term-nav"><button type="button" class="tl-term-cap" data-gp-term-nav="' +
+            tlEscapeHtml(tn) + '" title="定位到术语「' + tlEscapeHtml(tn) + '」围栏">📖 定位到「' +
+            tlEscapeHtml(tn) + '」围栏</button></div>';
+        }
+        return html;
+      }
+      if (d.type === 'sched') {
+        let ev = (events || []).find((x) => x && String(x.uid || '') === String(d.uid || ''));
+        if (!ev && d.title) ev = (events || []).find((x) => x && String(x.title || '') === String(d.title || '') &&
+          (!d.date || String(x.date || '') === String(d.date || '')));
+        const body = (ev && String(ev.notes || '')) || ('日程「' + (d.title || '') + '」· ' + (d.date || '') + '（没有备注内容）');
+        return renderBody(body) + jumpOf(d.uid || (ev && ev.uid) || '', d.title || (ev && ev.title) || '', d.date || (ev && ev.date) || '', !!d.sticky);
+      }
+      const kind = String(d.kind || 'NAME').toUpperCase();
+      const name = String(d.name || '');
+      if (kind === 'STICKY' || kind === 'SCHEDULE') {
+        const ev = (events || []).find((x) => x && String(x.title || '') === name &&
+          (!d.date || String(x.date || '') === String(d.date || '')));
+        const body = (ev && String(ev.notes || '')) || ('日程「' + name + '」· ' + (d.date || '') + '（没有备注内容）');
+        return renderBody(body) + jumpOf(ev ? ev.uid : '', name, d.date || (ev && ev.date) || '', true);
+      }
+      return tlRenderGpBodyHtml(byFence(kind, name));
+    }
+    if (typeof window !== 'undefined') {
+      window.gpLazyComputeHook = tlGpLazyCompute;
+      window.tlGpLazyCompute = tlGpLazyCompute;
     }
     function tlGpScheduleMenuItems(rows, pattern, onlySticky) {
-      const events = (typeof tlLiveCalEvents === 'function') ? tlLiveCalEvents() : (tlCalEvents || []);
       const items = [];
       rows.forEach((it) => {
         if (!tlGpSchedulePatternHit(it.title, it.date, it.src, pattern)) return;
         if (onlySticky && !it.sticky) return;
         const dup = it.duplicateCount > 1 ? ' · 同名同日第' + it.ordinal + '/' + it.duplicateCount + '项' : '';
         const label = it.title + ' · ' + it.date + dup;
-        const ev = (events || []).find((x) => x && String(x.uid || '') === String(it.uid));
-        const notes = ev ? String(ev.notes || '') : '';
-        const body = notes || ('日程「' + it.title + '」· ' + it.date + '（没有备注内容）');
-        // ★ 2026-12-28：preview 走完整展开链（与便利贴窗口正文同口径），
-        //   但备注原文 >8K 时降级为纯 Markdown 摘要（≤4K）＋省略提示，避免整份草稿档完整展开
-        //   成十几 M 字符塞进 chip 的 data-content；跳往完整正文仍走下方「⚶ 跳转到该日程／便利贴」。
-        //   递归安全由 _tlIncludeBodyDepth<5 保护（第 5 层自动降级为纯文本）。
-        let preview = body.length <= TL_GP_PREVIEW_EXPAND_MAX
-          ? ((typeof tlGpIncludeTextBodyHtml === 'function') ? tlGpIncludeTextBodyHtml(body) : tlGpIncludeTextBodyPlainHtml(body))
-          : tlGpIncludeTextBodyPlainHtml(body.slice(0, TL_GP_PREVIEW_PLAIN_MAX) +
-            '\n\n…（备注过长，已省略预览；点下方按钮查看完整内容）');
-        if (preview.length > TL_GP_PREVIEW_HTML_MAX) {
-          preview = tlGpIncludeTextBodyPlainHtml(body.slice(0, TL_GP_PREVIEW_PLAIN_MAX) +
-            '\n\n…（预览内容过长，已省略；点下方按钮查看完整内容）');
-        }
-        const jump = '<div class="gp-menu-schedule-nav"><button type="button" class="gp-schedule-ref"' +
-          ' data-gp-schedule-uid="' + tlEscapeHtml(it.uid) + '"' +
-          ' data-gp-schedule-title="' + tlEscapeHtml(it.title) + '"' +
-          ' data-gp-schedule-date="' + tlEscapeHtml(it.date) + '"' +
-          ' title="' + (it.sticky ? '开启对应便利贴并定位' : '询问是否临时设为便利贴并定位') + '">' +
-          '\u2316 跳转到该日程／便利贴</button></div>';
         const directive = '{locate STICKY=' + tlMenuQuoteName(it.title) + ' DATE=' + tlMenuQuoteName(it.date) + ' LINE=1}';
-        items.push({ label: label, quote: tlMenuQuoteName(label), directive: directive, html: preview + jump });
+        items.push({
+          label: label, quote: tlMenuQuoteName(label), directive: directive, html: '',
+          uid: it.uid, title: it.title, date: it.date, sticky: !!it.sticky
+        });
       });
       return items;
     }
@@ -5614,8 +5636,13 @@
       const closeChip = '<button type="button" class="gp-menu-close-chip" data-gp-menu-close="1"' +
         ' title="全部关闭（折叠显示结果）" aria-label="全部关闭">✕</button>';
       const chips = closeChip + items.map((it, i) => '<button type="button" class="gp-menu-chip" data-menu-idx="' + i + '"' +
+        ' data-gp-lazy="1"' +
         ' data-menu-directive="' + tlEscapeHtml(it.directive || '') + '"' +
-        ' data-content="' + tlEscapeHtml(tlGpMenuPreviewCap(it.html || '')) + '">' + tlEscapeHtml(it.label || '') + '</button>').join('');
+        (it.uid ? ' data-gp-schedule-uid="' + tlEscapeHtml(it.uid) + '"' +
+          ' data-gp-schedule-title="' + tlEscapeHtml(it.title || '') + '"' +
+          ' data-gp-schedule-date="' + tlEscapeHtml(it.date || '') + '"' +
+          ' data-gp-schedule-sticky="' + (it.sticky ? '1' : '0') + '"' : '') +
+        '>' + tlEscapeHtml(it.label || '') + '</button>').join('');
       return '<div class="gp-enum-chips is-menu gp-menu-chips">' + chips + '</div><div class="gp-menu-content"></div>';
     }
     // ★ 抽屉「✓ 确认」把日程清单就地预览成 menu 选单（保留 list 身份，⛔不写原文）。
@@ -5667,16 +5694,13 @@
         if (!tlGpNamePatternHit(it.name, pattern)) return;
         if (onlyFenced && !it.hasFence) return;
         const key = String(it.name || '').toLowerCase();
-        const body = bodyBy.get(key) || (infoBy.has(key) ? tlTermInfoBody(infoBy.get(key)) : '（此术语尚未填写释义或说明）');
-        const preview = (typeof tlGpIncludeTextBodyHtml === 'function')
-          ? tlGpIncludeTextBodyHtml(body) : tlGpIncludeTextBodyPlainHtml(body);
         const jump = it.hasFence
           ? '<div class="gp-menu-term-nav"><button type="button" class="tl-term-cap" data-gp-term-nav="' +
             tlEscapeHtml(it.name) + '" title="定位到术语「' + tlEscapeHtml(it.name) + '」围栏">📖 定位到「' +
             tlEscapeHtml(it.name) + '」围栏</button></div>'
           : '';
         const q = tlMenuQuoteName(it.name) || '"' + it.name + '"';
-        items.push({ label: String(it.name), quote: q, directive: '{include TERM=' + q + '}', html: preview + jump });
+        items.push({ label: String(it.name), quote: q, directive: '{include TERM=' + q + '}', html: jump, body: bodyBy.get(key) || '' });
       });
       return items;
     }
@@ -7259,14 +7283,15 @@
         rawItems.push(it); seen.add(nm);
       });
       const opts = rawItems.map((it, i) => {
-        const html = tlRenderGpBodyHtml(it.body);
         const brace = (useTerm && it.hasFence) ? '{ } ' : '';
         const prefix = useTerm ? '\u{1F4D6} ' : '{ } ';
         const navAttr = (it.hasFence || !useTerm) ? ' data-nav-name="' + tlEscapeHtml(it.name) + '"' : '';
         // ★ 初始仍按指令 pattern + all 隐藏；选项本体保留全量候选供临时过滤，⛔不改 .md。
         const passBase = tlGpNamePatternHit(it.name, pattern);
         const hide = (!passBase || (useTerm && !all && !it.hasFence)) ? ' hidden' : '';
-        return '<option value="' + i + '" data-content="' + tlEscapeHtml(tlGpMenuPreviewCap(html)) + '" data-item-name="' + tlEscapeHtml(it.name) + '"' +
+        return '<option value="' + i + '" data-gp-lazy="1"' +
+          ' data-gp-lazy-kind="' + (useTerm ? 'TERM' : 'NAME') + '" data-gp-lazy-name="' + tlEscapeHtml(it.name) + '"' +
+          ' data-item-name="' + tlEscapeHtml(it.name) + '"' +
           ' data-fence="' + (it.hasFence ? '1' : '0') + '"' + navAttr + hide + '>' + prefix + brace + tlEscapeHtml(it.name) + '</option>';
       }).join('');
       const initCount = rawItems.filter((it) => (!useTerm || all || it.hasFence) && tlGpNamePatternHit(it.name, pattern)).length;
@@ -7383,7 +7408,8 @@
         const out = box && box.querySelector ? box.querySelector('.gp-pmenu-content') : null;
         if (!out) return;
         const opt = sel.selectedOptions && sel.selectedOptions[0];
-        out.innerHTML = (opt && opt.getAttribute('data-content')) || '选择上方菜单项目以显示围栏小事件群的内容';
+        if (opt && opt.value) window.gpLazyFill(opt, out, '选择上方菜单项目以显示围栏小事件群的内容');
+        else out.innerHTML = '选择上方菜单项目以显示围栏小事件群的内容';
         // ★ 定位按钮与选中项同源：同步显隐＋目标名称（翻页回填走同一口径）。
         const navBtn = box && box.querySelector ? box.querySelector('.gp-pmenu-nav-btn') : null;
         if (navBtn) {
@@ -7511,17 +7537,9 @@
       for (let k = tokens.length - 1; k >= 0; k--) {
         const t = tokens[k];
         const parsed = tlParseMenuToken(t.token);
-        const items = (parsed.items || []).map((it) => {
-          let html = '';
-          try {
-            _tlIncludeBodyDepth++;
-            try { html = tlRenderWithIncludes(it.directive, index); }
-            finally { _tlIncludeBodyDepth--; }
-          } catch (_) {
-            html = '<div class="gp-include-missing">无法展开此指令：' + tlEscapeHtml(it.directive) + '</div>';
-          }
-          return { kind: 'MENU', name: it.label, quote: it.quote, directive: it.directive, html: tlGpMenuPreviewCap(html), hasNav: false };
-        });
+        const items = (parsed.items || []).map((it) => ({
+          kind: 'MENU', name: it.label, quote: it.quote, directive: it.directive, html: '', hasNav: false
+        }));
         const srcLine = base + out.slice(0, t.index).split('\n').length - 1;
         const box = renderInsert(parsed, items, t.token, parsed.showDirective !== false, parsed.folded, srcLine);
         out = out.slice(0, t.index) + box + out.slice(t.end);
@@ -7542,17 +7560,9 @@
       tokens.forEach((t, n) => {
         out += src.slice(pos, t.index);
         const parsed = tlParseMenuToken(t.token);
-        const items = (parsed.items || []).map((it) => {
-          let html = '';
-          try {
-            _tlIncludeBodyDepth++;
-            try { html = tlRenderWithIncludes(it.directive, index); }
-            finally { _tlIncludeBodyDepth--; }
-          } catch (_) {
-            html = '<div class="gp-include-missing">无法展开此指令：' + tlEscapeHtml(it.directive) + '</div>';
-          }
-          return { kind: 'MENU', name: it.label, quote: it.quote, directive: it.directive, html: tlGpMenuPreviewCap(html), hasNav: false };
-        });
+        const items = (parsed.items || []).map((it) => ({
+          kind: 'MENU', name: it.label, quote: it.quote, directive: it.directive, html: '', hasNav: false
+        }));
         const srcLine = src.slice(0, t.index).split('\n').length - 1;
         boxes.push(tlGpMenuBoxHtml(parsed, items, t.token, parsed.showDirective !== false, parsed.folded, srcLine, index));
         const newlines = (t.token.match(/\n/g) || []).length;
@@ -7611,8 +7621,9 @@
       const closeChip = '<button type="button" class="gp-menu-close-chip" data-gp-menu-close="1"' +
         ' title="全部关闭（折叠显示结果）" aria-label="全部关闭">✕</button>';
       const chips = closeChip + arr.map((it, i) => '<button type="button" class="gp-menu-chip" data-menu-idx="' + i + '"' +
+        ' data-gp-lazy="1"' +
         ' data-menu-directive="' + tlEscapeHtml(it.directive || '') + '"' +
-        ' data-content="' + tlEscapeHtml(tlGpMenuPreviewCap(it.html || '')) + '">' + tlEscapeHtml(it.name || '') + '</button>').join('');
+        '>' + tlEscapeHtml(it.name || '') + '</button>').join('');
       const filterBar = '<div class="gp-list-filter-bar">' +
         tlGpTempToggle('showDirective', '显示指令', showDir, '临时切换 showDirective') +
         tlGpTempToggle('folded', '折叠', !!folded, '临时切换 folded（与折叠箭头同步）') +
@@ -7759,11 +7770,10 @@
       // 🆕 2026-12-09：日程项目（STICKY/SCHEDULE）前缀用日程徽标 📅，⛔不带花刮号 { } 徽标。
       const isSched = (it) => it && (it.kind === 'STICKY' || it.kind === 'SCHEDULE');
       const attr = (it) => {
-        const html = tlRenderGpBodyHtml(it.body);
         const nav = it.hasNav ? ' data-nav-name="' + tlEscapeHtml(it.name) + '"' : '';
         const sched = isSched(it)
           ? ' data-nav-date="' + tlEscapeHtml(it.date || '') + '" data-nav-line="' + (it.line || 1) + '"' : '';
-        return ' data-content="' + tlEscapeHtml(tlGpMenuPreviewCap(html)) + '" data-item-name="' + tlEscapeHtml(it.name) + '"' +
+        return ' data-gp-lazy="1" data-item-name="' + tlEscapeHtml(it.name) + '"' +
           ' data-nav-kind="' + tlEscapeHtml(it.kind) + '"' + nav + sched;
       };
       const label = (it) => isSched(it) ? '\u{1F4C5} ' + tlEscapeHtml(it.name)
@@ -8147,7 +8157,7 @@
           return;
         }
         const out = box.querySelector ? box.querySelector('.gp-pmenu-content') : null;
-        if (out) out.innerHTML = String(ref.getAttribute('data-content') || '选择上方菜单项目以显示内容');
+        if (out) window.gpLazyFill(ref, out, '选择上方菜单项目以显示内容');
         if (navBtn) {
           navBtn.hidden = !name;
           if (name) {
@@ -8235,7 +8245,7 @@
         b.className = 'gp-menu-chip';
         b.setAttribute('data-menu-idx', String(i));
         b.setAttribute('data-menu-directive', String((it && it.directive) || ''));
-        b.setAttribute('data-content', '');
+        b.setAttribute('data-gp-lazy', '1');
         b.textContent = String((it && it.label) || '');
         wrap.appendChild(b);
       });
@@ -8251,16 +8261,11 @@
       if (editor && editor.outerHTML !== undefined) editor.outerHTML = tlGpMenuItemsEditorHtml(specs);
       const chipsWrap = box.querySelector ? box.querySelector('.gp-menu-chips') : null;
       if (chipsWrap) {
-        // ★ 2026-12-10：改标签只换文字，⛔不能把预展开结果 data-content 清掉，
-        //   否则点选时写进结果区的是空字串，看起来像「点了没反应」。
+        // ★ 2026-12-28：全懒渲染——重建 chip 只保留指令元数据，内容点选时现算。
         const oldChips = chipsWrap.querySelectorAll
           ? Array.prototype.slice.call(chipsWrap.querySelectorAll('.gp-menu-chip')) : [];
-        const contentByDirective = new Map();
         let selectedIdx = '';
         oldChips.forEach((c) => {
-          const dir = String((c.getAttribute && c.getAttribute('data-menu-directive')) || '');
-          const html = c.getAttribute && c.getAttribute('data-content');
-          if (dir && html != null && !contentByDirective.has(dir)) contentByDirective.set(dir, html);
           if (selectedIdx === '' && (c.getAttribute('data-gp-menu-selected') === '1' || c.classList.contains('is-selected'))) {
             selectedIdx = String(c.getAttribute('data-menu-idx') || '');
           }
@@ -8268,22 +8273,12 @@
         chipsWrap.textContent = '';
         specs.forEach((it, i) => {
           const dir = String((it && it.directive) || '');
-          let content = contentByDirective.has(dir) ? contentByDirective.get(dir) : '';
-          // 指令本身变了才重算；标签变化一律沿用旧结果。
-          if (dir && !contentByDirective.has(dir) && typeof tlRenderWithIncludes === 'function') {
-            try {
-              const idx = (typeof window !== 'undefined' && window.tlGpDrawerIndex) || null;
-              content = String(tlRenderWithIncludes(dir, idx) || '');
-            } catch (_) {
-              content = '<div class="gp-include-missing">无法展开此指令：' + tlEscapeHtml(dir) + '</div>';
-            }
-          }
           const b = document.createElement('button');
           b.type = 'button';
           b.className = 'gp-menu-chip';
           b.setAttribute('data-menu-idx', String(i));
           b.setAttribute('data-menu-directive', dir);
-          b.setAttribute('data-content', content);
+          b.setAttribute('data-gp-lazy', '1');
           b.textContent = String((it && it.label) || '');
           if (selectedIdx !== '' && String(i) === selectedIdx) {
             b.classList.add('is-selected');
@@ -8325,7 +8320,7 @@
         if (chip.classList) chip.classList.add('is-selected');
         chip.setAttribute('data-gp-menu-selected', '1');
         const out = box.querySelector ? box.querySelector('.gp-menu-content') : null;
-        if (out) out.innerHTML = String(chip.getAttribute('data-content') || '');
+        if (out) window.gpLazyFill(chip, out, '');
         if (restore) box.setAttribute('data-gp-menu-restored', '1');
         else {
           const idx = chip.getAttribute('data-menu-idx');

@@ -237,6 +237,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('sticky-note-refresh-request', (event, payload) => callback(payload));
   },
 
+  // 桌面便利贴「全懒渲染」：单条选项内容按需现算请求（主窗渲染端响应）
+  onGpLazyPreviewRequest: (callback) => {
+    ipcRenderer.on('gp-lazy-preview-request', (event, payload) => callback(payload));
+  },
+
   // 桌面便利贴：从便利贴窗请求切换「分体显示 / 翻页显示」模式（主进程转发给主程式渲染端执行）
   onStickySetMode: (callback) => {
     ipcRenderer.on('sticky-set-mode', (event, payload) => callback(payload));

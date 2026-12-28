@@ -8,6 +8,8 @@ console.log('[便利贴] 已加载 — BUILD dotseq-v305-20261201（项次与只
 
 const fs = require('fs');
 const { ipcRenderer } = require('electron');
+// ★ 2026-12-28：全懒渲染——便利贴窗无全量索引，按需向主窗请求单条选项 HTML（复用主进程 requestId 中转）
+window.gpLazyIpcHook = (descriptor) => ipcRenderer.invoke('gp-lazy-preview-request', { descriptor });
 // 背景色候选（含纯黑 #000000 与纯白 #FFFFFF；共 30 色，网格 6 列 = 5 行）
 const PALETTE = [
   '#FFFFFF', '#000000', '#FF3B30', '#FF9500', '#FFCC00', '#34C759',
@@ -4029,7 +4031,6 @@ function noteMenuIncludeOpen(e) {
     const k = String(enumChip.getAttribute('data-nav-kind') || '').toUpperCase();
     const name = String(enumChip.getAttribute('data-item-name') || '').trim();
     if (!name) return;   // 名称空 → 不拦，交原生右键
-    const html = String(enumChip.getAttribute('data-content') || '');
     const isSchedEnum = (k === 'STICKY' || k === 'SCHEDULE');
     e.preventDefault();
     e.stopPropagation();
@@ -4045,14 +4046,14 @@ function noteMenuIncludeOpen(e) {
       noteMenuIncludeTarget = {
         kind: 'enum-schedule', name: name,
         title: name, date: sDate, line: sLine,
-        chip: enumChip, html: html
+        chip: enumChip
       };
       if (info) info.textContent = 'ℹ️ 目标：' + name + (sDate ? ' · ' + sDate : '');
       if (jumpBtn) { jumpBtn.textContent = '⏎ 跳转到该日程／便利贴'; jumpBtn.title = '开启对应便利贴并定位到该项目'; }
       if (winBtn) winBtn.title = '在独立窗体中显示该日程／便利贴的内容';
     } else {
       const eKind = (k === 'TERM') ? 'term' : 'name';
-      noteMenuIncludeTarget = { kind: eKind, name: name, chip: enumChip, html: html };
+      noteMenuIncludeTarget = { kind: eKind, name: name, chip: enumChip };
       if (info) info.textContent = (k === 'TERM' ? 'ℹ️ 术语目标：' : 'ℹ️ 围栏目标：') + name;
       if (jumpBtn) { jumpBtn.textContent = '📍 跳转到' + (k === 'TERM' ? '术语' : '围栏') + '定位点'; jumpBtn.title = '跳转到该' + (k === 'TERM' ? '术语' : '围栏名称') + '的定义位置'; }
       if (winBtn) winBtn.title = '在独立窗体中显示该选项已展开的内容';
@@ -4069,13 +4070,10 @@ function noteMenuIncludeOpen(e) {
   //   独立窗体语义＝显示该 chip 已展开的 data-content（预览 HTML），与 include 项一致。
   const isSchedule = /^\s*\{locate\s+(STICKY|SCHEDULE)\b/i.test(dir);
   if (isSchedule) {
-    // 从 chip 已展开的 data-content 里取内嵌跳转按钮的 uid/title/date（与左键点 ⏎ 按钮同源）。
-    const tmp = document.createElement('div');
-    tmp.innerHTML = String(chip.getAttribute('data-content') || '');
-    const ref = tmp.querySelector && tmp.querySelector('.gp-schedule-ref[data-gp-schedule-uid]');
-    const uid = ref ? String(ref.getAttribute('data-gp-schedule-uid') || '') : '';
-    const sTitle = ref ? String(ref.getAttribute('data-gp-schedule-title') || '').trim() : '';
-    const sDate = ref ? String(ref.getAttribute('data-gp-schedule-date') || '').trim() : '';
+    // ★ 2026-12-28：全懒渲染后不再有 data-content，uid/title/date 直接读 chip 元数据。
+    const uid = String(chip.getAttribute('data-gp-schedule-uid') || '').trim();
+    const sTitle = String(chip.getAttribute('data-gp-schedule-title') || '').trim();
+    const sDate = String(chip.getAttribute('data-gp-schedule-date') || '').trim();
     if (!uid || !sTitle || !/^\d{4}-\d{2}-\d{2}$/.test(sDate)) return;  // 信息不全 → 不拦，交原生右键
     e.preventDefault();
     e.stopPropagation();
@@ -4087,8 +4085,7 @@ function noteMenuIncludeOpen(e) {
       kind: 'schedule',
       name: String(chip.textContent || '').trim(),
       uid: uid, title: sTitle, date: sDate,
-      chip: chip,
-      html: String(chip.getAttribute('data-content') || '')
+      chip: chip
     };
     if (info) info.textContent = 'ℹ️ 目标：' + sTitle + ' · ' + sDate;
     if (jumpBtn) { jumpBtn.textContent = '⏎ 跳转到该日程／便利贴'; jumpBtn.title = '开启对应便利贴并定位到该项目'; }
@@ -4121,14 +4118,12 @@ function noteMenuIncludeOpen(e) {
   noteBlockMenuClose();
   vsrGotoMenuClose();
   noteTermMenuClose();
-  //   data-content 存的是该选项已展开的 HTML（属性转义），getAttribute 自动反转义；
-  //   供「以独立窗体显示include内容」直接复用，⛔不重新解析原文或写回。
+  //   全懒渲染：只在点「以独立窗体显示内容」时按需现算，⛔不重新解析原文或写回。
   //   主题/字号/字重与 IPC 包装统一交给 ViewStickyRules.openContentWindow。
   noteMenuIncludeTarget = {
     name: name,
     kind: kind,
-    chip: chip,
-    html: String(chip.getAttribute('data-content') || '')
+    chip: chip
   };
   if (!menu) return;
   if (info) info.textContent = 'ℹ️ include 目标：' + name;
@@ -5480,8 +5475,7 @@ function noteRestorePmenuSelection() {
       else navBtn.removeAttribute('data-nav-name');
     }
     if (!opt || !opt.value) return;
-    const html = typeof opt.getAttribute === 'function' ? opt.getAttribute('data-content') : '';
-    if (html) out.innerHTML = html;
+    if (typeof window.gpLazyFill === 'function') window.gpLazyFill(opt, out, '');
   });
 }
 
@@ -10454,18 +10448,21 @@ document.addEventListener('keydown', (e) => {
       noteMenuIncludeClose();       // 会清掉 target，故先存副本
       if (!t) return;
       if (act === 'show-include-window') {
-        // 🆕 2026-12-25：与编辑小圆点区块共用同一份独立窗体入口（主题/字号/字重/IPC 单一来源）。
+        // 🆕 2026-12-28：全懒渲染——现算该选项完整内容（无 8K 截断），再交独立窗体入口。
         const opener = window.ViewStickyRules && window.ViewStickyRules.openContentWindow;
         if (typeof opener !== 'function') { window.alert('当前环境不支持打开独立窗体'); return; }
-        opener({
-          id: 'include:' + t.name,
-          title: t.name,
-          html: t.html,
-          sourceEl: document.getElementById('note'),
-          bodyEl: document.getElementById('body'),
-          emptyText: '<p>该选项暂无可显示内容</p>',
-          dark: document.body.classList.contains('dark')
-        }).catch(() => {});
+        const resolve = typeof window.gpLazyResolve === 'function' ? window.gpLazyResolve : null;
+        Promise.resolve(resolve ? resolve(t.chip) : (t.html || ''))
+          .then((html) => opener({
+            id: 'include:' + t.name,
+            title: t.name,
+            html: html,
+            sourceEl: document.getElementById('note'),
+            bodyEl: document.getElementById('body'),
+            emptyText: '<p>该选项暂无可显示内容</p>',
+            dark: document.body.classList.contains('dark')
+          }))
+          .catch(() => {});
         return;
       }
       if (act !== 'jump-include') return;

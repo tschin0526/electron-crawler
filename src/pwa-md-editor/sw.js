@@ -1055,10 +1055,10 @@
 // v457（2026-12-27）：修复 v456 引发的启动性能回归——{pmenu}/{enum} 选项正文改「单层 include 展开」，
 //       只展开选项正文（含 MD 表格单元格）里的 {include}，禁嵌套 pmenu/enum 递归；
 //       calendar-editor.js 与 /vsr.js 改动，bump 让手机重拉；APP_VERSION/manifest 1.10.268→1.10.269。
-// v458（2026-12-28）：预览瘦身——日程/选单 data-content 超 8K 降级摘要＋跳转按钮，
+// v459（2026-12-28）：全懒渲染——移除 data-content 预渲染与 8K 截断，点选/右键按需现算，
 //       whereuse hits 的 anchor.gpManualLines 按 uid 去重到 linesByUid，消除数千万字符 DOM 属性。
-//       calendar-editor.js 与 /vsr.js 改动，bump 让手机重拉；APP_VERSION/manifest 1.10.269→1.10.270。
-const CACHE_NAME = 'md-editor-lite-v458';
+//       calendar-editor.js 与 /vsr.js 改动，bump 让手机重拉；APP_VERSION/manifest 1.10.270→1.10.271。
+const CACHE_NAME = 'md-editor-lite-v459';
 const ASSETS = [
   './',
   './index.html',
@@ -1068,8 +1068,8 @@ const ASSETS = [
   './app.js',
   './md-renderer.js?v=lite-table-perf-20261226',
   './md-table-grid.js',
-  './calendar-editor.js?v=lite-memcap-20261228',
-  '/vsr.js?v=lite-memcap-20261228',
+  './calendar-editor.js?v=lite-lazy-20261228',
+  '/vsr.js?v=lite-lazy-20261228',
   './marker-quick-insert-lite.js?v=lite-locate-quick-20261227',
   './sticky-settings.js',
   './sticky-notes.js',

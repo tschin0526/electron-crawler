@@ -2420,17 +2420,9 @@ function calGpDrawerListToMenu(box) {
   if (menuDir === dir) return false;
   const parsed = calParseMenuToken(menuDir);
   const index = (typeof window !== 'undefined' && window.calGpDrawerIndex) || null;
-  const items = (parsed.items || []).map((it) => {
-    let html = '';
-    try {
-      _calIncludeBodyDepth++;
-      try { html = calRenderWithIncludes(it.directive, index, 0); }
-      finally { _calIncludeBodyDepth--; }
-    } catch (_) {
-      html = '<div class="gp-include-missing">无法展开此指令：' + escapeHtml(it.directive) + '</div>';
-    }
-    return { kind: 'MENU', name: it.label, quote: it.quote, directive: it.directive, html: calGpMenuPreviewCap(html), hasNav: false };
-  });
+  const items = (parsed.items || []).map((it) => ({
+    kind: 'MENU', name: it.label, quote: it.quote, directive: it.directive, html: '', hasNav: false
+  }));
   const menuHtml = calGpMenuBoxHtml(parsed, items, menuDir, parsed.showDirective !== false, parsed.folded, 0);
   const doc = box.ownerDocument || (typeof document !== 'undefined' ? document : null);
   if (!doc || !doc.createElement) return false;
@@ -2459,56 +2451,92 @@ function calGpDrawerListToMenu(box) {
   });
   return true;
 }
-// ★ 2026-12-25：{list STICKY/SCHEDULE ... toMenu=true} 的日程菜单项（内容预览＋跳转按钮）。
-const CAL_GP_PREVIEW_EXPAND_MAX = 8000;   // 原文超过此长度不做完整花刮号展开（防 data-content 爆炸）
-const CAL_GP_PREVIEW_HTML_MAX = 8000;     // 展开后 HTML 超过此长度同样降级（原文短但指令展开巨大）
-const CAL_GP_PREVIEW_PLAIN_MAX = 4000;    // 降级预览只保留前 N 字符纯 Markdown 摘要
-const CAL_GP_MENU_HTML_MAX = 8000;        // {menu} 选项 data-content 上限（防巨型预览塞进 DOM 属性）
-function calGpMenuPreviewCap(html) {
-  if (typeof html !== 'string' || html.length <= CAL_GP_MENU_HTML_MAX) return html;
-  return '<div class="gp-include-missing">预览内容过长（' + Math.round(html.length / 1024) +
-    'K），已省略；可右键选「以独立窗体显示内容」或经定位查看完整内容。</div>';
-}
-function calGpScheduleMenuItems(rows, pattern, onlySticky) {
+// ★ 2026-12-28：全懒渲染按需现算（LITE 单页应用，本地有全量索引，直接同步展开）。
+function calGpLazyCompute(descriptor) {
+  const d = descriptor || {};
   const events = (state && Array.isArray(state.calEvents) ? state.calEvents : []);
+  const idx = state && state.gpIncludeIndex ? state.gpIncludeIndex : null;
+  const jumpOf = (uid, title, date, sticky) =>
+    '<div class="gp-menu-schedule-nav"><button type="button" class="gp-schedule-ref"' +
+    ' data-gp-schedule-uid="' + escapeHtml(uid) + '"' +
+    ' data-gp-schedule-title="' + escapeHtml(title) + '"' +
+    ' data-gp-schedule-date="' + escapeHtml(date) + '"' +
+    ' title="' + (sticky ? '开启对应便利贴并定位' : '询问是否临时设为便利贴并定位') + '">' +
+    '\u2316 跳转到该日程／便利贴</button></div>';
+  const renderBody = (body) => (typeof calGpIncludeTextBodyHtml === 'function')
+    ? calGpIncludeTextBodyHtml(body) : calGpIncludeTextBodyPlainHtml(body);
+  const renderDirective = (dir) => {
+    _calIncludeBodyDepth++;
+    try { return String(calRenderWithIncludes(dir, idx) || ''); }
+    finally { _calIncludeBodyDepth--; }
+  };
+  const byFence = (kind, name) => {
+    const items = (typeof calCollectGpPmenuItems === 'function')
+      ? calCollectGpPmenuItems('', String(kind || 'NAME').toUpperCase(), true) : [];
+    const hit = (items || []).find((x) => x && String(x.name || '').toLowerCase() === String(name || '').toLowerCase());
+    return String((hit && hit.body) || '');
+  };
+  if (d.type === 'dir') {
+    const dir = String(d.directive || '');
+    let html = renderDirective(dir);
+    const tm = dir.match(/^\s*\{include\s+TERM\s*=\s*(?:"([^"]*)"|'([^']*)'|([^}\s]+))/i);
+    if (tm) {
+      const tn = tm[1] || tm[2] || tm[3] || '';
+      html += '<div class="gp-menu-term-nav"><button type="button" class="tl-term-cap" data-gp-term-nav="' +
+        escapeHtml(tn) + '" title="定位到术语「' + escapeHtml(tn) + '」围栏">📖 定位到「' +
+        escapeHtml(tn) + '」围栏</button></div>';
+    }
+    return html;
+  }
+  if (d.type === 'sched') {
+    let ev = (events || []).find((x) => x && String(x.uid || '') === String(d.uid || ''));
+    if (!ev && d.title) ev = (events || []).find((x) => x && String(x.title || '') === String(d.title || '') &&
+      (!d.date || String(x.date || '') === String(d.date || '')));
+    const body = (ev && String(ev.notes || '')) || ('日程「' + (d.title || '') + '」· ' + (d.date || '') + '（没有备注内容）');
+    return renderBody(body) + jumpOf(d.uid || (ev && ev.uid) || '', d.title || (ev && ev.title) || '', d.date || (ev && ev.date) || '', !!d.sticky);
+  }
+  const kind = String(d.kind || 'NAME').toUpperCase();
+  const name = String(d.name || '');
+  if (kind === 'STICKY' || kind === 'SCHEDULE') {
+    const ev = (events || []).find((x) => x && String(x.title || '') === name &&
+      (!d.date || String(x.date || '') === String(d.date || '')));
+    const body = (ev && String(ev.notes || '')) || ('日程「' + name + '」· ' + (d.date || '') + '（没有备注内容）');
+    return renderBody(body) + jumpOf(ev ? ev.uid : '', name, d.date || (ev && ev.date) || '', true);
+  }
+  return calRenderGpBodyHtml(byFence(kind, name));
+}
+if (typeof window !== 'undefined') {
+  window.gpLazyComputeHook = calGpLazyCompute;
+  window.calGpLazyCompute = calGpLazyCompute;
+}
+// ★ 2026-12-25：{list STICKY/SCHEDULE ... toMenu=true} 的日程菜单项（仅元数据＋跳转按钮，内容点选后现算）。
+function calGpScheduleMenuItems(rows, pattern, onlySticky) {
   const items = [];
   rows.forEach((it) => {
     if (!calGpSchedulePatternHit(it.title, it.date, it.src, pattern)) return;
     if (onlySticky && !it.sticky) return;
     const dup = it.duplicateCount > 1 ? ' · 同名同日第' + it.ordinal + '/' + it.duplicateCount + '项' : '';
     const label = it.title + ' · ' + it.date + dup;
-    const ev = events.find((x) => x && String(x.uid || '') === String(it.uid));
-    const notes = ev ? String(ev.notes || '') : '';
-    const body = notes || ('日程「' + it.title + '」· ' + it.date + '（没有备注内容）');
-    // ★ 2026-12-28：preview 走完整展开链（与便利贴窗口正文同口径），
-    //   但备注原文 >8K 时降级为纯 Markdown 摘要（≤4K）＋省略提示，避免整份草稿档完整展开
-    //   成十几 M 字符塞进 chip 的 data-content；跳往完整正文仍走下方「⚶ 跳转到该日程／便利贴」。
-    //   递归安全由 _calIncludeBodyDepth<5 保护（第 5 层自动降级为纯文本）。
-    let preview = body.length <= CAL_GP_PREVIEW_EXPAND_MAX
-      ? ((typeof calGpIncludeTextBodyHtml === 'function') ? calGpIncludeTextBodyHtml(body) : calGpIncludeTextBodyPlainHtml(body))
-      : calGpIncludeTextBodyPlainHtml(body.slice(0, CAL_GP_PREVIEW_PLAIN_MAX) +
-        '\n\n…（备注过长，已省略预览；点下方按钮查看完整内容）');
-    if (preview.length > CAL_GP_PREVIEW_HTML_MAX) {
-      preview = calGpIncludeTextBodyPlainHtml(body.slice(0, CAL_GP_PREVIEW_PLAIN_MAX) +
-        '\n\n…（预览内容过长，已省略；点下方按钮查看完整内容）');
-    }
-    const jump = '<div class="gp-menu-schedule-nav"><button type="button" class="gp-schedule-ref"' +
-      ' data-gp-schedule-uid="' + escapeHtml(it.uid) + '"' +
-      ' data-gp-schedule-title="' + escapeHtml(it.title) + '"' +
-      ' data-gp-schedule-date="' + escapeHtml(it.date) + '"' +
-      ' title="' + (it.sticky ? '开启对应便利贴并定位' : '询问是否临时设为便利贴并定位') + '">' +
-      '\u2316 跳转到该日程／便利贴</button></div>';
     const directive = '{locate STICKY=' + calMenuQuoteName(it.title) + ' DATE=' + calMenuQuoteName(it.date) + ' LINE=1}';
-    items.push({ label: label, quote: calMenuQuoteName(label), directive: directive, html: preview + jump });
+    items.push({
+      label: label, quote: calMenuQuoteName(label), directive: directive, html: '',
+      uid: it.uid, title: it.title, date: it.date, sticky: !!it.sticky
+    });
   });
   return items;
 }
 function calGpScheduleMenuBodyHtml(items) {
   const closeChip = '<button type="button" class="gp-menu-close-chip" data-gp-menu-close="1"' +
     ' title="全部关闭（折叠显示结果）" aria-label="全部关闭">✕</button>';
+  const escAttr = (s) => escapeHtml(s).replace(/"/g, '&quot;');
   const chips = closeChip + items.map((it, i) => '<button type="button" class="gp-menu-chip" data-menu-idx="' + i + '"' +
-    ' data-menu-directive="' + escapeHtml(it.directive || '') + '"' +
-    ' data-content="' + escapeHtml(calGpMenuPreviewCap(it.html || '')) + '">' + escapeHtml(it.label || '') + '</button>').join('');
+    ' data-gp-lazy="1"' +
+    ' data-menu-directive="' + escAttr(it.directive || '') + '"' +
+    (it.uid ? ' data-gp-schedule-uid="' + escAttr(it.uid) + '"' +
+      ' data-gp-schedule-title="' + escAttr(it.title || '') + '"' +
+      ' data-gp-schedule-date="' + escAttr(it.date || '') + '"' +
+      ' data-gp-schedule-sticky="' + (it.sticky ? '1' : '0') + '"' : '') +
+    '>' + escapeHtml(it.label || '') + '</button>').join('');
   return '<div class="gp-enum-chips is-menu gp-menu-chips">' + chips + '</div><div class="gp-menu-content"></div>';
 }
 function calGpDrawerScheduleListToMenu(box) {
@@ -3775,7 +3803,8 @@ function calGpPmenuBoxHtml(items, directive, folded, pattern, kind, allArg, show
     const navAttr = (it.hasFence || !useTerm) ? ' data-nav-name="' + escapeHtml(it.name) + '"' : '';
     const passBase = calGpNamePatternHit(it.name, pattern);
     const hide = (!passBase || (useTerm && !all && !it.hasFence)) ? ' hidden' : '';
-    return '<option value="' + i + '" data-content="' + escapeHtml(calGpMenuPreviewCap(calRenderGpBodyHtml(it.body))) + '"' +
+    return '<option value="' + i + '" data-gp-lazy="1"' +
+      ' data-gp-lazy-kind="' + (useTerm ? 'TERM' : 'NAME') + '" data-gp-lazy-name="' + escapeHtml(it.name) + '"' +
       ' data-item-name="' + escapeHtml(it.name) + '" data-fence="' + (it.hasFence ? '1' : '0') + '"' + navAttr + hide + '>' +
       prefix + brace + escapeHtml(it.name) + '</option>';
   }).join('');
@@ -3978,7 +4007,8 @@ function calGpPmenuInstall() {
     const out = box && box.querySelector ? box.querySelector('.gp-pmenu-content') : null;
     if (!out) return;
     const opt = sel.selectedOptions && sel.selectedOptions[0];
-    out.innerHTML = (opt && opt.getAttribute('data-content')) || '选择上方菜单项目以显示围栏小事件群的内容';
+    if (opt && opt.value) window.gpLazyFill(opt, out, '选择上方菜单项目以显示围栏小事件群的内容');
+    else out.innerHTML = '选择上方菜单项目以显示围栏小事件群的内容';
     const navBtn = box && box.querySelector ? box.querySelector('.gp-pmenu-nav-btn') : null;
     if (navBtn) {
       const navName = (opt && typeof opt.getAttribute === 'function') ? String(opt.getAttribute('data-nav-name') || '') : '';
@@ -4095,17 +4125,9 @@ function calExpandGpMenus(text, renderInsert, index, baseLine) {
   for (let k = tokens.length - 1; k >= 0; k--) {
     const t = tokens[k];
     const parsed = calParseMenuToken(t.token);
-    const items = (parsed.items || []).map((it) => {
-      let html = '';
-      try {
-        _calIncludeBodyDepth++;
-        try { html = calRenderWithIncludes(it.directive, index, base); }
-        finally { _calIncludeBodyDepth--; }
-      } catch (_) {
-        html = '<div class="gp-include-missing">无法展开此指令：' + calMenuEsc(it.directive) + '</div>';
-      }
-      return { kind: 'MENU', name: it.label, quote: it.quote, directive: it.directive, html: calGpMenuPreviewCap(html), hasNav: false };
-    });
+    const items = (parsed.items || []).map((it) => ({
+      kind: 'MENU', name: it.label, quote: it.quote, directive: it.directive, html: '', hasNav: false
+    }));
     const srcLine = base + out.slice(0, t.index).split('\n').length - 1;
     const box = renderInsert(parsed, items, t.token, parsed.showDirective !== false, parsed.folded, srcLine);
     out = out.slice(0, t.index) + box + out.slice(t.end);
@@ -4123,17 +4145,9 @@ function calProtectMenuTokensForNotes(raw, index) {
   tokens.forEach((t, n) => {
     out += src.slice(pos, t.index);
     const parsed = calParseMenuToken(t.token);
-    const items = (parsed.items || []).map((it) => {
-      let html = '';
-      try {
-        _calIncludeBodyDepth++;
-        try { html = calRenderWithIncludes(it.directive, index, 0); }
-        finally { _calIncludeBodyDepth--; }
-      } catch (_) {
-        html = '<div class="gp-include-missing">无法展开此指令：' + calMenuEsc(it.directive) + '</div>';
-      }
-      return { kind: 'MENU', name: it.label, quote: it.quote, directive: it.directive, html: calGpMenuPreviewCap(html), hasNav: false };
-    });
+    const items = (parsed.items || []).map((it) => ({
+      kind: 'MENU', name: it.label, quote: it.quote, directive: it.directive, html: '', hasNav: false
+    }));
     const srcLine = src.slice(0, t.index).split('\n').length - 1;
     boxes.push(calGpMenuBoxHtml(parsed, items, t.token, parsed.showDirective !== false, parsed.folded, srcLine));
     const newlines = (t.token.match(/\n/g) || []).length;
@@ -4155,8 +4169,9 @@ function calGpMenuBoxHtml(parsed, items, directive, showDirective, folded, srcLi
   const closeChip = '<button type="button" class="gp-menu-close-chip" data-gp-menu-close="1"' +
     ' title="全部关闭（折叠显示结果）" aria-label="全部关闭">✕</button>';
   const chips = closeChip + arr.map((it, i) => '<button type="button" class="gp-menu-chip" data-menu-idx="' + i + '"' +
+    ' data-gp-lazy="1"' +
     ' data-menu-directive="' + calMenuEsc(it.directive || '') + '"' +
-    ' data-content="' + calMenuEsc(calGpMenuPreviewCap(it.html || '')) + '">' + calMenuEsc(it.name || '') + '</button>').join('');
+    '>' + calMenuEsc(it.name || '') + '</button>').join('');
   const menuHtml = '<fieldset class="gp-include-box gp-pmenu-box gp-menu-box" data-gp-menu="1" data-gp-menu-items="' + spec + '"' +
     ' data-gp-menu-key="' + calMenuEsc(directive || '') + '"' +
     (Number.isFinite(+srcLine) ? ' data-gp-src-line="' + (+srcLine) + '"' : '') + '>' + legend + dirHtml +
@@ -4296,11 +4311,10 @@ function calEnumBodyHtml(items, layout, action) {
   // 🆕 2026-12-09：日程项目（STICKY/SCHEDULE）前缀用日程徽标 📅，⛔不带花刮号 { } 徽标。
   const isSched = (it) => it && (it.kind === 'STICKY' || it.kind === 'SCHEDULE');
   const attr = (it) => {
-    const html = calRenderGpBodyHtml(it.body);
     const nav = it.hasNav ? ' data-nav-name="' + escapeHtml(it.name) + '"' : '';
     const sched = isSched(it)
       ? ' data-nav-date="' + escapeHtml(it.date || '') + '" data-nav-line="' + (it.line || 1) + '"' : '';
-    return ' data-content="' + escapeHtml(calGpMenuPreviewCap(html)) + '" data-item-name="' + escapeHtml(it.name) + '"' +
+    return ' data-gp-lazy="1" data-item-name="' + escapeHtml(it.name) + '"' +
       ' data-nav-kind="' + escapeHtml(it.kind) + '"' + nav + sched;
   };
   const label = (it) => isSched(it) ? '\u{1F4C5} ' + escapeHtml(it.name)
@@ -4698,7 +4712,7 @@ function calGpEnumInstall() {
       return;
     }
     const out = box.querySelector ? box.querySelector('.gp-pmenu-content') : null;
-    if (out) out.innerHTML = String(ref.getAttribute('data-content') || '选择上方菜单项目以显示内容');
+    if (out) window.gpLazyFill(ref, out, '选择上方菜单项目以显示内容');
     if (navBtn) {
       navBtn.hidden = !name;
       // ★ pmenu 的定位委托按 data-gp-pmenu-kind 决定 TERM/NAME，enum 必须同步写。
@@ -4767,7 +4781,7 @@ function calGpMenuInstall() {
     if (chip.classList) chip.classList.add('is-selected');
     chip.setAttribute('data-gp-menu-selected', '1');
     const out = box.querySelector ? box.querySelector('.gp-menu-content') : null;
-    if (out) out.innerHTML = String(chip.getAttribute('data-content') || '');
+    if (out) window.gpLazyFill(chip, out, '');
     if (restore) box.setAttribute('data-gp-menu-restored', '1');
     else {
       const idx = chip.getAttribute('data-menu-idx');

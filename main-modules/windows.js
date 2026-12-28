@@ -1895,6 +1895,45 @@ ipcMain.handle('sticky-note-refresh-complete', (e, arg) => {
   }
   return { success: true };
 });
+// 🆕 2026-12-28：全懒渲染——便利贴点选/右键时按需向 Calendar 主窗请求单条选项 HTML。
+//   复用 sticky-note-refresh 同口径的 requestId + 超时 + calendarWebContentsId 校验。
+const pendingGpLazyPreviews = new Map();
+let gpLazyReqSeq = 0;
+ipcMain.handle('gp-lazy-preview-request', async (e, arg) => {
+  const descriptor = arg && arg.descriptor;
+  if (!descriptor || typeof descriptor !== 'object') {
+    return { ok: false, html: '', message: '缺少按需渲染参数' };
+  }
+  if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) {
+    return { ok: false, html: '', message: 'Calendar 主窗未开启，无法展开内容' };
+  }
+  const requestId = 'gplazy-' + Date.now().toString(36) + '-' + (++gpLazyReqSeq);
+  return await new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      const pending = pendingGpLazyPreviews.get(requestId);
+      if (!pending) return;
+      pendingGpLazyPreviews.delete(requestId);
+      resolve({ ok: false, html: '', message: '按需渲染等待超时，请确认 Calendar 已开启后重试' });
+    }, 15000);
+    pendingGpLazyPreviews.set(requestId, {
+      resolve, timer, calendarWebContentsId: mainWindow.webContents.id
+    });
+    mainWindow.webContents.send('gp-lazy-preview-request', { requestId, descriptor });
+  });
+});
+ipcMain.handle('gp-lazy-preview-complete', (e, arg) => {
+  const requestId = arg && arg.requestId;
+  const pending = typeof requestId === 'string' ? pendingGpLazyPreviews.get(requestId) : null;
+  if (!pending || pending.calendarWebContentsId !== e.sender.id) return { ok: false };
+  clearTimeout(pending.timer);
+  pendingGpLazyPreviews.delete(requestId);
+  pending.resolve({
+    ok: !!arg.ok,
+    html: typeof arg.html === 'string' ? arg.html : '',
+    message: typeof arg.message === 'string' ? arg.message : ''
+  });
+  return { ok: true };
+});
 // 🆕 便利贴「编辑模式」回写：唤醒 Calendar 后，由其渲染进程按既有流程写回 calendar.md
 ipcMain.handle('sticky-note-save-edit', async (e, arg) => {
   try {

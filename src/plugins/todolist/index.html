@@ -8866,6 +8866,22 @@
     if (window.electronAPI && typeof window.electronAPI.onStickyRefreshRequest === 'function') {
       window.electronAPI.onStickyRefreshRequest(function (p) { tlOnStickyRefreshRequest(p); });
     }
+    // 🆕 2026-12-28：便利贴按需渲染单条选项内容（全懒渲染）——主窗本地现算后回传，不写 .md
+    if (window.electronAPI && typeof window.electronAPI.onGpLazyPreviewRequest === 'function') {
+      window.electronAPI.onGpLazyPreviewRequest(async function (p) {
+        if (!p || !p.requestId) return;
+        let ok = false, html = '', message = '';
+        try {
+          if (typeof tlGpLazyCompute === 'function') {
+            html = String(tlGpLazyCompute(p.descriptor) || '');
+            ok = true;
+          } else message = 'Calendar 按需渲染尚未就绪';
+        } catch (e) { message = (e && e.message) || String(e); }
+        try {
+          await window.electronAPI.invoke('gp-lazy-preview-complete', { requestId: p.requestId, ok, html, message });
+        } catch (e) {}
+      });
+    }
     // 🆕 2026-12-19 方案A+：便利贴回写跳过了同步重绘，补绘走「双触发 + 统一收口」。
     //    背景：120ms 定时补绘会占住主窗主线程 6s、撞上第二次落盘（落盘② 3s→6.6s）；
     //          纯「等用户碰主窗」又时刷新时不刷新（用户没碰就一直旧）。
