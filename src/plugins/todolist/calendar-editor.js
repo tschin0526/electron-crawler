@@ -7302,7 +7302,8 @@
         '<span class="gp-pmenu-filter-count">' + initCount + '/' + rawItems.length + '</span></div>';
       const body = (initCount
         ? '<div class="gp-pmenu-nav-row"><select class="gp-pmenu-select" aria-label="' + selLabel + '"><option value="">请选择' + selLabel + '…</option>' + opts + '</select>' +
-          '<button type="button" class="gp-pmenu-nav-btn" hidden title="跳转到该围栏小事件群">定位</button></div>' +
+          '<button type="button" class="gp-pmenu-nav-btn" hidden title="跳转到该围栏小事件群">定位</button>' +
+          '<button type="button" class="gp-pmenu-win-btn" hidden title="以独立窗体显示该选项内容">独立窗</button></div>' +
           '<div class="gp-pmenu-content">选择上方菜单项目以显示围栏小事件群的内容</div>'
         : tlGpListMissingHtml(useTerm ? 'pmenu-term' : 'name', pattern));
       const fold = tlGpFoldControlHtml(folded);
@@ -7351,10 +7352,15 @@
       const out = box.querySelector ? box.querySelector('.gp-pmenu-content') : null;
       if (cur && cur.hidden && out) {
         out.innerHTML = '选择上方菜单项目以显示围栏小事件群的内容';
-        const navBtn = box.querySelector('.gp-pmenu-nav-btn');
+        const navBtn = box.querySelector('.gp-pmenu-nav-btn:not(.gp-pmenu-win-btn)');
         if (navBtn) {
           navBtn.hidden = true;
           navBtn.removeAttribute('data-nav-name');
+        }
+        const winBtn = box.querySelector('.gp-pmenu-win-btn');
+        if (winBtn) {
+          winBtn.hidden = true;
+          winBtn.removeAttribute('data-win-name');
         }
       }
     }
@@ -7410,13 +7416,21 @@
         const opt = sel.selectedOptions && sel.selectedOptions[0];
         if (opt && opt.value) window.gpLazyFill(opt, out, '选择上方菜单项目以显示围栏小事件群的内容');
         else out.innerHTML = '选择上方菜单项目以显示围栏小事件群的内容';
-        // ★ 定位按钮与选中项同源：同步显隐＋目标名称（翻页回填走同一口径）。
-        const navBtn = box && box.querySelector ? box.querySelector('.gp-pmenu-nav-btn') : null;
+        // ★ 定位／独立窗两颗按钮与选中项同源：同步显隐＋目标名称（翻页回填走同一口径）。
+        const navBtn = box && box.querySelector ? box.querySelector('.gp-pmenu-nav-btn:not(.gp-pmenu-win-btn)') : null;
         if (navBtn) {
           const navName = (opt && typeof opt.getAttribute === 'function') ? String(opt.getAttribute('data-nav-name') || '') : '';
           navBtn.hidden = !navName;
           if (navName) navBtn.setAttribute('data-nav-name', navName);
           else navBtn.removeAttribute('data-nav-name');
+        }
+        const winBtn = box && box.querySelector ? box.querySelector('.gp-pmenu-win-btn') : null;
+        if (winBtn) {
+          const winName = (opt && typeof opt.getAttribute === 'function') ? String(opt.getAttribute('data-item-name') || '') : '';
+          const hasSel = !!(opt && opt.value);
+          winBtn.hidden = !hasSel || !winName;
+          if (winName && hasSel) winBtn.setAttribute('data-win-name', winName);
+          else winBtn.removeAttribute('data-win-name');
         }
       });
       document.addEventListener('input', (e) => {

@@ -2049,6 +2049,14 @@
     }
     return Promise.resolve('<div class="gp-include-missing">当前环境不支持按需展开</div>');
   }
+  // ★ 2026-12-28：按需填入的 HTML 里可能含 {include picture} 的 <img data-gp-pic>，
+  //   必须在注入后补跑各端图片 src 水合（主窗 hydrateIncludePictures / 便利贴 noteResolveIncludePictures /
+  //   独立窗体 resolveLazyPictures），否则只显示 alt 文字。
+  function gpLazyPictureFill(root) {
+    if (!root || typeof root.querySelectorAll !== 'function') return;
+    const hook = (typeof window !== 'undefined' && window.gpLazyPictureHook) || null;
+    if (typeof hook === 'function') { try { hook(root); } catch (e) {} }
+  }
   function gpLazyFill(ref, out, emptyText) {
     if (!out) return Promise.resolve();
     const seq = (out.__gpLazySeq || 0) + 1;
@@ -2056,12 +2064,14 @@
     const key = gpLazyKeyOf(ref);
     if (key && gpLazyCache.has(key)) {
       out.innerHTML = gpLazyCache.get(key);
+      gpLazyPictureFill(out);
       return Promise.resolve();
     }
     out.innerHTML = '<div class="gp-include-missing">正在展开内容…</div>';
     return gpLazyResolve(ref).then((html) => {
       if (seq !== out.__gpLazySeq) return;
       out.innerHTML = html || (emptyText || '选择上方菜单项目以显示内容');
+      gpLazyPictureFill(out);
     });
   }
   if (typeof window !== 'undefined') {
@@ -3970,7 +3980,8 @@
       '<span class="gp-pmenu-filter-count">' + initCount + '/' + rawItems.length + '</span></div>';
     const body = (initCount
       ? '<div class="gp-pmenu-nav-row"><select class="gp-pmenu-select" aria-label="' + selLabel + '"><option value="">请选择' + selLabel + '…</option>' + opts + '</select>' +
-        '<button type="button" class="gp-pmenu-nav-btn" hidden title="跳转到该围栏小事件群">定位</button></div>' +
+        '<button type="button" class="gp-pmenu-nav-btn" hidden title="跳转到该围栏小事件群">定位</button>' +
+        '<button type="button" class="gp-pmenu-win-btn" hidden title="以独立窗体显示该选项内容">独立窗</button></div>' +
         '<div class="gp-pmenu-content">选择上方菜单项目以显示围栏小事件群的内容</div>'
       : gpGpListMissingHtml(useTerm ? 'pmenu-term' : 'name', pattern, D));
     const fold = gpGpFoldControlHtml(folded);
@@ -3983,6 +3994,38 @@
   }
   // 单一委派：桌面主窗与便利贴都载入本引擎；共用 window.__gpPmenuBound 防止重复绑定。
   function gpPmenuInstall() {
+    // ★ 2026-12-28：{pmenu}「独立窗」按钮——三点桌面窗（主窗/便利贴/独立窗体）共用本委派，
+    //   挂在 __gpPmenuBound 早退之前；复用 gpLazyResolve（与结果区同源、600 条缓存）＋
+    //   openContentWindow（与 include 选项右键「以独立窗体显示内容」单一来源），⛔不写 .md。
+    if (typeof window !== 'undefined' && !window.__gpPmenuWinBound) {
+      window.__gpPmenuWinBound = true;
+      if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+        document.addEventListener('click', (e) => {
+          const btn = e.target && e.target.closest && e.target.closest('.gp-pmenu-win-btn');
+          if (!btn || btn.hidden) return;
+          const box = typeof btn.closest === 'function' ? btn.closest('.gp-pmenu-box') : null;
+          const sel = box && box.querySelector ? box.querySelector('.gp-pmenu-select') : null;
+          const opt = sel && sel.selectedOptions && sel.selectedOptions[0];
+          const name = String((opt && opt.getAttribute('data-item-name')) || btn.getAttribute('data-win-name') || '').trim();
+          if (!box || !opt || !opt.value || !name) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const resolve = (typeof window !== 'undefined' && typeof window.gpLazyResolve === 'function')
+            ? window.gpLazyResolve : null;
+          Promise.resolve(resolve ? resolve(opt) : '')
+            .then((html) => openContentWindow({
+              id: 'pmenu:' + name,
+              title: name,
+              html: html,
+              sourceEl: (typeof document !== 'undefined' && document.getElementById('note')) || box,
+              bodyEl: (typeof document !== 'undefined' && document.getElementById('body')) || box,
+              emptyText: '<p>该选项暂无可显示内容</p>',
+              dark: typeof document !== 'undefined' && !!document.body && document.body.classList.contains('dark')
+            }))
+            .catch(() => {});
+        });
+      }
+    }
     if (typeof window !== 'undefined') {
       if (window.__gpPmenuBound) return;
       window.__gpPmenuBound = true;
@@ -4045,14 +4088,23 @@
       gpSyncPmenuNavBtn(box, null);
     }
   }
-  // ★ 定位按钮显隐／目标名与选中项同源；便利贴翻页回填也复用（⛔别在回填里另写一套）。
+  // ★ 定位／独立窗两颗按钮显隐与目标名与选中项同源；便利贴翻页回填也复用（⛔别在回填里另写一套）。
   function gpSyncPmenuNavBtn(box, opt) {
-    const navBtn = box && box.querySelector ? box.querySelector('.gp-pmenu-nav-btn') : null;
-    if (!navBtn) return;
+    const navBtn = box && box.querySelector ? box.querySelector('.gp-pmenu-nav-btn:not(.gp-pmenu-win-btn)') : null;
+    const winBtn = box && box.querySelector ? box.querySelector('.gp-pmenu-win-btn') : null;
+    const hasSel = !!(opt && opt.value);
     const navName = (opt && typeof opt.getAttribute === 'function') ? String(opt.getAttribute('data-nav-name') || '') : '';
-    navBtn.hidden = !navName;
-    if (navName) navBtn.setAttribute('data-nav-name', navName);
-    else navBtn.removeAttribute('data-nav-name');
+    if (navBtn) {
+      navBtn.hidden = !navName;
+      if (navName) navBtn.setAttribute('data-nav-name', navName);
+      else navBtn.removeAttribute('data-nav-name');
+    }
+    if (winBtn) {
+      const winName = (opt && typeof opt.getAttribute === 'function') ? String(opt.getAttribute('data-item-name') || '') : '';
+      winBtn.hidden = !hasSel || !winName;
+      if (winName && hasSel) winBtn.setAttribute('data-win-name', winName);
+      else winBtn.removeAttribute('data-win-name');
+    }
   }
   gpPmenuInstall();
   // ========== 🆕 2026-12-04：{enum TERM="X",NAME="Y" …} 主动列举选单（共享 VIEW 引擎） ==========

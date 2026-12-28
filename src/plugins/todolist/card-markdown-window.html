@@ -312,6 +312,40 @@
 <!-- 🆕 与便利贴共用同一份纯 DOM 交互引擎：{menu} 切换/全部关闭、{enum}/{pmenu} 切换、折叠 checkbox、emoji 角标。
      本窗体无 __tlMenuBound / __calMenuBound，加载后自动接管；⛔不写回 calendar.md -->
 <script src="view-sticky-rules.js"></script>
+<!-- 🆕 2026-12-28：全懒渲染——独立窗体无全量索引，点选选项时经既有 electronAPI.invoke 向主窗按需现算 -->
+<script>
+  window.gpLazyIpcHook = function (descriptor) {
+    if (!window.electronAPI || typeof window.electronAPI.invoke !== 'function') {
+      return Promise.resolve({ ok: false, html: '', message: '当前环境不支持按需展开' });
+    }
+    return window.electronAPI.invoke('gp-lazy-preview-request', { descriptor: descriptor });
+  };
+  // {include picture}：本窗体无 Node 权限，走与主窗同口径的 resolve-picture-path 注入 <img src>
+  function resolveLazyPictures(root) {
+    var scope = root || document;
+    if (!scope.querySelectorAll || !window.electronAPI || typeof window.electronAPI.invoke !== 'function') return;
+    var imgs = scope.querySelectorAll('img.gp-include-picture[data-gp-pic]');
+    Array.prototype.forEach.call(imgs || [], function (img) {
+      var name = img.getAttribute('data-gp-pic') || '';
+      if (!name || img.getAttribute('src') || img.dataset.gpPicState === 'pending' || img.dataset.gpPicState === 'missing') return;
+      var fail = function (msg) { img.classList.add('pic-missing'); img.alt = '\u{1F5BC}\uFE0F ' + (msg || name); };
+      img.dataset.gpPicState = 'pending';
+      window.electronAPI.invoke('resolve-picture-path', { name: name }).then(function (res) {
+        if (res && res.success && res.url) {
+          img.classList.remove('pic-missing');
+          img.alt = name;
+          img.onerror = function () { fail('图片载入失败：' + name); };
+          img.dataset.gpPicState = 'done';
+          img.src = res.url;
+        } else {
+          img.dataset.gpPicState = 'missing';
+          fail((res && res.error) || ('找不到图片：' + name));
+        }
+      }).catch(function () { img.dataset.gpPicState = ''; });
+    });
+  }
+  window.gpLazyPictureHook = resolveLazyPictures;
+</script>
 </head>
 <body>
   <div class="topbar" id="title">卡片</div>
@@ -364,6 +398,7 @@
           contentEl.classList.remove('content');
           document.body.classList.add('is-gp-include');
         }
+        resolveLazyPictures(contentEl);
         reapplyDocSearch();
       } catch (e) {
         document.getElementById('content').textContent = '内容解析失败：' + e.message;

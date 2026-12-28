@@ -10,6 +10,7 @@ const fs = require('fs');
 const { ipcRenderer } = require('electron');
 // ★ 2026-12-28：全懒渲染——便利贴窗无全量索引，按需向主窗请求单条选项 HTML（复用主进程 requestId 中转）
 window.gpLazyIpcHook = (descriptor) => ipcRenderer.invoke('gp-lazy-preview-request', { descriptor });
+window.gpLazyPictureHook = (root) => noteResolveIncludePictures(root);
 // 背景色候选（含纯黑 #000000 与纯白 #FFFFFF；共 30 色，网格 6 列 = 5 行）
 const PALETTE = [
   '#FFFFFF', '#000000', '#FF3B30', '#FF9500', '#FFCC00', '#34C759',
@@ -5355,8 +5356,8 @@ function mergeAlertUpdatesIntoDraft(draft, previousNotes, latestNotes) {
 // ===== {include picture="X"}：把日历档同目录图片的绝对路径写进 <img src> =====
 //   便利贴窗有 nodeIntegration + FILE（calendar.md 绝对路径），同步解析、无翻页竞态；
 //   主窗无 Node 权限，走 IPC resolve-picture-path（同一口径：只接受同目录裸档名）。
-function noteResolveIncludePictures() {
-  const body = document.getElementById('body');
+function noteResolveIncludePictures(root) {
+  const body = root || document.getElementById('body');
   if (!body || !FILE) return;
   const imgs = body.querySelectorAll('img.gp-include-picture[data-gp-pic]');
   if (!imgs || !imgs.length) return;
@@ -5439,7 +5440,9 @@ function noteRestorePmenuSelection() {
     const chip = box.querySelector ? box.querySelector('.gp-enum-chip[data-gp-enum-selected="1"]') : null;
     const menuChip = box.querySelector ? box.querySelector('.gp-menu-chip[data-gp-menu-selected="1"]') : null;
     const out = box.querySelector ? box.querySelector('.gp-pmenu-content') : null;
-    const navBtn = box.querySelector ? box.querySelector('.gp-pmenu-nav-btn') : null;
+    const navBtn = box.querySelector ? box.querySelector('.gp-pmenu-nav-btn:not(.gp-pmenu-win-btn)') : null;
+    // 🆕 2026-12-28：{pmenu} 独立窗按钮与选中项同源（翻页回填也要恢复显隐与目标名）。
+    const winBtn = box.querySelector ? box.querySelector('.gp-pmenu-win-btn') : null;
     // 🆕 {menu}：主进程已把选中 chip 标进 HTML，交 VIEW 引擎静默回填框内结果。
     if (box.classList && box.classList.contains('gp-menu-box')) {
       // ★ 2026-12-10：翻页回来若 chip 整排缺失（结果内容覆盖菜单项），先用真值 data-gp-menu-items 重建，
@@ -5473,6 +5476,12 @@ function noteRestorePmenuSelection() {
       navBtn.hidden = !navName || !opt.value;
       if (navName && opt.value) navBtn.setAttribute('data-nav-name', navName);
       else navBtn.removeAttribute('data-nav-name');
+    }
+    if (winBtn) {
+      const winName = (opt && typeof opt.getAttribute === 'function') ? String(opt.getAttribute('data-item-name') || '') : '';
+      winBtn.hidden = !opt || !opt.value || !winName;
+      if (winName && opt && opt.value) winBtn.setAttribute('data-win-name', winName);
+      else winBtn.removeAttribute('data-win-name');
     }
     if (!opt || !opt.value) return;
     if (typeof window.gpLazyFill === 'function') window.gpLazyFill(opt, out, '');

@@ -2479,12 +2479,12 @@
     /* 🆕 2026-11-22：选框旁的「定位」按钮（选中项有围栏说明才显示） */
     .gp-pmenu-nav-row { display: flex; align-items: center; gap: .5em; }
     .gp-pmenu-nav-row .gp-pmenu-select { flex: 1 1 auto; width: auto; }
-    .gp-pmenu-nav-btn {
+    .gp-pmenu-nav-btn, .gp-pmenu-win-btn {
       flex: 0 0 auto; font: inherit; font-size: .85em; padding: .35em .7em; white-space: nowrap;
       border: 1px solid rgba(212,175,55,.7); border-radius: 6px;
       background: rgba(212,175,55,.12); color: var(--ev-text, #333); cursor: pointer;
     }
-    .gp-pmenu-nav-btn[hidden] { display: none; }
+    .gp-pmenu-nav-btn[hidden], .gp-pmenu-win-btn[hidden] { display: none; }
     /* 🆕 2026-12-04：{enum} 主动列举选单（横式 chip ＋ 参数栏） */
     .gp-enum-chips { display: flex; flex-wrap: wrap; align-items: center; gap: .35em; }
     /* 🆕 2026-12-09：layout=menu —— 全部项目排成一行、可左右滑动（不换行），看得到画面外的项目。 */
@@ -8866,7 +8866,11 @@
     if (window.electronAPI && typeof window.electronAPI.onStickyRefreshRequest === 'function') {
       window.electronAPI.onStickyRefreshRequest(function (p) { tlOnStickyRefreshRequest(p); });
     }
-    // 🆕 2026-12-28：便利贴按需渲染单条选项内容（全懒渲染）——主窗本地现算后回传，不写 .md
+    // 🆕 2026-12-28：按需填入的选项内容里若含 {include picture}，注入后立即补跑图片 src 水合
+    window.gpLazyPictureHook = function (root) {
+      if (typeof hydrateIncludePictures === 'function') hydrateIncludePictures(root);
+    };
+    // 🆕 2026-12-28：便利贴/独立窗体按需渲染单条选项内容（全懒渲染）——主窗本地现算后回传，不写 .md
     if (window.electronAPI && typeof window.electronAPI.onGpLazyPreviewRequest === 'function') {
       window.electronAPI.onGpLazyPreviewRequest(async function (p) {
         if (!p || !p.requestId) return;

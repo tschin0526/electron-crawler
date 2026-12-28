@@ -148,12 +148,12 @@
     /* 🆕 2026-11-22：选框旁的「定位」按钮（选中项有围栏说明才显示） */
     .gp-pmenu-nav-row { display: flex; align-items: center; gap: .5em; }
     .gp-pmenu-nav-row .gp-pmenu-select { flex: 1 1 auto; width: auto; }
-    .gp-pmenu-nav-btn {
+    .gp-pmenu-nav-btn, .gp-pmenu-win-btn {
       flex: 0 0 auto; font: inherit; font-size: .85em; padding: .35em .7em; white-space: nowrap;
       border: 1px solid rgba(212,175,55,.7); border-radius: 6px;
       background: rgba(212,175,55,.12); color: var(--ev-text, #333); cursor: pointer;
     }
-    .gp-pmenu-nav-btn[hidden] { display: none; }
+    .gp-pmenu-nav-btn[hidden], .gp-pmenu-win-btn[hidden] { display: none; }
     /* 🆕 2026-12-04：{enum} 主动列举选单（横式 chip ＋ 参数栏） */
     .gp-enum-chips { display: flex; flex-wrap: wrap; align-items: center; gap: .35em; }
     /* 🆕 2026-12-09：layout=menu —— 全部项目排成一行、可左右滑动（不换行），看得到画面外的项目。 */
