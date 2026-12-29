@@ -376,6 +376,18 @@ function pruneGpParamTempByHtml(id, html) {
       delete rec[key];
       changed = true;
     });
+    // ★ 2026-12-29：临时过滤栏的控件键是 pattern，但指令原文写的是 SCHEDULE=/STICKY=/NAME=/TERM=/TEXT=。
+    //   只有「原文变了 / ordinal 偏移导致 .gp-include-directive 与写入时签名不同」才清掉旧 pattern，
+    //   否则每次 HTML 刷新都会把用户临时筛选清空（翻页/折叠后临时关键字丢失）。
+    //   原文改了关键字（如 *在* → *编*）时，changed 行的旧 pattern 必须让位给新原文，
+    //   避免把旧关键字盖回新值，或串到同页另一行的「当前执行」。
+    if (/\b(?:SCHEDULE|STICKY|NAME|TERM|TEXT)\s*=/i.test(directive)) {
+      const dirMismatch = typeof rec.__dir !== 'string' || rec.__dir !== directive;
+      if (dirMismatch) {
+        if (Object.prototype.hasOwnProperty.call(rec, 'pattern')) { delete rec.pattern; changed = true; }
+        if (Object.prototype.hasOwnProperty.call(rec, 'kw')) { delete rec.kw; changed = true; }
+      }
+    }
     if (changed) {
       if (Object.keys(rec).length) state.set(n, rec);
       else state.delete(n);
@@ -391,7 +403,15 @@ function applyGpParamTempToHtml(id, html) {
   // ordinal 一律按 .gp-include-box 在页面中的顺序；include/list/pmenu 共用，渲染端同口径读取。
   return html.replace(/(<fieldset class="gp-include-box[^"]*"[^>]*>[\s\S]*?<\/fieldset>)/g, (box) => {
     const n = ++ord;
-    const rec = state && state.get(n);
+    const rec0 = state && state.get(n);
+    // ★ 2026-12-29：缓存按 ordinal 命中，同页结果框数量/顺序变动时会串到别行。
+    //   写入时附 .gp-include-directive 原文签名；签名不符一律不套，避免跨行污染（如第一行 *编* 串到第二行）。
+    const dm = /<div class="gp-include-directive"[^>]*>([\s\S]*?)<\/div>/.exec(box);
+    const directive = dm ? String(dm[1])
+      .replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+      .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&') : '';
+    //   缓存只在写入签名与当前框原文完全一致时套用；内存态重启即清，无历史无签名记录。
+    const rec = (rec0 && String(rec0.__dir == null ? '' : rec0.__dir) === directive) ? rec0 : null;
     let out = box.replace(/(<input\b[^>]*\bdata-gp-temp-param="([^"]+)"[^>]*>)/g, (input, _all, key) => {
       let clean = input.replace(/\s+data-gp-temp-ord="[^"]*"/g, '');
       let attrs = ' data-gp-temp-ord="' + n + '"';
@@ -2413,7 +2433,10 @@ ipcMain.handle('gp-param-temp-set', (e, arg) => {
   if (arg.params && typeof arg.params === 'object') Object.assign(rec, arg.params);
   if (typeof arg.kw === 'string') { rec.kw = arg.kw; rec.pattern = arg.kw; }
   if (typeof arg.all === 'boolean') rec.all = arg.all;
-  if (!Object.keys(rec).some((k) => rec[k] !== '' && rec[k] != null)) s.delete(ord);
+  // ★ 2026-12-29：记录写入时的指令原文签名，供 applyGpParamTempToHtml 校验，防止 ordinal 偏移串参。
+  //   统一存空串而非删键：任何写入路径都必须有签名，无签名即视为不可套用。
+  rec.__dir = typeof arg.directive === 'string' ? arg.directive.trim() : '';
+  if (!Object.keys(rec).some((k) => k !== '__dir' && rec[k] !== '' && rec[k] != null)) s.delete(ord);
   else s.set(ord, rec);
   if (!s.size) gpParamTempState.delete(id);
   return true;

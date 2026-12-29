@@ -5384,11 +5384,19 @@ function noteResolveIncludePictures(root) {
 function noteSetBodyHtml(html) {
   const body = document.getElementById('body');
   if (!body) return;
+  // ★ 2026-12-29：正文重建前暂存尚未「↓ 保存设定」的 {menu} 项目编辑
+  //   （点「✎ 指令」取名称候选会触发 sticky-note-order → sticky-note-refresh → 此处重建）。
+  const V = window.ViewStickyRules;
+  const dirtyMenus = (V && typeof V.captureDirtyMenus === 'function') ? V.captureDirtyMenus(body) : null;
   body.innerHTML = html;
   noteUserScrollSinceRender = false;   // ★ 正文重建后恢复「夹小保护」，直到用户主动卷动
   noteRestorePmenuSelection();   // ★ 同步回填已选菜单项的结果（选中态已由主进程注入 selected）
   noteRestoreGpParamFilters();   // ★ 主进程注入的临时参数值要立刻作用到 option/li 显隐
   noteResolveIncludePictures();
+  // ★ 重建后再按「文本中的指令」原文回填未保存的菜单项目，避免「三百」这类刚加入项目消失
+  if (dirtyMenus && dirtyMenus.length && V && typeof V.restoreDirtyMenus === 'function') {
+    V.restoreDirtyMenus(body, dirtyMenus);
+  }
   // ★ 定位信标期间 body 被重建（补跑通知/内容刷新）→ 信标本身挂 body 不受影响，但目标位置可能变。
   //   在下一帧按同一个 unit 重新找节点 + 重画信标到新位置（flashUnit 口径）。只在保护窗未过期时补，
   //   避免影响普通刷新。
@@ -5513,7 +5521,11 @@ function noteInitIncludeFoldDelegate() {
       params[key] = c.type === 'checkbox' ? !!c.checked : String(c.value == null ? '' : c.value);
     });
     if (overrides && typeof overrides === 'object') Object.assign(params, overrides);
-    ipcRenderer.invoke('gp-param-temp-set', { key: KEY, idx: IDX, ord, params }).catch(() => {});
+    // ★ 2026-12-29：附带本框「文本中的指令」原文签名；主进程按签名校验缓存，
+    //   防止同页结果框增删导致 ordinal 偏移时把别行的临时过滤值套到这一行。
+    const dirEl = box.querySelector ? box.querySelector('.gp-include-directive') : null;
+    const directive = dirEl ? String(dirEl.textContent || '').trim() : '';
+    ipcRenderer.invoke('gp-param-temp-set', { key: KEY, idx: IDX, ord, params, directive }).catch(() => {});
     // folded 是唯一同时有两套 UI（参数栏 + legend 折叠箭头）的参数：两个缓存必须一起写，
     //   否则翻页后「参数栏 checked」与「实际折叠态」会各说各话。
     if (Object.prototype.hasOwnProperty.call(params, 'folded')) {
@@ -6393,6 +6405,14 @@ function applyNoteContent(arg) {
   if (IS_FLIP && (!arg || arg.key !== KEY || +arg.idx !== IDX)) return;
   const previousNotes = (refMeta.get(KEY) || {}).notes;
   rememberRefMeta(arg);
+  // ★ 2026-12-29：本地刚确认写入的权威 notes 尚未与远程收敛时，⛔不得用陈旧推送的 arg.html 覆盖正文。
+  //   rememberRefMeta 虽已保护 refMeta.notes，但原实现仍把 arg.html 灌进 #body → 保存后便利贴
+  //   一直显示旧指令/旧结果，必须重启清空 refMeta 才恢复；此处直接挡住未收敛的陈旧推送。
+  const _localMeta = refMeta.get(arg && arg.key) || {};
+  if (_localMeta.__localWrite && arg && arg.notes !== undefined && arg.notes !== null &&
+      String(arg.notes) !== String(_localMeta.notes || '')) {
+    return;
+  }
   if (editMode) {
     const editArea = document.getElementById('editArea');
     const latestNotes = getEventNotes();
@@ -11514,12 +11534,14 @@ function noteMarkerMenuItemsControl(f) {
   addLabel.placeholder = '菜单项标签'; addLabel.spellcheck = false; addLabel.autocomplete = 'off';
   const addDir = document.createElement('input');
   addDir.type = 'text'; addDir.className = 'nm-menu-add-dir';
-  addDir.placeholder = '指令原文（如 {list NAME }），也可加入后点「✎ 指令」';
+  addDir.placeholder = '指令原文（点 ▼ 选花指令框架，也可自行输入）';
   addDir.spellcheck = false; addDir.autocomplete = 'off';
   const addBtn = document.createElement('button');
   addBtn.type = 'button'; addBtn.className = 'nm-menu-add-btn';
   addBtn.textContent = '\uFF0B 加入';
-  add.appendChild(addLabel); add.appendChild(addDir); add.appendChild(addBtn);
+  add.appendChild(addLabel);
+  add.appendChild(window.GpDirectiveSchema ? window.GpDirectiveSchema.wrapDirectivePickInput(addDir) : addDir);
+  add.appendChild(addBtn);
   wrap.appendChild(add);
 
   const readSpecs = () => noteMarkerParseMenuItemsText(hidden.value);
@@ -11593,7 +11615,7 @@ function noteMarkerMenuItemsControl(f) {
         const dirInput = document.createElement('input');
         dirInput.type = 'text';
         dirInput.className = 'nm-menu-item-dir-input';
-        dirInput.placeholder = '指令原文（如 {list NAME }）';
+        dirInput.placeholder = '指令原文（点 ▼ 选花指令框架）';
         dirInput.spellcheck = false; dirInput.autocomplete = 'off';
         dirInput.value = String(it.directive || '');
         dirInput.addEventListener('input', () => {
@@ -11608,7 +11630,7 @@ function noteMarkerMenuItemsControl(f) {
           commitSilent(live);
         });
         dirInput.addEventListener('blur', () => { renderList(); });
-        code.parentNode.insertBefore(dirInput, code.nextSibling);
+        code.parentNode.insertBefore(window.GpDirectiveSchema ? window.GpDirectiveSchema.wrapDirectivePickInput(dirInput) : dirInput, code.nextSibling);
         editBtn.textContent = '\u2713 完成';
         dirInput.focus();
       });

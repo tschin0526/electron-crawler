@@ -160,11 +160,164 @@
       });
     });
   }
+  // ===== 🆕 2026-12-29：{menu} 项目「指令原文」下拉「花指令框架」 =====
+  //   精简骨架：只带入指令头与主键，用户可再逐步补充参数（不写 .md、不写 localStorage）。
+  const DIRECTIVE_SKELETONS = [
+    { text: '{list NAME}',        tip: '具名花刮号清单' },
+    { text: '{list SCHEDULE}',    tip: '日程清单（SCHEDULE/STICKY 通用）' },
+    { text: '{list STICKY}',      tip: '日程清单（保留 STICKY 头字）' },
+    { text: '{list TERM}',        tip: '术语清单' },
+    { text: '{include NAME}',     tip: '插入具名花刮号内容' },
+    { text: '{include SCHEDULE}', tip: '按日程标题插入备注正文' },
+    { text: '{include STICKY}',   tip: '按日程标题插入备注正文（保留 STICKY）' },
+    { text: '{include TERM}',     tip: '插入 TERM 详细说明' },
+    { text: '{include picture}',  tip: '插入图片' },
+    { text: '{pmenu NAME}',       tip: '名称下拉选单' },
+    { text: '{pmenu TERM}',       tip: '术语下拉选单' },
+    { text: '{menu}',             tip: '嵌套菜单' },
+    { text: '{enum}',             tip: '枚举选单' },
+    { text: '{locate NAME}',      tip: '定位到具名花刮号' },
+    { text: '{locate TERM}',      tip: '定位到具名 TERM 围栏群' },
+    { text: '{locate STICKY}',    tip: '定位到指定日程／便利贴' },
+    { text: '{whereuse TERM}',    tip: '全文位置清单（术语）' },
+    { text: '{whereuse NAME}',    tip: '全文位置清单（名称）' },
+    { text: '{whereuse TEXT}',    tip: '全文位置清单（纯文本）' },
+    { text: '{breakdown TERM}',   tip: '关系树' }
+  ];
+  function closeDirectivePick(wrap) {
+    if (!wrap || !wrap.querySelector) return;
+    const old = wrap.querySelector('.gp-dir-skeleton-picks');
+    if (old && old.parentNode) old.parentNode.removeChild(old);
+  }
+  function openDirectivePick(input) {
+    if (!input || typeof document === 'undefined') return;
+    const wrap = input.closest ? input.closest('.gp-dir-pick-wrap') : input.parentNode;
+    if (!wrap) return;
+    const already = wrap.querySelector('.gp-dir-skeleton-picks');
+    closeDirectivePick(wrap);
+    if (already) return;
+    const box = document.createElement('div');
+    box.className = 'gp-return-name-picks gp-dir-skeleton-picks';
+    const head = document.createElement('div');
+    head.className = 'gp-return-name-picks-head';
+    head.textContent = '花指令框架（点选带入，可再逐步补充参数）';
+    box.appendChild(head);
+    const needle = String(input.value == null ? '' : input.value).trim().toLowerCase();
+    let list = DIRECTIVE_SKELETONS;
+    if (needle) {
+      const hit = DIRECTIVE_SKELETONS.filter((it) =>
+        it.text.toLowerCase().indexOf(needle) >= 0 || it.tip.toLowerCase().indexOf(needle) >= 0);
+      if (hit.length) list = hit;
+    }
+    list.forEach((it) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'gp-return-name-pick';
+      b.title = it.tip;
+      const code = document.createElement('code');
+      code.className = 'gp-dir-skeleton-code';
+      code.textContent = it.text;
+      const tip = document.createElement('span');
+      tip.className = 'gp-dir-skeleton-tip';
+      tip.textContent = it.tip;
+      b.appendChild(code); b.appendChild(tip);
+      // ⛔ 不能让输入框失焦：三下 Shift 的行内编辑框 blur 会立即重建列表
+      b.addEventListener('mousedown', (ev) => ev.preventDefault());
+      b.addEventListener('click', (ev) => {
+        ev.preventDefault(); ev.stopPropagation();
+        input.value = it.text;
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        closeDirectivePick(wrap);
+        input.focus();
+        try { input.setSelectionRange(input.value.length, input.value.length); } catch (_) {}
+      });
+      box.appendChild(b);
+    });
+    wrap.appendChild(box);
+  }
+  // 供 JS 动态创建输入框的入口复用：包一层定位容器 + ▼ 按钮
+  function wrapDirectivePickInput(input, caretTitle) {
+    const wrap = document.createElement('span');
+    wrap.className = 'gp-dir-pick-wrap';
+    input.classList.add('gp-dir-pick-input');
+    wrap.appendChild(input);
+    const caret = document.createElement('button');
+    caret.type = 'button';
+    caret.className = 'gp-return-name-caret gp-dir-pick-caret';
+    caret.title = caretTitle || '点此或双击输入框，选择花指令框架';
+    caret.textContent = '\u25BC';
+    caret.addEventListener('mousedown', (ev) => ev.preventDefault());
+    wrap.appendChild(caret);
+    return wrap;
+  }
+  function installDirectivePickDelegation() {
+    if (typeof document === 'undefined' || typeof window === 'undefined' || window.__gpDirPickDelegated) return;
+    window.__gpDirPickDelegated = true;
+    document.addEventListener('click', (ev) => {
+      const caret = ev.target && ev.target.closest ? ev.target.closest('.gp-dir-pick-caret') : null;
+      if (!caret) return;
+      const wrap = caret.closest('.gp-dir-pick-wrap');
+      const input = wrap && wrap.querySelector ? wrap.querySelector('.gp-dir-pick-input') : null;
+      if (!input) return;
+      ev.preventDefault(); ev.stopPropagation();
+      openDirectivePick(input);
+    });
+    document.addEventListener('dblclick', (ev) => {
+      const input = ev.target && ev.target.classList && ev.target.classList.contains('gp-dir-pick-input') ? ev.target : null;
+      if (!input) return;
+      const wrap = input.closest ? input.closest('.gp-dir-pick-wrap') : null;
+      if (!wrap) return;
+      ev.preventDefault(); ev.stopPropagation();
+      openDirectivePick(input);
+    });
+    document.addEventListener('mousedown', (ev) => {
+      const caret = ev.target && ev.target.closest ? ev.target.closest('.gp-dir-pick-caret') : null;
+      if (caret) ev.preventDefault();   // 输入框 blur 会重建行内编辑框
+      if (typeof document.querySelectorAll !== 'function') return;
+      const boxes = document.querySelectorAll('.gp-dir-pick-wrap > .gp-dir-skeleton-picks');
+      Array.prototype.forEach.call(boxes, (b) => {
+        if (b.parentNode && !b.parentNode.contains(ev.target)) closeDirectivePick(b.parentNode);
+      });
+    });
+    // Esc 先收候选窗，不误关整个属性调整／快捷插字浮层
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key !== 'Escape' || typeof document.querySelectorAll !== 'function') return;
+      const boxes = document.querySelectorAll('.gp-dir-skeleton-picks');
+      if (!boxes.length) return;
+      ev.preventDefault(); ev.stopPropagation();
+      Array.prototype.forEach.call(boxes, (b) => { if (b.parentNode) closeDirectivePick(b.parentNode); });
+    }, true);
+  }
+  // ★ 2026-12-29：{list SCHEDULE/STICKY} 结果排序口径＝「同名分组 + 组内日期降序」。
+  //   分组顺序＝该名称在事件档中首次出现的顺序（不按字典序，避免整表跳序）；
+  //   同组内日期由新到旧；同日维持档案原顺序（稳定排序）。
+  //   三端 *CollectGpScheduleList 统一调用，清单与 toMenu 选单同口径。
+  function sortScheduleRows(rows) {
+    if (!Array.isArray(rows) || rows.length < 2) return rows;
+    const groupOrd = new Map();
+    rows.forEach((r, i) => {
+      const k = String((r && r.title) || '');
+      if (!groupOrd.has(k)) groupOrd.set(k, i);
+    });
+    return rows.map((r, i) => ({ r: r, i: i })).sort((a, b) => {
+      const ga = groupOrd.get(String((a.r && a.r.title) || ''));
+      const gb = groupOrd.get(String((b.r && b.r.title) || ''));
+      if (ga !== gb) return ga - gb;
+      const da = String((a.r && a.r.date) || '');
+      const db = String((b.r && b.r.date) || '');
+      if (da !== db) return da < db ? 1 : -1;   // 日期降序（新 → 旧）
+      return a.i - b.i;                          // 同日稳定：维持档案原顺序
+    }).map((x) => x.r);
+  }
   window.GpDirectiveSchema = {
     BOOL_PARAMS: BOOL_PARAMS, KINDS: KINDS, UNIVERSAL: UNIVERSAL,
     keysOf: keysOf, boolsOf: boolsOf, buildBools: buildBools,
     presetBools: presetBools, toggleHtml: toggleHtml,
-    filterPickNames: filterPickNames, openFilterPick: openFilterPick
+    filterPickNames: filterPickNames, openFilterPick: openFilterPick,
+    DIRECTIVE_SKELETONS: DIRECTIVE_SKELETONS, openDirectivePick: openDirectivePick,
+    wrapDirectivePickInput: wrapDirectivePickInput,
+    sortScheduleRows: sortScheduleRows
   };
   installFilterPickDelegation();
+  installDirectivePickDelegation();
 })();

@@ -2624,6 +2624,25 @@
     .gp-name-pick-wrap { position: relative; display: inline-flex; align-items: center; flex: 1 1 10em; min-width: 0; }
     .gp-name-pick-wrap > .gp-name-pick-input { flex: 1 1 auto; width: 100%; padding-right: 26px !important; }
     .gp-name-pick-wrap > .gp-return-name-picks { position: absolute; left: 0; top: 100%; width: 100%; min-width: 20em; z-index: 40; max-height: 13em; overflow-y: auto; margin-top: 2px; }
+    /* 🆕 2026-12-29：{menu} 项目「指令原文」▼ 花指令框架候选 */
+    .gp-dir-pick-wrap { position: relative; display: flex; align-items: center; min-width: 0; width: 100%; }
+    .gp-dir-pick-wrap > input { flex: 1 1 auto; min-width: 0; width: 100%; padding-right: 26px !important; }
+    .gp-dir-pick-wrap > .gp-return-name-caret {
+      position: absolute; right: 1px; top: 1px; bottom: 1px; width: 24px;
+      border: 0; border-left: 1px solid rgba(127,127,127,.35); border-radius: 0 5px 5px 0;
+      background: rgba(212,175,55,.16); color: #9a7b12; font-size: 10px; line-height: 1; cursor: pointer;
+      -webkit-app-region: no-drag;
+    }
+    .gp-dir-pick-wrap > .gp-return-name-caret:hover { background: rgba(212,175,55,.38); }
+    .gp-dir-pick-wrap > .gp-dir-skeleton-picks {
+      position: absolute; left: 0; top: 100%; width: 100%; min-width: 18em; z-index: 60;
+      max-height: 16em; overflow-y: auto; margin-top: 2px; padding: 6px;
+      border: 1px solid #D4AF37; border-radius: 7px;
+      background: var(--ev-card, #fff); color: var(--ev-text, #333); box-shadow: 0 6px 18px rgba(0,0,0,.28);
+      -webkit-app-region: no-drag;
+    }
+    .gp-dir-skeleton-code { font: 12px/1.4 ui-monospace, Menlo, Consolas, monospace; color: #9a7b12; flex: 0 0 auto; }
+    .gp-dir-skeleton-tip { font-size: 11px; opacity: .8; }
     .gp-name-list > li[hidden] { display: none; }
     .gp-schedule-list-box .gp-schedule-list { display: flex; flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: .3em; }
     .gp-schedule-list-box .gp-schedule-list > li { display: flex; align-items: baseline; gap: .15em; width: 100%; max-width: 100%; }

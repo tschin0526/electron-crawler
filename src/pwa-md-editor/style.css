@@ -1047,6 +1047,24 @@ body {
 .gp-return-name-pick-sticky { flex: 0 0 auto; min-width: 16px; text-align: center; font-size: 11px; color: #aaa; }
 .gp-return-name-pick-sticky.has { color: #c8912a; }
 .gp-return-name-pick-lines { flex: 0 0 auto; min-width: 34px; text-align: right; font-size: 10px; color: #9a7b12; font-variant-numeric: tabular-nums; }
+/* 🆕 2026-12-29：{menu} 项目「指令原文」▼ 花指令框架候选 */
+.gp-dir-pick-wrap { position: relative; display: flex; align-items: center; min-width: 0; width: 100%; }
+.gp-dir-pick-wrap > input { flex: 1 1 auto; min-width: 0; width: 100%; padding-right: 26px !important; }
+.gp-dir-pick-wrap > .gp-return-name-caret {
+  position: absolute; right: 1px; top: 1px; bottom: 1px; width: 24px;
+  border: 0; border-left: 1px solid rgba(127,127,127,.35); border-radius: 0 5px 5px 0;
+  background: rgba(212,175,55,.16); color: #9a7b12; font-size: 10px; line-height: 1; cursor: pointer;
+}
+.gp-dir-pick-wrap > .gp-return-name-caret:hover { background: rgba(212,175,55,.38); }
+.gp-dir-pick-wrap > .gp-dir-skeleton-picks {
+  position: absolute; left: 0; top: 100%; width: 100%; min-width: 18em; z-index: 60;
+  max-height: 16em; overflow-y: auto; margin-top: 2px; padding: 6px;
+  border: 1px solid var(--gold, #D4AF37); border-radius: 7px;
+  background: var(--bg-secondary, var(--ev-card, #fff)); color: var(--text, var(--ev-text, #333));
+  box-shadow: 0 6px 18px rgba(0,0,0,.28);
+}
+.gp-dir-skeleton-code { font: 12px/1.4 ui-monospace, Menlo, Consolas, monospace; color: #9a7b12; flex: 0 0 auto; }
+.gp-dir-skeleton-tip { font-size: 11px; opacity: .8; }
 .gp-name-list > li[hidden] { display: none; }
 /* 🆕 2026-11-22 {gpG8}：通用临时参数栏（include/list/pmenu 全部可用参数） */
 .gp-temp-param-bar { display: flex; align-items: center; gap: .45em; flex-wrap: wrap; margin-bottom: .4em; }
@@ -2783,6 +2801,7 @@ table.md-tg-table { width: 100%; border-collapse: collapse; }
 #tlMkBox .nm-sticky-pick, #tlMkBox .nm-name-pick { position: relative; display: flex; flex: 1 1 auto; min-width: 0; }
 #tlMkBox .nm-sticky-pick > input.nm-wide, #tlMkBox .nm-name-pick > input.nm-wide { width: 100%; padding-right: 30px !important; }
 #tlMkBox .gp-return-name-caret { position: absolute; top: 3px; right: 3px; min-width: 28px; height: calc(100% - 6px); border: 0; border-radius: 5px; background: transparent; color: var(--text-secondary); }
+#tlMkBox .gp-dir-pick-wrap > .gp-dir-skeleton-picks { z-index: 20; min-width: 18em; }
 #tlMkBox .gp-return-name-picks { position: absolute; top: 100%; left: 0; right: 0; z-index: 2; max-height: 190px; overflow-y: auto;
   margin-top: 3px; padding: 5px; border: 1px solid var(--gold); border-radius: 8px; background: var(--bg-secondary); box-shadow: 0 8px 20px rgba(0,0,0,.35); }
 #tlMkBox .gp-return-name-picks-head { padding: 4px; color: var(--text-secondary); font-size: 11px; }

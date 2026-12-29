@@ -1363,7 +1363,7 @@
         const ev = list[i] || {};
         const title = String(ev.title || ''); const notes = String(ev.notes || '');
         // ⛔ 不能只用 length：勾选 - [ ]→- [x] 等原地改同长度会漏失效 → 摘要含头/中/尾字符。
-        s += String(ev.uid || '') + ':' + tlFpSample(title) + ':' + tlFpSample(notes) + '|';
+        s += String(ev.uid || '') + ':' + tlFpSample(title) + ':' + tlFpFull(notes) + '|';
       }
       return s;
     }
@@ -1374,6 +1374,19 @@
       if (n <= 64) { for (let i = 0; i < n; i++) h = (h * 31 + str.charCodeAt(i)) >>> 0; }
       else { for (let k = 0; k < 32; k++) h = (h * 31 + str.charCodeAt(Math.floor(k * (n - 1) / 31))) >>> 0; }
       return h.toString(36);
+    }
+    // ★ 2026-12-29：正文 notes 指纹必须扫描全串（FNV-1a 32bit，O(n) 但 100KB < 1ms）。
+    //   32 点等距采样在长备注里改一两个字符（如 *在* → *编*）有极高概率全部漏采，
+    //   导致 tlStickyNoteRefs 指纹缓存命中旧 HTML → 保存后便利贴仍显示旧指令结果，必须重启才恢复。
+    function tlFpFull(str) {
+      const s = String(str == null ? '' : str);
+      const n = s.length; if (!n) return '0';
+      let h = 0x811c9dc5;
+      for (let i = 0; i < n; i++) {
+        h ^= s.charCodeAt(i);
+        h = Math.imul(h, 0x01000193) >>> 0;
+      }
+      return n.toString(36) + ':' + h.toString(36);
     }
     function tlCollectTerms() {
       const fp = tlTermsFingerprint();
@@ -2817,7 +2830,7 @@
       for (let i = 0; i < list.length; i++) {
         const ev = list[i] || {};
         s += String(ev.uid || '') + ':' + tlFpSample(String(ev.title || '')) + ':' +
-          tlFpSample(String(ev.notes || '')) + ':' + (parseInt(ev.sticky, 10) || 0) + ':' +
+          tlFpFull(String(ev.notes || '')) + ':' + (parseInt(ev.sticky, 10) || 0) + ':' +
           String(ev.ro ? ev.src || '' : '') + '|';
       }
       return s;
@@ -7036,12 +7049,15 @@
         rows.push(row);
         counts.set(key, (counts.get(key) || 0) + 1);
       });
-      rows.forEach((row) => {
+      // ★ 2026-12-29：同名分组 + 组内日期降序（排序后再算同名同日第 N/M 项，编号与显示顺序一致）。
+      const sorted = (window.GpDirectiveSchema && typeof window.GpDirectiveSchema.sortScheduleRows === 'function')
+        ? window.GpDirectiveSchema.sortScheduleRows(rows) : rows;
+      sorted.forEach((row) => {
         row.ordinal = (positions.get(row.duplicateKey) || 0) + 1;
         positions.set(row.duplicateKey, row.ordinal);
         row.duplicateCount = counts.get(row.duplicateKey) || 1;
       });
-      return rows;
+      return sorted;
     }
     function tlGpScheduleListBoxHtml(rows, showCount, directive, folded, pattern, showDirective, onlySticky) {
       const showDir = showDirective !== false;
@@ -7616,7 +7632,8 @@
         '<ul class="gp-menu-item-list">' + (rows || '<li class="gp-menu-item-empty">（还没有菜单项：在下方填标签与指令后按「＋加入」）</li>') + '</ul>' +
         '<div class="gp-menu-item-add">' +
           '<input type="text" class="gp-menu-add-label" placeholder="菜单项标签" spellcheck="false" autocomplete="off">' +
-          '<input type="text" class="gp-menu-add-dir" placeholder="指令原文（如 {list NAME }），也可加入后在列表里点「✎ 指令」" spellcheck="false" autocomplete="off">' +
+          '<span class="gp-dir-pick-wrap"><input type="text" class="gp-menu-add-dir gp-dir-pick-input" placeholder="指令原文（点 ▼ 选花指令框架，也可自行输入）" spellcheck="false" autocomplete="off">' +
+          '<button type="button" class="gp-return-name-caret gp-dir-pick-caret" title="点此或双击输入框，选择花指令框架">\u25BC</button></span>' +
           '<button type="button" class="gp-menu-add-btn">＋ 加入</button>' +
         '</div></div>';
     }

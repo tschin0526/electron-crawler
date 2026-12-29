@@ -3796,12 +3796,16 @@
         sticky: stickyCount || (isTempSticky ? 1 : 0), duplicateKey: key });
       counts.set(key, (counts.get(key) || 0) + 1);
     });
-    rows.forEach((row) => {
+    // ★ 2026-12-29：同名分组 + 组内日期降序（排序后再算同名同日第 N/M 项，编号与显示顺序一致）。
+    const sorted = (typeof window !== 'undefined' && window.GpDirectiveSchema &&
+      typeof window.GpDirectiveSchema.sortScheduleRows === 'function')
+      ? window.GpDirectiveSchema.sortScheduleRows(rows) : rows;
+    sorted.forEach((row) => {
       row.ordinal = (positions.get(row.duplicateKey) || 0) + 1;
       positions.set(row.duplicateKey, row.ordinal);
       row.duplicateCount = counts.get(row.duplicateKey) || 1;
     });
-    return rows;
+    return sorted;
   }
   function gpScheduleListBoxHtml(rows, showCount, directive, folded, D, pattern, showDirective, onlySticky) {
     const showDir = showDirective !== false;
@@ -4465,7 +4469,8 @@
       '<ul class="gp-menu-item-list">' + (rows || '<li class="gp-menu-item-empty">（还没有菜单项：在下方填标签与指令后按「＋加入」）</li>') + '</ul>' +
       '<div class="gp-menu-item-add">' +
         '<input type="text" class="gp-menu-add-label" placeholder="菜单项标签" spellcheck="false" autocomplete="off">' +
-        '<input type="text" class="gp-menu-add-dir" placeholder="指令原文（如 {list NAME }），也可加入后点「✎ 指令」" spellcheck="false" autocomplete="off">' +
+        '<span class="gp-dir-pick-wrap"><input type="text" class="gp-menu-add-dir gp-dir-pick-input" placeholder="指令原文（点 ▼ 选花指令框架，也可自行输入）" spellcheck="false" autocomplete="off">' +
+        '<button type="button" class="gp-return-name-caret gp-dir-pick-caret" title="点此或双击输入框，选择花指令框架">\u25BC</button></span>' +
         '<button type="button" class="gp-menu-add-btn">＋ 加入</button>' +
       '</div></div>';
   }
@@ -5011,6 +5016,46 @@
     window.gpMenuEnsureChips = gpMenuEnsureChips;
     // ★ 2026-12-28：便利贴窗点击 whereuse 定位时，从去重 payload 回填 anchor.gpManualLines
     window.gpWhereuseRehydrateLines = gpWhereuseRehydrateLines;
+  }
+  // ★ 2026-12-29：正文被主进程刷新重建前，暂存尚未「↓ 保存设定」的 {menu} 项目编辑；
+  //   重建后按「文本中的指令」原文＋同原文出现序号回填。
+  //   典型触发：点项目「✎ 指令」→ noteMarkerShowForm 取名称候选 → sticky-note-order
+  //   → 主窗重算 sticky-note-sync → 便利贴 applyNoteContent 重建 body → 旧 DOM 的 dirty 项目丢失。
+  function gpMenuSourceKey(box) {
+    const dirEl = box && box.querySelector ? box.querySelector('.gp-include-directive') : null;
+    return String(dirEl ? dirEl.textContent || ''
+      : (box && box.getAttribute ? box.getAttribute('data-gp-menu-key') || '' : '')).trim();
+  }
+  function gpCaptureDirtyMenus(root) {
+    const out = [];
+    if (!root || !root.querySelectorAll) return out;
+    const counter = new Map();
+    Array.prototype.slice.call(root.querySelectorAll('.gp-menu-box') || []).forEach((box) => {
+      const src = gpMenuSourceKey(box);
+      const seq = counter.get(src) || 0;
+      counter.set(src, seq + 1);
+      if (!box.getAttribute || box.getAttribute('data-gp-menu-dirty') !== '1') return;
+      const specs = gpMenuReadSpecs(box);
+      if (specs.length) out.push({ src: src, seq: seq, specs: specs });
+    });
+    return out;
+  }
+  function gpRestoreDirtyMenus(root, saved) {
+    if (!root || !root.querySelectorAll || !Array.isArray(saved) || !saved.length) return 0;
+    const bySrc = new Map();
+    Array.prototype.slice.call(root.querySelectorAll('.gp-menu-box') || []).forEach((box) => {
+      const src = gpMenuSourceKey(box);
+      if (!bySrc.has(src)) bySrc.set(src, []);
+      bySrc.get(src).push(box);
+    });
+    let n = 0;
+    saved.forEach((rec) => {
+      const box = (bySrc.get(rec.src) || [])[rec.seq || 0];
+      if (!box) return;
+      gpMenuRerender(box, rec.specs, (typeof window !== 'undefined' && window.gpGpDrawerD) || null);
+      n++;
+    });
+    return n;
   }
   function gpMenuRerender(box, specs, D, opts) {
     if (!box) return;
@@ -5898,6 +5943,9 @@
     buildRef: buildRef, buildRefs: buildRefs,
     // ★ 2026-12-24：供便利贴 .gp-menu-chip 右键菜单复用同一份 include 解析口径（⛔不另写解析器）
     parseIncludeToken: gpParseIncludeToken,
+    // ★ 2026-12-29：未保存的 {menu} 项目编辑跨正文重建保留
+    captureDirtyMenus: gpCaptureDirtyMenus,
+    restoreDirtyMenus: gpRestoreDirtyMenus,
     // ★ 2026-12-25：include 选项与编辑小圆点区块共用同一份独立窗体打开逻辑
     contentWindowTheme: contentWindowTheme,
     openContentWindow: openContentWindow,

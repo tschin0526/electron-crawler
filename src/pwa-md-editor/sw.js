@@ -1070,23 +1070,32 @@
 //       /gp-directive-schema.js、calendar-editor.js、/vsr.js、/marker-quick-insert-main.js 与 style.css 改动，
 //       并修 {menu} 嵌套指令编辑：重选标示保留回填回调＋{list STICKY} 识别为日程清单表单；
 //       资源查询戳刷为 lite-menu-edit-20261229；APP_VERSION/manifest 1.10.273→1.10.274。
-const CACHE_NAME = 'md-editor-lite-v462';
+// v463（2026-12-29）：{list SCHEDULE/STICKY} 结果排序＝「同名分组 + 组内日期降序」——
+//       共享 gp-directive-schema.js 新增 sortScheduleRows，三端 *CollectGpScheduleList 统一接入；
+//       资源查询戳刷为 lite-sched-sort-20261229；APP_VERSION/manifest 1.10.274→1.10.275。
+// v464（2026-12-29）：{menu} 项目「指令原文」新增 ▼ 花指令框架下拉（精简骨架 20 项，四处同口径）——
+//       /gp-directive-schema.js 新增 DIRECTIVE_SKELETONS / openDirectivePick / wrapDirectivePickInput；
+//       资源查询戳刷为 lite-dir-pick-20261229；APP_VERSION/manifest 1.10.275→1.10.276。
+// v465（2026-12-29）：修复 {menu} 未保存项目编辑在正文重建时丢失（点「✎ 指令」触发 sticky-note-order
+//       → sticky-note-refresh）；/vsr.js 新增 captureDirtyMenus / restoreDirtyMenus，便利贴窗重建前后套用。
+//       资源查询戳刷为 lite-menu-dirty-20261229；APP_VERSION/manifest 1.10.276→1.10.277。
+const CACHE_NAME = 'md-editor-lite-v465';
 const ASSETS = [
   './',
   './index.html',
-  './style.css?v=lite-menu-edit-20261229',
+  './style.css?v=lite-menu-dirty-20261229',
   './lunar.js',
   './almanac-s2t.js',
   './app.js',
   './md-renderer.js?v=lite-table-perf-20261226',
   './md-table-grid.js',
-  './calendar-editor.js?v=lite-menu-edit-20261229',
-  '/vsr.js?v=lite-menu-edit-20261229',
+  './calendar-editor.js?v=lite-menu-dirty-20261229',
+  '/vsr.js?v=lite-menu-dirty-20261229',
   './marker-quick-insert-lite.js?v=lite-locate-quick-20261227',
   './sticky-settings.js',
   './sticky-notes.js',
-  '/marker-quick-insert-main.js?v=lite-menu-edit-20261229',
-  '/gp-directive-schema.js?v=lite-menu-edit-20261229',
+  '/marker-quick-insert-main.js?v=lite-menu-dirty-20261229',
+  '/gp-directive-schema.js?v=lite-menu-dirty-20261229',
   './manifest.json',
   './icon.svg',
   './icon-180.png',

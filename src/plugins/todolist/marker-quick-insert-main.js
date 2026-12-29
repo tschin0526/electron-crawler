@@ -826,12 +826,14 @@ function tlMkMenuItemsControl(f) {
   addLabel.placeholder = '菜单项标签'; addLabel.spellcheck = false; addLabel.autocomplete = 'off';
   const addDir = document.createElement('input');
   addDir.type = 'text'; addDir.className = 'nm-menu-add-dir';
-  addDir.placeholder = '指令原文（如 {list NAME }），也可加入后点「✎ 指令」';
+  addDir.placeholder = '指令原文（点 ▼ 选花指令框架，也可自行输入）';
   addDir.spellcheck = false; addDir.autocomplete = 'off';
   const addBtn = document.createElement('button');
   addBtn.type = 'button'; addBtn.className = 'nm-menu-add-btn';
   addBtn.textContent = '\uFF0B 加入';
-  add.appendChild(addLabel); add.appendChild(addDir); add.appendChild(addBtn);
+  add.appendChild(addLabel);
+  add.appendChild(window.GpDirectiveSchema ? window.GpDirectiveSchema.wrapDirectivePickInput(addDir) : addDir);
+  add.appendChild(addBtn);
   wrap.appendChild(add);
 
   const readSpecs = () => tlMkParseMenuItemsText(hidden.value);
@@ -905,7 +907,7 @@ function tlMkMenuItemsControl(f) {
         const dirInput = document.createElement('input');
         dirInput.type = 'text';
         dirInput.className = 'nm-menu-item-dir-input';
-        dirInput.placeholder = '指令原文（如 {list NAME }）';
+        dirInput.placeholder = '指令原文（点 ▼ 选花指令框架）';
         dirInput.spellcheck = false; dirInput.autocomplete = 'off';
         dirInput.value = String(it.directive || '');
         dirInput.addEventListener('input', () => {
@@ -920,7 +922,7 @@ function tlMkMenuItemsControl(f) {
           commitSilent(live);
         });
         dirInput.addEventListener('blur', () => { renderList(); });
-        code.parentNode.insertBefore(dirInput, code.nextSibling);
+        code.parentNode.insertBefore(window.GpDirectiveSchema ? window.GpDirectiveSchema.wrapDirectivePickInput(dirInput) : dirInput, code.nextSibling);
         editBtn.textContent = '\u2713 完成';
         dirInput.focus();
       });

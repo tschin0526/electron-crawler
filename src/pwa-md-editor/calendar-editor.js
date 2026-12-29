@@ -3632,12 +3632,15 @@ function calCollectGpScheduleList() {
       sticky: stickyCount || (isTempSticky ? 1 : 0), duplicateKey: key });
     counts.set(key, (counts.get(key) || 0) + 1);
   });
-  rows.forEach((row) => {
+  // ★ 2026-12-29：同名分组 + 组内日期降序（排序后再算同名同日第 N/M 项，编号与显示顺序一致）。
+  const sorted = (window.GpDirectiveSchema && typeof window.GpDirectiveSchema.sortScheduleRows === 'function')
+    ? window.GpDirectiveSchema.sortScheduleRows(rows) : rows;
+  sorted.forEach((row) => {
     row.ordinal = (positions.get(row.duplicateKey) || 0) + 1;
     positions.set(row.duplicateKey, row.ordinal);
     row.duplicateCount = counts.get(row.duplicateKey) || 1;
   });
-  return rows;
+  return sorted;
 }
 function calGpScheduleListBoxHtml(rows, showCount, directive, folded, pattern, showDirective, onlySticky, srcLine) {
   const showDir = showDirective !== false;
