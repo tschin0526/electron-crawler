@@ -3313,6 +3313,19 @@
     #tlMkBox .nm-enum-add .nm-enum-add-btn { grid-area: add; padding: 4px 8px; border: 1px solid #D4AF37; border-radius: 6px; background: rgba(212,175,55,.16); color: #9a7b12; font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; }
     #tlMkBox .nm-enum-add .nm-enum-add-btn:hover { background: rgba(212,175,55,.34); }
     #tlMkBox .nm-enum-add input:disabled { opacity: .45; cursor: not-allowed; }
+    /* 🆕 2026-12-29：{menu} 快捷插字表单——比照「属性调整框」的菜单项编辑器 */
+#tlMkBox .nm-menu-item-row { display: grid; grid-template-columns: minmax(4em, 7em) minmax(0, 1fr) auto auto; gap: 3px 5px; align-items: center; padding: 3px 5px; border: 1px solid rgba(212,175,55,.45); border-radius: 5px; background: rgba(212,175,55,.08); }
+#tlMkBox .nm-menu-item-label { min-width: 0; width: 100%; font-size: .85em; padding: 2px 5px; }
+#tlMkBox .nm-menu-item-dir { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .76em; opacity: .8; font-family: ui-monospace, Menlo, Consolas, monospace; }
+#tlMkBox .nm-menu-item-dir-input { min-width: 0; width: 100%; font-size: .85em; padding: 2px 5px; }
+#tlMkBox .nm-menu-item-edit { padding: 2px 6px; border: 1px solid #D4AF37; border-radius: 5px; background: rgba(212,175,55,.16); color: #9a7b12; font: inherit; font-size: 11px; cursor: pointer; white-space: nowrap; }
+#tlMkBox .nm-menu-item-edit:hover { background: rgba(212,175,55,.34); }
+#tlMkBox .nm-menu-item-del { width: 22px; height: 22px; padding: 0; border: 1px solid rgba(220,38,38,.45); border-radius: 4px; background: rgba(220,38,38,.08); color: #b91c1c; font-size: 11px; line-height: 1; cursor: pointer; }
+#tlMkBox .nm-menu-item-del:hover { background: rgba(220,38,38,.22); }
+#tlMkBox .nm-menu-item-add { display: grid; grid-template-columns: minmax(4em, 7em) minmax(0, 1fr) auto; gap: 3px 5px; align-items: center; padding: 5px; border: 1px dashed rgba(212,175,55,.6); border-radius: 6px; }
+#tlMkBox .nm-menu-item-add input { min-width: 0; width: 100%; font-size: .85em; padding: 3px 5px; }
+#tlMkBox .nm-menu-add-btn { padding: 3px 8px; border: 1px solid #D4AF37; border-radius: 6px; background: rgba(212,175,55,.16); color: #9a7b12; font: inherit; font-size: 11px; cursor: pointer; white-space: nowrap; }
+#tlMkBox .nm-menu-add-btn:hover { background: rgba(212,175,55,.34); }
     #tlMkBox .nm-preview { margin-top: 8px; padding: 6px 8px; border: 1px dashed rgba(212,175,55,.75); border-radius: 8px; background: rgba(127,127,127,.1); font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
     #tlMkBox .nm-preview.is-error { border-color: rgba(220,38,38,.75); color: #b91c1c; font-family: inherit; }
     .gp-return-manual-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
@@ -13942,6 +13955,8 @@
        参数化成「关键词／标记／行型态」三个条件，让使用者做几张同类投影贴。
        calendar-editor.js 的 tlStickyNoteRefs 会调它，必须在 calendar-editor.js 之前载入。
        规则本体存 data/view-sticky-rules.json（main-modules/view-sticky-rules.js），入口目前挂在便利贴窗菜单。 -->
+  <!-- 🆕 2026-12-29：全端共享「花刮号指令参数定义表」，属性调整框与三下 Shift 表单唯一来源 -->
+  <script src="gp-directive-schema.js"></script>
   <script src="view-sticky-rules.js"></script>
   <script src="calendar-editor.js"></script>
   <!-- 🆕 主窗日程编辑「备注」三下 Shift 快捷插字：与 desktop-note.js 同源，适配层见 window.tlQuickInsertApi -->

@@ -10633,6 +10633,19 @@ function noteMarkerDirectiveBools(v, keys) {
 function noteMarkerDirectiveBoolField(key, label, def) {
   return { key: key, label: label, type: 'bool', def: def === 'true' ? 'true' : 'false' };
 }
+// 🆕 2026-12-29：参数栏位、组字、选区预设立即来自全端共享 GpDirectiveSchema（与属性调整框同一份表）
+function noteMarkerSchemaBoolFields(kind) {
+  const S = (typeof window !== 'undefined' && window.GpDirectiveSchema) || null;
+  return S ? S.boolsOf(kind).map((p) => noteMarkerDirectiveBoolField(p.key, p.label, p.def)) : [];
+}
+function noteMarkerSchemaBuildBools(kind, v) {
+  const S = (typeof window !== 'undefined' && window.GpDirectiveSchema) || null;
+  return S ? S.buildBools(kind, v) : '';
+}
+function noteMarkerSchemaPresetBools(kind, attrs) {
+  const S = (typeof window !== 'undefined' && window.GpDirectiveSchema) || null;
+  return S ? S.presetBools(kind, attrs) : {};
+}
 function noteMarkerDirectivePatternField(kind, placeholder) {
   return { key: 'pattern', label: '过滤条件（' + kind + '）', type: 'text', forbid: '"}',
     placeholder: placeholder || '可留空＝全部；* 通配，如 *便利* 或 TERM*' };
@@ -10859,8 +10872,29 @@ function noteMarkerScanMenuToken(text) {
   }
   return '';
 }
+// 🆕 2026-12-29：只读 {menu} 最外层属性（花括号深度 1），⛔不把内层指令的同名参数当外层值。
+function noteMarkerMenuOwnAttr(raw, key) {
+  const s = String(raw == null ? '' : raw);
+  let depth = 0, quote = '';
+  const re = new RegExp('^' + key + '\\s*=\\s*(?:"([^"]*)"|\'([^\']*)\'|\u201C([^\u201D]*)\u201D|([^\\s}]+))', 'i');
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (quote) { if (c === quote) quote = ''; continue; }
+    if (c === '"' || c === "'" || c === '\u201C' || c === '\u2018') {
+      quote = (c === '\u201C') ? '\u201D' : (c === '\u2018') ? '\u2019' : c;
+      continue;
+    }
+    if (c === '{') { depth++; continue; }
+    if (c === '}') { depth = Math.max(0, depth - 1); continue; }
+    if (depth !== 1) continue;
+    const m = re.exec(s.slice(i));
+    if (m) { const v = [m[1], m[2], m[3], m[4]].find((x) => x != null); return v == null ? '' : String(v).trim(); }
+  }
+  return '';
+}
 function noteMarkerDetectFromSelection(raw) {
-  const text = String(raw == null ? '' : raw).trim();
+  const fixed = noteMarkerProvisionalClose(raw);
+  const text = fixed.text;
   if (!text) return null;
   // ★ 2026-12-06：选区感知容忍常见拼错（截图实测 {LOCTE} 少一个 A），仍落到专属表单。
   //   这张表是唯一可信来源：token 探测正则也由它生成，避免「能识别但走不到表单」。
@@ -10887,7 +10921,13 @@ function noteMarkerDetectFromSelection(raw) {
   // 🆕 {menu}：内层指令原文整段带入表单；raw 字段保留 { } 与引号形态，不重写用户写法。
   if (head === 'menu') {
     const def = NOTE_MARKER_DEFS.find((d) => d.id === 'menu');
-    return def ? { def: def, preset: { raw: String(p.body || '').trim() } } : null;
+    // ★ 未闭合时菜单项目原文用原始半截，⛔不把为识别临时补的右括号带进表单。
+    const rawBody = fixed.unclosed
+      ? fixed.original.replace(/^\{[ \t]*menu\b/i, '').trim()
+      : String(p.body || '').trim();
+    const ownBools = {};
+    noteMarkerSchemaBoolFields('menu').forEach((f) => { ownBools[f.key] = noteMarkerMenuOwnAttr(fixed.original, f.key); });
+    return def ? { def: def, preset: Object.assign({ raw: rawBody }, ownBools), unclosed: fixed.unclosed } : null;
   }
   // ★ 2026-12-06：{NAME="X"} 是独立名称引用，不是 {include NAME=...}；主窗/VIEW 仅容 '{' 与 NAME 间半角空白、仍不认 '|NAME='。
   if (head === 'name') {
@@ -10913,15 +10953,13 @@ function noteMarkerDetectFromSelection(raw) {
     return { def: NOTE_MARKER_DEFS.find((d) => d.id === 'gp-include'),
       preset: { kind, name: p.attrs[key] || p.attrs.sticky || p.attrs.schedule || '',
         date: p.attrs.date || '', headWord: schedWord || (p.attrs.sticky ? 'STICKY' : 'SCHEDULE'),
-        showLabel: bool('showlabel'),
-        showDirective: bool('showdirective'), folded: bool('folded') } };
+        ...noteMarkerSchemaPresetBools('include', p.attrs) } };
   }
   if (head === 'whereuse') {
     const kind = p.kind || (Object.prototype.hasOwnProperty.call(p.attrs, 'term') ? 'TERM'
       : (Object.prototype.hasOwnProperty.call(p.attrs, 'name') ? 'NAME' : 'TEXT'));
     return { def: NOTE_MARKER_DEFS.find((d) => d.id === 'whereuse'),
-      preset: { kind, pattern: p.attrs[kind.toLowerCase()] || '', showCount: bool('showcount'),
-        showDirective: bool('showdirective'), folded: bool('folded') } };
+      preset: { kind, pattern: p.attrs[kind.toLowerCase()] || '', ...noteMarkerSchemaPresetBools('whereuse', p.attrs) } };
   }
   if (head === 'list' || head === 'pmenu') {
     // 🆕 2026-12-09：{list SCHEDULE} 与 {list STICKY} 通用——两种写法都开「日程清单」表单，并保留原文头字。
@@ -10932,13 +10970,9 @@ function noteMarkerDetectFromSelection(raw) {
     const id = 'gp-' + head + '-' + (kind === 'TERM' ? 'term' : (kind === 'SCHEDULE' ? 'schedule' : 'name'));
     // pattern 要按「原文实际写的头字」读：{list STICKY="*晨*"} 的值挂在 attrs.sticky 上。
     const patternKey = (kind === 'SCHEDULE' && schedWord) ? schedWord.toLowerCase() : kind.toLowerCase();
-    const preset = { pattern: p.attrs[patternKey] || '', showDirective: bool('showdirective'), folded: bool('folded') };
-    if (head === 'list') {
-      preset.showCount = bool('showcount');
-      // 🆕 2026-11-29：选区反查 {list TERM onlyFenced=true}。
-      if (kind === 'TERM') preset.onlyFenced = bool('onlyfenced');
-      if (kind === 'SCHEDULE') { preset.onlySticky = bool('onlysticky'); preset.headWord = schedWord || 'SCHEDULE'; }
-    } else if (kind === 'TERM') preset.all = bool('all');
+    const preset = { pattern: p.attrs[patternKey] || '', ...noteMarkerSchemaPresetBools(head + ':' + kind, p.attrs) };
+    if (head === 'list' && kind === 'SCHEDULE') preset.headWord = schedWord || 'SCHEDULE';
+    else if (head === 'pmenu' && kind === 'TERM') preset.all = bool('all');
     return { def: NOTE_MARKER_DEFS.find((d) => d.id === id), preset };
   }
   if (head === 'locate') {
@@ -10956,8 +10990,7 @@ function noteMarkerDetectFromSelection(raw) {
   }
   if (head === 'breakdown') {
     return { def: NOTE_MARKER_DEFS.find((d) => d.id === 'breakdown'),
-      preset: { term: p.attrs.term || '', showCount: bool('showcount'),
-        showDirective: bool('showdirective'), folded: bool('folded') } };
+      preset: { term: p.attrs.term || '', ...noteMarkerSchemaPresetBools('breakdown', p.attrs) } };
   }
   if (head === 'enum') {
     const ep = noteMarkerParseEnumTokenText(token);
@@ -11385,6 +11418,197 @@ function noteMarkerEnumItemsControl(f, nameChoices) {
   noteMarkerEnumSyncers.push(renderList);
   return wrap;
 }
+// ============================================================
+// 🆕 2026-12-29：{menu} 快捷插字表单——直接比照「属性调整框」的菜单项编辑器：
+//   逐项「标签输入 ＋ 指令原文预览 ＋ ✎ 指令 ＋ ✕」、新增列「标签 ＋ 指令原文 ＋ ＋ 加入」，
+//   ⛔不用名称池当标签下拉。真值仍写隐藏 #nmf_raw（check/build 唯一真值，⛔不改取值链）。
+//   非标准旧写法（如 "花"）原样保留可改可删、不改写。
+function noteMarkerMenuQuoteLabel(v) {
+  const s = String(v == null ? '' : v);
+  if (s.indexOf('"') >= 0 && s.indexOf("'") < 0) return "'" + s + "'";
+  if (s.indexOf('"') >= 0 && s.indexOf("'") >= 0) return '\u201C' + s + '\u201D';
+  return '"' + s + '"';
+}
+function noteMarkerMenuStripQuote(v) {
+  const s = String(v == null ? '' : v).trim();
+  const m = s.match(/^(["'\u201C\u2018])([\s\S]*)(["'\u201D\u2019])$/);
+  if (!m) return s;
+  const pair = (m[1] === '\u201C' && m[3] === '\u201D') || (m[1] === '\u2018' && m[3] === '\u2019') || m[1] === m[3];
+  return pair ? m[2].trim() : s;
+}
+function noteMarkerMenuReQuote(oldPrefix, clean) {
+  const s = String(oldPrefix || '').trim();
+  if (s === clean) return clean;   // 原本无引号 → 维持无引号写法
+  const m = s.match(/^(["'\u201C\u2018])([\s\S]*)(["'\u201D\u2019])$/);
+  if (m && ((m[1] === '\u201C' && m[3] === '\u201D') || (m[1] === '\u2018' && m[3] === '\u2019') || m[1] === m[3])) {
+    return m[1] + clean + m[3];    // 沿用原引号种类
+  }
+  return /[\s=]/.test(clean) ? noteMarkerMenuQuoteLabel(clean) : clean;
+}
+function noteMarkerParseMenuItemsText(raw) {
+  const out = [];
+  String(raw == null ? '' : raw).replace(/\r\n/g, '\n').split('\n').forEach((line) => {
+    const s = line.trim();
+    if (!s) return;
+    const m = s.match(/^(.+?)\s*=\s*([\s\S]*)$/);
+    if (m) out.push({ label: noteMarkerMenuStripQuote(m[1]), quote: m[1].trim(), directive: m[2].trim(), raw: s });
+    else out.push({ label: s, quote: '', directive: null, raw: s });   // 非标准片段：原样保留
+  });
+  return out;
+}
+function noteMarkerMenuItemsControl(f) {
+  const wrap = document.createElement('span');
+  wrap.className = 'nm-enum-items nm-menu-items';
+  const hidden = noteMarkerFieldInput({ ...f, type: 'textarea' });   // #nmf_raw：check/build 的唯一真值
+  hidden.hidden = true;
+  hidden.classList.add('nm-enum-hidden');
+  wrap.appendChild(hidden);
+
+  const list = document.createElement('ul');
+  list.className = 'nm-enum-list nm-menu-list';
+  wrap.appendChild(list);
+
+  const add = document.createElement('div');
+  add.className = 'nm-menu-item-add';
+  const addLabel = document.createElement('input');
+  addLabel.type = 'text'; addLabel.className = 'nm-menu-add-label';
+  addLabel.placeholder = '菜单项标签'; addLabel.spellcheck = false; addLabel.autocomplete = 'off';
+  const addDir = document.createElement('input');
+  addDir.type = 'text'; addDir.className = 'nm-menu-add-dir';
+  addDir.placeholder = '指令原文（如 {list NAME }），也可加入后点「✎ 指令」';
+  addDir.spellcheck = false; addDir.autocomplete = 'off';
+  const addBtn = document.createElement('button');
+  addBtn.type = 'button'; addBtn.className = 'nm-menu-add-btn';
+  addBtn.textContent = '\uFF0B 加入';
+  add.appendChild(addLabel); add.appendChild(addDir); add.appendChild(addBtn);
+  wrap.appendChild(add);
+
+  const readSpecs = () => noteMarkerParseMenuItemsText(hidden.value);
+  const serialize = (items) => (items || []).map((it) =>
+    (it && it.directive !== null && it.directive !== undefined)
+      ? ((it.quote || noteMarkerMenuQuoteLabel(it.label)) + '=' + String(it.directive || '').replace(/\s*\n\s*/g, ' ').trim())
+      : String((it && it.raw) || '')
+  ).join('\n');
+  const writeSpecs = (items) => {
+    hidden.value = serialize(items);
+    renderList();
+    noteMarkerUpdatePreview();
+  };
+  const commitSilent = (items) => {
+    hidden.value = serialize(items);
+    noteMarkerUpdatePreview();
+  };
+  const renderList = () => {
+    list.textContent = '';
+    const items = readSpecs();
+    if (!items.length) {
+      const li = document.createElement('li');
+      li.className = 'nm-enum-empty';
+      li.textContent = '（还没有菜单项：在下方填标签与指令后按「＋ 加入」）';
+      list.appendChild(li);
+      return;
+    }
+    items.forEach((it, idx) => {
+      const li = document.createElement('li');
+      li.className = 'nm-menu-item-row';
+      li.setAttribute('data-menu-idx', String(idx));
+      const labelInput = document.createElement('input');
+      labelInput.type = 'text';
+      labelInput.className = 'nm-menu-item-label';
+      labelInput.value = it.directive === null ? it.raw : it.label;
+      labelInput.placeholder = '菜单项标签';
+      labelInput.spellcheck = false; labelInput.autocomplete = 'off';
+      labelInput.addEventListener('input', () => {
+        const live = readSpecs();
+        if (!live[idx]) return;
+        if (live[idx].directive === null) live[idx].raw = labelInput.value;
+        else {
+          const clean = noteMarkerMenuStripQuote(labelInput.value);
+          live[idx].label = clean;
+          live[idx].quote = noteMarkerMenuReQuote(live[idx].quote, clean);
+        }
+        commitSilent(live);
+      });
+      labelInput.addEventListener('blur', () => { renderList(); });
+      const code = document.createElement('code');
+      code.className = 'nm-menu-item-dir';
+      const oneLine = String(it.directive || '').replace(/\s+/g, ' ').trim();
+      code.title = String(it.directive || '');
+      code.textContent = it.directive === null ? '（原文）' : (oneLine.length > 46 ? oneLine.slice(0, 46) + '\u2026' : oneLine);
+      const editBtn = document.createElement('button');
+      editBtn.type = 'button';
+      editBtn.className = 'nm-menu-item-edit';
+      editBtn.title = '在行内编辑此指令原文';
+      editBtn.textContent = '\u270E 指令';
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'nm-menu-item-del';
+      del.title = '删除此项目';
+      del.textContent = '\u2715';
+      let editing = false;
+      editBtn.addEventListener('click', (ev) => {
+        ev.preventDefault(); ev.stopPropagation();
+        if (editing) { renderList(); return; }
+        editing = true;
+        code.hidden = true;
+        const dirInput = document.createElement('input');
+        dirInput.type = 'text';
+        dirInput.className = 'nm-menu-item-dir-input';
+        dirInput.placeholder = '指令原文（如 {list NAME }）';
+        dirInput.spellcheck = false; dirInput.autocomplete = 'off';
+        dirInput.value = String(it.directive || '');
+        dirInput.addEventListener('input', () => {
+          const live = readSpecs();
+          if (!live[idx]) return;
+          if (live[idx].directive === null) {
+            const clean = noteMarkerMenuStripQuote(labelInput.value);
+            live[idx].label = clean;
+            live[idx].quote = noteMarkerMenuQuoteLabel(clean);
+          }
+          live[idx].directive = String(dirInput.value || '').replace(/\s*\n\s*/g, ' ').trim();
+          commitSilent(live);
+        });
+        dirInput.addEventListener('blur', () => { renderList(); });
+        code.parentNode.insertBefore(dirInput, code.nextSibling);
+        editBtn.textContent = '\u2713 完成';
+        dirInput.focus();
+      });
+      del.addEventListener('click', (ev) => {
+        ev.preventDefault(); ev.stopPropagation();
+        const next = readSpecs();
+        next.splice(idx, 1);
+        writeSpecs(next);
+      });
+      li.appendChild(labelInput);
+      li.appendChild(code);
+      li.appendChild(editBtn);
+      li.appendChild(del);
+      list.appendChild(li);
+    });
+  };
+  const doAdd = () => {
+    const label = String(addLabel.value || '').trim();
+    if (!label) { showNoteMoveToast('请先填菜单项标签', true); addLabel.focus(); return; }
+    const dir = String(addDir.value || '').replace(/\s*\n\s*/g, ' ').trim();
+    const clean = noteMarkerMenuStripQuote(label);
+    const next = readSpecs();
+    next.push({ label: clean, quote: noteMarkerMenuQuoteLabel(clean), directive: dir });
+    writeSpecs(next);
+    addLabel.value = ''; addDir.value = '';
+    addLabel.focus();
+  };
+  addBtn.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); doAdd(); });
+  add.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Enter' || ev.isComposing || ev.keyCode === 229) return;
+    if (ev.target && ev.target.tagName === 'BUTTON') return;
+    ev.preventDefault(); ev.stopPropagation();
+    doAdd();
+  });
+
+  renderList();
+  noteMarkerEnumSyncers.push(renderList);
+  return wrap;
+}
 // 🆕 2026-12-09：{list SCHEDULE}／{list STICKY}、{locate STICKY}／{locate SCHEDULE} 两种写法通用——
 //   选区反查时记下原文头字（noteMarkerShowForm 依 preset.headWord 设定），组字（预览/插入）时照原写法写回，
 //   ⛔不要把用户写的 STICKY／SCHEDULE 改掉。菜单直接开表单（无 preset）时清空＝用默认写法。
@@ -11393,34 +11617,25 @@ function noteMarkerListDirectiveDef(kind, id, label) {
   // 🆕 2026-11-29：{list TERM onlyFenced=true} 只列有 TERM= 围栏详细说明者（NAME 无此概念，不加）。
   const isTerm = kind === 'TERM';
   const isSchedule = kind === 'SCHEDULE';
-  const keys = isTerm
-    ? ['onlyFenced', 'showCount', 'showDirective', 'folded']
-    : isSchedule ? ['onlySticky', 'showCount', 'showDirective', 'folded']
-    : ['showCount', 'showDirective', 'folded'];
-  const fields = [noteMarkerDirectivePatternField(kind)];
-  if (isTerm) fields.push(noteMarkerDirectiveBoolField('onlyFenced', '仅有详细说明', 'false'));
-  if (isSchedule) fields.push(noteMarkerDirectiveBoolField('onlySticky', '只显示便利贴', 'false'));
-  fields.push(noteMarkerDirectiveBoolField('showCount', '显示数量', 'false'));
-  fields.push(noteMarkerDirectiveBoolField('showDirective', '显示指令', 'true'));
-  fields.push(noteMarkerDirectiveBoolField('folded', '折叠', 'false'));
+  const schemaKind = 'list:' + kind;
+  const fields = [noteMarkerDirectivePatternField(kind)].concat(noteMarkerSchemaBoolFields(schemaKind));
   return {
-    id: id, label: label, forbid: '"}',
-    syntax: '{list ' + kind + '="*关键字*"' + (isTerm ? ' onlyFenced=true' : isSchedule ? ' onlySticky=true' : '') + ' showCount=true showDirective=true folded=false}',
+    id: id, label: label, forbid: '"}', schemaKind: schemaKind,
+    syntax: '{list ' + kind + '="*关键字*"' + (isTerm ? ' onlyFenced=true' : isSchedule ? ' onlySticky=true' : '') + ' showCount=true toMenu=false showDirective=true folded=false}',
     fields: fields,
-    build: (v) => noteMarkerDirectiveBuild('list', (isSchedule && noteMarkerHeadWord) || kind, v.pattern, noteMarkerDirectiveBools(v, keys))
+    build: (v) => noteMarkerDirectiveBuild('list', (isSchedule && noteMarkerHeadWord) || kind, v.pattern, noteMarkerSchemaBuildBools(schemaKind, v))
   };
 }
 function noteMarkerPmenuDirectiveDef(kind, id, label) {
-  const keys = kind === 'TERM' ? ['all', 'showDirective', 'folded'] : ['showDirective', 'folded'];
+  const schemaKind = 'pmenu:' + kind;
   const fields = [noteMarkerDirectivePatternField(kind)];
   if (kind === 'TERM') fields.push(noteMarkerDirectiveBoolField('all', '含无围栏术语', 'false'));
-  fields.push(noteMarkerDirectiveBoolField('showDirective', '显示指令', 'true'));
-  fields.push(noteMarkerDirectiveBoolField('folded', '折叠', 'false'));
+  fields.push(...noteMarkerSchemaBoolFields(schemaKind));
   return {
-    id: id, label: label, forbid: '"}',
+    id: id, label: label, forbid: '"}', schemaKind: schemaKind,
     syntax: '{pmenu ' + kind + '="*关键字*"' + (kind === 'TERM' ? ' all=true' : '') + ' showDirective=true folded=false}',
     fields: fields,
-    build: (v) => noteMarkerDirectiveBuild('pmenu', kind, v.pattern, noteMarkerDirectiveBools(v, keys))
+    build: (v) => noteMarkerDirectiveBuild('pmenu', kind, v.pattern, noteMarkerSchemaBuildBools(schemaKind, v))
   };
 }
 const NOTE_MARKER_DEFS = [
@@ -11527,7 +11742,7 @@ const NOTE_MARKER_DEFS = [
     build: (v) => v.name ? '{gp:' + v.name + '}' : '{gp}'
   },
   {
-    id: 'gp-include', label: '📄 {include} 插入围栏内容', forbid: '"}',
+    id: 'gp-include', label: '📄 {include} 插入围栏内容', forbid: '"}', schemaKind: 'include',
     syntax: '{include NAME="名称" showLabel=true showDirective=false folded=true}\n{include SCHEDULE="日程标题" DATE="2026-08-31" showLabel=false showDirective=false folded=false}',
     fields: [
       { key: 'kind', label: '来源', type: 'select', def: 'NAME',
@@ -11535,9 +11750,7 @@ const NOTE_MARKER_DEFS = [
       { key: 'name', label: '名称／路径', type: 'gp-name', required: true, forbid: '"}',
         placeholder: '要插入的围栏名称、术语、日程标题或图片档名' },
       { key: 'date', label: '日期（仅 SCHEDULE）', type: 'text', placeholder: 'YYYY-MM-DD，可留空' },
-      noteMarkerDirectiveBoolField('showLabel', '显示名称', 'false'),
-      noteMarkerDirectiveBoolField('showDirective', '显示指令', 'false'),
-      noteMarkerDirectiveBoolField('folded', '折叠', 'false'),
+      ...noteMarkerSchemaBoolFields('include'),
     ],
     // ⛔ 旧版对 picture 的 showLabel 加了错误的校验拦截，2026-11-24 移除：
     //   徽标 🖼️ 常显与 showLabel 无关，但 showLabel 控制 legend 里的名称文字（见 tlGpIncludeBoxHtml），
@@ -11548,7 +11761,7 @@ const NOTE_MARKER_DEFS = [
         : (v.kind === 'SCHEDULE' ? (v.headWord || 'SCHEDULE') : 'NAME'));
       const datePart = (v.kind === 'SCHEDULE' && v.date) ? (' DATE=' + noteMarkerDirectiveQuote(v.date)) : '';
       return '{include ' + key + '=' + noteMarkerDirectiveQuote(v.name) + datePart +
-        noteMarkerDirectiveBools(v, ['showLabel', 'showDirective', 'folded']) + '}';
+        noteMarkerSchemaBuildBools('include', v) + '}';
     }
   },
   {
@@ -11573,19 +11786,17 @@ const NOTE_MARKER_DEFS = [
   },
   // ★ 2026-12-06：截图里点名要补的 {whereuse}——TERM/NAME/TEXT 三种全文位置清单，与主窗同参数口径。
   {
-    id: 'whereuse', label: '📍 {whereuse} 位置清单', forbid: '"}',
+    id: 'whereuse', label: '📍 {whereuse} 位置清单', forbid: '"}', schemaKind: 'whereuse',
     syntax: '{whereuse TEXT="*关键字*" showCount=false showDirective=true folded=false}',
     fields: [
       { key: 'kind', label: '搜寻类型', type: 'select', def: 'TEXT',
         options: [['TERM', 'TERM 术语'], ['NAME', 'NAME 名称'], ['TEXT', 'TEXT 文字']] },
       { key: 'pattern', label: '查询词', type: 'text', required: true, forbid: '"}',
         placeholder: '*关键字*（可用前后 * 通配）' },
-      noteMarkerDirectiveBoolField('showCount', '显示数量', 'false'),
-      noteMarkerDirectiveBoolField('showDirective', '显示指令', 'true'),
-      noteMarkerDirectiveBoolField('folded', '折叠', 'false'),
+      ...noteMarkerSchemaBoolFields('whereuse'),
     ],
     build: (v) => noteMarkerDirectiveBuild('whereuse', String(v.kind || 'TEXT').toUpperCase(), v.pattern,
-      noteMarkerDirectiveBools(v, ['showCount', 'showDirective', 'folded']))
+      noteMarkerSchemaBuildBools('whereuse', v))
   },
   noteMarkerListDirectiveDef('NAME', 'gp-list-name', '📜 {list NAME} 名称清单'),
   noteMarkerListDirectiveDef('TERM', 'gp-list-term', '📖 {list TERM} 术语清单'),
@@ -11623,20 +11834,18 @@ const NOTE_MARKER_DEFS = [
     }
   },
   {
-    id: 'breakdown', label: '🌳 {BREAKDOWN} 术语关系树', forbid: '"}',
+    id: 'breakdown', label: '🌳 {BREAKDOWN} 术语关系树', forbid: '"}', schemaKind: 'breakdown',
     syntax: '{BREAKDOWN TERM="术语" showCount=false showDirective=true folded=false}',
     fields: [
       { key: 'term', label: '术语', type: 'gp-name', gpKind: 'TERM', required: true, forbid: '"}',
         placeholder: '要展开父链＋子链的术语' },
-      noteMarkerDirectiveBoolField('showCount', '显示出现次数', 'false'),
-      noteMarkerDirectiveBoolField('showDirective', '显示指令', 'true'),
-      noteMarkerDirectiveBoolField('folded', '折叠', 'false'),
+      ...noteMarkerSchemaBoolFields('breakdown'),
     ],
     build: (v) => noteMarkerDirectiveBuild('BREAKDOWN', 'TERM', v.term,
-      noteMarkerDirectiveBools(v, ['showCount', 'showDirective', 'folded']))
+      noteMarkerSchemaBuildBools('breakdown', v))
   },
   {
-    id: 'enum', label: '🔀 {enum} 列举选单', forbid: '}',
+    id: 'enum', label: '🔀 {enum} 列举选单', forbid: '}', schemaKind: 'enum',
     syntax: '{enum TERM="术语",NAME="围栏名",STICKY="日程名" DATE="YYYY-MM-DD" LINE=1 layout=vertical action=show showDirective=true folded=false}',
     fields: [
       // 🆕 2026-12-09：选单式项目编辑器（类型＋名称下拉＋日期＋行号，可加入/删除）；
@@ -11647,8 +11856,7 @@ const NOTE_MARKER_DEFS = [
         options: [['vertical', '直式菜单'], ['horizontal', '横式菜单'], ['menu', '滑动菜单']] },
       { key: 'action', label: '点选动作', type: 'select', def: 'show',
         options: [['show', '显示结果'], ['jump', '跳转定位']] },
-      noteMarkerDirectiveBoolField('showDirective', '显示指令', 'true'),
-      noteMarkerDirectiveBoolField('folded', '折叠', 'false'),
+      ...noteMarkerSchemaBoolFields('enum'),
     ],
     check: (v) => noteMarkerParseEnumItemsText(v.items).length ? '' : '至少要列一项 TERM= 或 NAME=',
     build: (v) => {
@@ -11656,19 +11864,23 @@ const NOTE_MARKER_DEFS = [
       // 🆕 2026-12-09：日程项要连 DATE/LINE 一起组字，⛔不可只留头字＋名称。
       const head = items.map((it) => noteMarkerEnumItemLine(it)).join(',');
       return '{enum ' + head + ' layout=' + String(v.layout || 'vertical') + ' action=' +
-        String(v.action || 'show') + noteMarkerDirectiveBools(v, ['showDirective', 'folded']) + '}';
+        String(v.action || 'show') + noteMarkerSchemaBuildBools('enum', v) + '}';
     }
   },
   {
-    id: 'menu', label: '🍱 {menu} 横式选单', forbid: '',
+    id: 'menu', label: '🍱 {menu} 横式选单', forbid: '', schemaKind: 'menu',
     syntax: '{menu {插入}={include NAME="..." showDirective=true folded=false} “查找”={whereuse NAME="*花刮号*" showCount=false showDirective=true folded=false} }',
     fields: [
-      { key: 'raw', label: '菜单项目（每行一项：标签={内层指令}）', type: 'textarea',
+      // 🆕 2026-12-29：比照「属性调整框」的菜单项编辑器；真值仍写隐藏 #nmf_raw。
+      { key: 'raw', label: '菜单项目（标签={内层指令}）', type: 'menu-items',
         required: true, preserveWhitespace: true, rows: 6,
-        placeholder: '插入={include NAME="如何插入TERM详细说明的内容?" showLabel=true showDirective=true folded=false}\n查找={whereuse NAME="*花刮号*" showCount=false showDirective=true folded=false}\n清单={list NAME showCount=false showDirective=true folded=false}' }
+        placeholder: '插入={include NAME="如何插入TERM详细说明的内容?" showLabel=true showDirective=true folded=false}\n查找={whereuse NAME="*花刮号*" showCount=false showDirective=true folded=false}\n清单={list NAME showCount=false showDirective=true folded=false}' },
+      // 🆕 2026-12-29：与属性调整框同一份参数表（emoji/emojiOpen/caption 由通用栏提供）。
+      ...noteMarkerSchemaBoolFields('menu'),
     ],
     check: (v) => String(v.raw || '').trim() ? '' : '至少要写一个菜单项目',
-    build: (v) => '{menu ' + String(v.raw || '').trim().replace(/\s*\n\s*/g, ' ') + '}'
+    build: (v) => '{menu ' + String(v.raw || '').trim().replace(/\s*\n\s*/g, ' ') +
+      noteMarkerSchemaBuildBools('menu', v) + '}'
   },
   {
     id: 'codeblock', label: '🧑‍💻 Markdown 代码块', syntax: '```语言\\n代码内容\\n```',
@@ -12122,8 +12334,8 @@ async function noteMarkerShowForm(def, preset, reference, onDone) {
   def.fields.forEach((f) => {
     const row = document.createElement('div');
     row.className = 'nm-row';
-    // 🆕 2026-12-09：enum 项目编辑器要整行宽度——label 移到项目上方，⛔不要占左边 74px 栏把名称挤掉。
-    if (f.type === 'enum-items') row.classList.add('nm-row-stack');
+    // 🆕 2026-12-09：enum／menu 项目编辑器要整行宽度——label 移到项目上方，⛔不要占左边 74px 栏把名称挤掉。
+    if (f.type === 'enum-items' || f.type === 'menu-items') row.classList.add('nm-row-stack');
     row.setAttribute('data-nm-field', f.key);
     const label = document.createElement('span');
     label.className = 'nm-label';
@@ -12156,6 +12368,8 @@ async function noteMarkerShowForm(def, preset, reference, onDone) {
       ctl.appendChild(noteMarkerEmojiControl(f));
     } else if (f.type === 'enum-items') {
       ctl.appendChild(noteMarkerEnumItemsControl(f, nameChoices));
+    } else if (f.type === 'menu-items') {
+      ctl.appendChild(noteMarkerMenuItemsControl(f, nameChoices));
     } else {
       const el = noteMarkerFieldInput(f);
       el.classList.add(f.type === 'number' ? 'nm-num' : 'nm-wide');
@@ -12477,25 +12691,97 @@ function noteMarkerCurrentLineRange() {
 function noteMarkerCurrentLineText() {
   return noteMarkerCurrentLineRange().text;
 }
-// 扫该行所有「可格式化标示」：{...} 指令与 [[...]] 标记；保留栏位有专属表单者，同一个 token 去重。
-function noteMarkerLineHits() {
-  const range = noteMarkerCurrentLineRange();
-  const line = range.text;
+// 🆕 2026-12-29：扫描一段文字里「所有层级」的 {...} 指令与 [[...]] 标记（含嵌套内层指令），
+//   外层在前、内层随后，按出现顺序返回 [{ token, start, end }]。
+//   旧版扁平正则 /\{[^{}\n]*\}/ 遇到 {menu "X"={list ...}} 只能抓到内层 {list}，漏掉外层 {menu}。
+// 🆕 2026-12-29：未闭合花刮号「仅用于识别」的临时补齐——把缺少的右括号（及未闭合引号）补上，
+//   让既有 *DetectFromSelection 的完整 token 解析链能认出指令头与属性；表单预填仍保留原文半截。
+function noteMarkerProvisionalClose(raw) {
+  const str = String(raw == null ? '' : raw).trim();
+  if (!/^\{[ \t]*[A-Za-z_]/.test(str)) return { text: str, unclosed: false, original: str };
+  let depth = 0, quote = '';
+  for (let i = 0; i < str.length; i++) {
+    const c = str[i];
+    if (quote) { if (c === quote) quote = ''; continue; }
+    if (c === '"' || c === "'" || c === '\u201C' || c === '\u2018') {
+      quote = (c === '\u201C') ? '\u201D' : (c === '\u2018') ? '\u2019' : c;
+      continue;
+    }
+    if (c === '{') depth++;
+    else if (c === '}') depth = Math.max(0, depth - 1);
+  }
+  if (depth === 0 && !quote) return { text: str, unclosed: false, original: str };
+  return { text: str + (quote || '') + '}'.repeat(depth), unclosed: true, original: str };
+}
+function noteMarkerScanDirectiveSpans(text, offset) {
+  const s = String(text == null ? '' : text);
+  const base = Number(offset) || 0;
+  const out = [];
+  const scan = (from, to) => {
+    let i = from;
+    while (i < to) {
+      const c = s[i];
+      if (c === '{') {
+        let depth = 0, quote = '', j = i;
+        for (; j < to; j++) {
+          const ch = s[j];
+          if (quote) { if (ch === quote) quote = ''; continue; }
+          if (ch === '"' || ch === "'" || ch === '\u201C' || ch === '\u2018') {
+            quote = (ch === '\u201C') ? '\u201D' : (ch === '\u2018') ? '\u2019' : ch;
+            continue;
+          }
+          if (ch === '{') depth++;
+          else if (ch === '}') { depth--; if (depth === 0) break; }
+        }
+        if (depth === 0 && j < to) {
+          out.push({ token: s.slice(i, j + 1), start: base + i, end: base + j + 1 });
+          scan(i + 1, j);   // 递归扫内层嵌套指令
+          i = j + 1;
+          continue;
+        }
+        // 🆕 2026-12-29：未闭合花刮号——只认「{ + 合法指令头」开头的半截指令，延伸到行尾/选区尾；
+        //   仍递归扫内层，让 {menu "大到"={list NAME 同时识别 menu 与 list。
+        if (s[i + 1] !== '{' && /^\{[ \t]*[A-Za-z_][\w-]*\b/.test(s.slice(i, to))) {
+          out.push({ token: s.slice(i, to), start: base + i, end: base + to, unclosed: true });
+          scan(i + 1, to);
+        }
+        i = to;
+        continue;
+      }
+      if (c === '[' && s[i + 1] === '[') {
+        const close = s.indexOf(']]', i + 2);
+        if (close >= 0 && close < to) {
+          const inner = s.slice(i + 2, close);
+          if (!/[\n{}\]]/.test(inner)) {
+            out.push({ token: s.slice(i, close + 2), start: base + i, end: base + close + 2 });
+          }
+          i = close + 2;
+          continue;
+        }
+      }
+      i++;
+    }
+  };
+  scan(0, s.length);
+  return out;
+}
+// 扫一段文字里所有可编辑标示（含嵌套指令），保留栏位有专属表单者，同一个 token 去重。
+function noteMarkerHitsInText(text, offset) {
   const out = [];
   const seen = new Set();
-  const re = /\{[^{}\n]*\}|\[\[[^\]\n]*\]\]/g;
-  let m;
-  while ((m = re.exec(line)) !== null) {
-    const token = m[0];
-    const hit = noteMarkerDetectFromSelection(token);
-    if (!hit || !hit.def || !hit.def.id) continue;
-    const key = hit.def.id + '\u0000' + token;
-    if (seen.has(key)) continue;
+  noteMarkerScanDirectiveSpans(text, offset).forEach((sp) => {
+    const hit = noteMarkerDetectFromSelection(sp.token);
+    if (!hit || !hit.def || !hit.def.id) return;
+    const key = hit.def.id + '\u0000' + sp.token;
+    if (seen.has(key)) return;
     seen.add(key);
-    out.push({ def: hit.def, preset: hit.preset || {}, token: token,
-      start: range.start + m.index, end: range.start + m.index + token.length });
-  }
+    out.push({ def: hit.def, preset: hit.preset || {}, token: sp.token, start: sp.start, end: sp.end, unclosed: !!sp.unclosed || !!hit.unclosed });
+  });
   return out;
+}
+function noteMarkerLineHits() {
+  const range = noteMarkerCurrentLineRange();
+  return noteMarkerHitsInText(range.text, range.start);
 }
 // 一行有多个可编辑标示时，沿用清单浮层列出「表单名 + 原文 token」让使用者自己挑。
 function noteMarkerShowLinePicks(hits) {
@@ -12513,7 +12799,7 @@ function noteMarkerShowLinePicks(hits) {
   if (preview) preview.hidden = true;
   if (back) back.hidden = true;
   if (ins) ins.hidden = true;
-  if (title) title.textContent = '此行找到 ' + noteMarkerLineHitsCache.length + ' 个可编辑标示，请选择';
+  if (title) title.textContent = '找到 ' + noteMarkerLineHitsCache.length + ' 个可编辑标示，请选择';
   list.hidden = false;
   list.textContent = '';
   const head = document.createElement('div');
@@ -12594,9 +12880,17 @@ async function noteMarkerOpenList() {
   const inp = noteMarkerInput();
   const selectedStart = inp && typeof inp.selectionStart === 'number' ? inp.selectionStart : 0;
   const selectedEnd = inp && typeof inp.selectionEnd === 'number' ? inp.selectionEnd : selectedStart;
-  let hit = noteMarkerDetectFromSelection(noteMarkerSelectedText());
+  const selText = noteMarkerSelectedText();
+  const selHits = noteMarkerHitsInText(selText, selectedStart);
+  // 🆕 2026-12-29：选区内若有多个可编辑标示（含 {menu 内嵌 {list} 这类嵌套），全部列出让使用者挑，
+  //   ⛔不可只认第一个；挑中后仍按该 token 的精确起止位置取代原文。
+  if (selHits.length > 1) { noteMarkerShowLinePicks(selHits); return; }
+  let hit = selHits.length === 1 ? selHits[0] : noteMarkerDetectFromSelection(selText);
   if (hit && hit.def) {
-    noteMarkerRememberReplaceTarget(inp, selectedStart, selectedEnd, inp.value.slice(selectedStart, selectedEnd));
+    const hs = selHits.length === 1 ? selHits[0] : null;
+    noteMarkerRememberReplaceTarget(inp,
+      hs ? hs.start : selectedStart, hs ? hs.end : selectedEnd,
+      hs ? hs.token : selText);
   }
   // ★ 2026-12-06：没有框选时改以游标所在行感知；多个可编辑标示先开选择清单。
   if (!hit || !hit.def) {
@@ -12701,9 +12995,10 @@ function noteMarkerOnKeydown(e) {
   if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); noteMarkerClose(true); return; }
   const t = e.target;
   if (e.key === 'Enter' && t && t.tagName !== 'BUTTON' && t.tagName !== 'TEXTAREA') {
-    // 🆕 2026-12-09：{enum} 新增列（.nm-enum-add）按 Enter 是「加入项目」，⛔不是插入整段指令。
+    // 🆕 2026-12-09：{enum}／{menu} 项目列（.nm-enum-add / .nm-menu-item-add / .nm-menu-item-row）按 Enter
+    //   是「加入项目／行内编辑」，⛔不是插入整段指令。
     //   本监听器绑在 ov 的「捕获」阶段，子孙元素的 handler 一定比较晚，所以必须在这里让位。
-    if (t.closest && t.closest('.nm-enum-add')) return;
+    if (t.closest && (t.closest('.nm-enum-add') || t.closest('.nm-menu-item-add') || t.closest('.nm-menu-item-row'))) return;
     e.preventDefault(); e.stopPropagation(); noteMarkerDoInsert();
   }
 }

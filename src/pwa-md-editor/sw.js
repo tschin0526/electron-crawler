@@ -1058,22 +1058,30 @@
 // v459（2026-12-28）：全懒渲染——移除 data-content 预渲染与 8K 截断，点选/右键按需现算，
 //       whereuse hits 的 anchor.gpManualLines 按 uid 去重到 linesByUid，消除数千万字符 DOM 属性。
 //       calendar-editor.js 与 /vsr.js 改动，bump 让手机重拉；APP_VERSION/manifest 1.10.270→1.10.271。
-const CACHE_NAME = 'md-editor-lite-v459';
+// v460（2026-12-29）：三下 Shift {menu} 表单改「选单式项目编辑器」——标签＋内层指令两栏均带 ▼ 下拉清单，
+//       非标准旧写法原样保留可删除；共享 /marker-quick-insert-main.js 与 style.css 改动，
+//       资源查询戳刷为 lite-menu-items-editor-20261229；APP_VERSION/manifest 1.10.271→1.10.272。
+// v461（2026-12-29）：属性调整框与三下 Shift 表单共用 gp-directive-schema.js 参数定义表——
+//       新增 /gp-directive-schema.js 跨目录代理，calendar-editor.js / /vsr.js / /marker-quick-insert-main.js
+//       的布尔参数组、栏位顺序、文案与组字全改读同一份表；资源查询戳刷为 lite-schema-20261229；
+//       APP_VERSION/manifest 1.10.272→1.10.273。
+const CACHE_NAME = 'md-editor-lite-v461';
 const ASSETS = [
   './',
   './index.html',
-  './style.css?v=lite-table-perf-20261226',
+  './style.css?v=lite-menu-items-editor-20261229',
   './lunar.js',
   './almanac-s2t.js',
   './app.js',
   './md-renderer.js?v=lite-table-perf-20261226',
   './md-table-grid.js',
-  './calendar-editor.js?v=lite-lazy-20261228',
-  '/vsr.js?v=lite-lazy-20261228',
+  './calendar-editor.js?v=lite-schema-20261229',
+  '/vsr.js?v=lite-schema-20261229',
   './marker-quick-insert-lite.js?v=lite-locate-quick-20261227',
   './sticky-settings.js',
   './sticky-notes.js',
-  '/marker-quick-insert-main.js?v=lite-locate-quick-20261227',
+  '/marker-quick-insert-main.js?v=lite-schema-20261229',
+  '/gp-directive-schema.js?v=lite-schema-20261229',
   './manifest.json',
   './icon.svg',
   './icon-180.png',

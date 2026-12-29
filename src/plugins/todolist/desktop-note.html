@@ -636,6 +636,19 @@
     #noteMarkerBox .nm-enum-add .nm-enum-add-btn { grid-area: add; padding: 4px 8px; border: 1px solid #D4AF37; border-radius: 6px; background: rgba(212,175,55,.16); color: #9a7b12; font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; }
     #noteMarkerBox .nm-enum-add .nm-enum-add-btn:hover { background: rgba(212,175,55,.34); }
     #noteMarkerBox .nm-enum-add input:disabled { opacity: .45; cursor: not-allowed; }
+    /* 🆕 2026-12-29：{menu} 快捷插字表单——比照「属性调整框」的菜单项编辑器 */
+#noteMarkerBox .nm-menu-item-row { display: grid; grid-template-columns: minmax(4em, 7em) minmax(0, 1fr) auto auto; gap: 3px 5px; align-items: center; padding: 3px 5px; border: 1px solid rgba(212,175,55,.45); border-radius: 5px; background: rgba(212,175,55,.08); }
+#noteMarkerBox .nm-menu-item-label { min-width: 0; width: 100%; font-size: .85em; padding: 2px 5px; }
+#noteMarkerBox .nm-menu-item-dir { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .76em; opacity: .8; font-family: ui-monospace, Menlo, Consolas, monospace; }
+#noteMarkerBox .nm-menu-item-dir-input { min-width: 0; width: 100%; font-size: .85em; padding: 2px 5px; }
+#noteMarkerBox .nm-menu-item-edit { padding: 2px 6px; border: 1px solid #D4AF37; border-radius: 5px; background: rgba(212,175,55,.16); color: #9a7b12; font: inherit; font-size: 11px; cursor: pointer; white-space: nowrap; }
+#noteMarkerBox .nm-menu-item-edit:hover { background: rgba(212,175,55,.34); }
+#noteMarkerBox .nm-menu-item-del { width: 22px; height: 22px; padding: 0; border: 1px solid rgba(220,38,38,.45); border-radius: 4px; background: rgba(220,38,38,.08); color: #b91c1c; font-size: 11px; line-height: 1; cursor: pointer; }
+#noteMarkerBox .nm-menu-item-del:hover { background: rgba(220,38,38,.22); }
+#noteMarkerBox .nm-menu-item-add { display: grid; grid-template-columns: minmax(4em, 7em) minmax(0, 1fr) auto; gap: 3px 5px; align-items: center; padding: 5px; border: 1px dashed rgba(212,175,55,.6); border-radius: 6px; }
+#noteMarkerBox .nm-menu-item-add input { min-width: 0; width: 100%; font-size: .85em; padding: 3px 5px; }
+#noteMarkerBox .nm-menu-add-btn { padding: 3px 8px; border: 1px solid #D4AF37; border-radius: 6px; background: rgba(212,175,55,.16); color: #9a7b12; font: inherit; font-size: 11px; cursor: pointer; white-space: nowrap; }
+#noteMarkerBox .nm-menu-add-btn:hover { background: rgba(212,175,55,.34); }
     #noteMarkerBox .nm-preview { margin-top: 8px; padding: 6px 8px; border: 1px dashed rgba(212,175,55,.75); border-radius: 8px; background: rgba(127,127,127,.1); font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; }
     #noteMarkerBox .nm-preview.is-error { border-color: rgba(220,38,38,.75); color: #b91c1c; font-family: inherit; }
     #noteMarkerBox [hidden] { display: none !important; }
@@ -1675,6 +1688,8 @@
   <!-- 🆕 emoji 短代码表（herb → 🌿）：共享引擎的 emoji 选择器 / 显示转换都依赖它 -->
   <script src="vendor/gemoji-data.js"></script>
   <!-- 🆕 投影贴引擎：徽标弹层要复用它的 ruleSummary / builtinRules 生成条件文案（单一可信来源） -->
+  <!-- 🆕 2026-12-29：全端共享「花刮号指令参数定义表」 -->
+  <script src="gp-directive-schema.js"></script>
   <script src="view-sticky-rules.js"></script>
   <script src="desktop-note.js"></script>
 </body>
