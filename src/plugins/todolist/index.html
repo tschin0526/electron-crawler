@@ -2620,6 +2620,10 @@
       background: var(--ev-card, #fff); color: var(--ev-text, #333);
     }
     .gp-list-filter-count { font-size: .8em; color: var(--ev-muted, #888); white-space: nowrap; }
+    /* 🆕 2026-12-29：过滤／查询栏「输入框＋▼ 候选清单」（懒计算，复用 .gp-return-name-picks 弹窗） */
+    .gp-name-pick-wrap { position: relative; display: inline-flex; align-items: center; flex: 1 1 10em; min-width: 0; }
+    .gp-name-pick-wrap > .gp-name-pick-input { flex: 1 1 auto; width: 100%; padding-right: 26px !important; }
+    .gp-name-pick-wrap > .gp-return-name-picks { position: absolute; left: 0; top: 100%; width: 100%; min-width: 20em; z-index: 40; max-height: 13em; overflow-y: auto; margin-top: 2px; }
     .gp-name-list > li[hidden] { display: none; }
     .gp-schedule-list-box .gp-schedule-list { display: flex; flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: .3em; }
     .gp-schedule-list-box .gp-schedule-list > li { display: flex; align-items: baseline; gap: .15em; width: 100%; max-width: 100%; }

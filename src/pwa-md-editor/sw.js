@@ -1065,23 +1065,28 @@
 //       新增 /gp-directive-schema.js 跨目录代理，calendar-editor.js / /vsr.js / /marker-quick-insert-main.js
 //       的布尔参数组、栏位顺序、文案与组字全改读同一份表；资源查询戳刷为 lite-schema-20261229；
 //       APP_VERSION/manifest 1.10.272→1.10.273。
-const CACHE_NAME = 'md-editor-lite-v461';
+// v462（2026-12-29）：属性调整框与三下 Shift 过滤／查询栏新增「输入框＋▼ 候选清单」——
+//       NAME／TERM 复用围栏名称池，SCHEDULE 沿用 locate 日程候选窗；候选仅点 ▼ 时现算。
+//       /gp-directive-schema.js、calendar-editor.js、/vsr.js、/marker-quick-insert-main.js 与 style.css 改动，
+//       并修 {menu} 嵌套指令编辑：重选标示保留回填回调＋{list STICKY} 识别为日程清单表单；
+//       资源查询戳刷为 lite-menu-edit-20261229；APP_VERSION/manifest 1.10.273→1.10.274。
+const CACHE_NAME = 'md-editor-lite-v462';
 const ASSETS = [
   './',
   './index.html',
-  './style.css?v=lite-menu-items-editor-20261229',
+  './style.css?v=lite-menu-edit-20261229',
   './lunar.js',
   './almanac-s2t.js',
   './app.js',
   './md-renderer.js?v=lite-table-perf-20261226',
   './md-table-grid.js',
-  './calendar-editor.js?v=lite-schema-20261229',
-  '/vsr.js?v=lite-schema-20261229',
+  './calendar-editor.js?v=lite-menu-edit-20261229',
+  '/vsr.js?v=lite-menu-edit-20261229',
   './marker-quick-insert-lite.js?v=lite-locate-quick-20261227',
   './sticky-settings.js',
   './sticky-notes.js',
-  '/marker-quick-insert-main.js?v=lite-schema-20261229',
-  '/gp-directive-schema.js?v=lite-schema-20261229',
+  '/marker-quick-insert-main.js?v=lite-menu-edit-20261229',
+  '/gp-directive-schema.js?v=lite-menu-edit-20261229',
   './manifest.json',
   './icon.svg',
   './icon-180.png',

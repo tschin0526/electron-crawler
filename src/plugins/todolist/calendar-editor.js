@@ -5968,6 +5968,15 @@
       const list = (parts || []).filter(Boolean);
       return list.length ? '<div class="gp-temp-param-bar">' + list.join('') + '</div>' : '';
     }
+    // 🆕 2026-12-29：属性调整框底部过滤／查询栏「输入框＋▼ 候选清单」（候选按 pool 现算）。
+    function tlGpFilterInputHtml(pool, attrs, extraClass) {
+      const p = String(pool || '').toUpperCase();
+      const label = p === 'TERM' ? '术语' : p === 'SCHEDULE' ? '日程' : '名称';
+      return '<span class="gp-name-pick-wrap gp-return-name-field">' +
+        '<input type="text" class="gp-list-filter-input gp-name-pick-input' + (extraClass ? ' ' + extraClass : '') + '" data-gp-pick-pool="' + tlEscapeHtml(p) + '" ' + (attrs || '') + '>' +
+        (p ? '<button type="button" class="gp-return-name-caret" title="点此或双击输入框，列出可选' + label + '">\u25BC</button>' : '') +
+        '</span>';
+    }
     function tlGpNameSelectHtml(kindKey, current, choices) {
       const list = ((choices && choices[kindKey]) || []).slice();
       const cur = String(current == null ? '' : current);
@@ -6994,7 +7003,7 @@
       const initCount = entries.filter((it) => tlGpNamePatternHit(it.name, pattern)).length;
       const isNameList = /\{\s*list\s+NAME\b/i.test(String(directive || ''));
       const toMenu = isNameList && tlParseListToken(directive, 'NAME').toMenu;
-      const filterBar = '<div class="gp-list-filter-bar"><input type="text" class="gp-list-filter-input" data-gp-temp-param="pattern" aria-label="临时关键字过滤" placeholder="输入关键字过滤（可用 * 通配，不写入文件）" value="' + tlEscapeHtml(pattern || '') + '">' +
+      const filterBar = '<div class="gp-list-filter-bar">' + tlGpFilterInputHtml('NAME', 'data-gp-temp-param="pattern" aria-label="临时关键字过滤" placeholder="输入关键字过滤（可用 * 通配，不写入文件）" value="' + tlEscapeHtml(pattern || '') + '"') +
         tlGpSchemaToggles('list:NAME', { showCount: !!showCount, toMenu: !!toMenu, showDirective: showDir, folded: !!folded }, isNameList ? null : ['toMenu']) +
         '<span class="gp-list-filter-count">' + initCount + '/' + entries.length + '</span></div>';
       const body = (initCount
@@ -7040,7 +7049,7 @@
       const toMenu = tlParseListToken(directive, headWord).toMenu === true;
       const visibleCount = rows.filter((it) => tlGpSchedulePatternHit(it.title, it.date, it.src, pattern) && (!onlySticky || it.sticky > 0)).length;
       const menuItems = toMenu ? tlGpScheduleMenuItems(rows, pattern, onlySticky) : null;
-      const filterBar = '<div class="gp-list-filter-bar"><input type="text" class="gp-list-filter-input" data-gp-temp-param="pattern" aria-label="临时关键字过滤" placeholder="输入名称、日期或来源过滤（可用 * 通配）" value="' + tlEscapeHtml(pattern || '') + '">' +
+      const filterBar = '<div class="gp-list-filter-bar">' + tlGpFilterInputHtml('SCHEDULE', 'data-gp-temp-param="pattern" aria-label="临时关键字过滤" placeholder="输入名称、日期或来源过滤（可用 * 通配）" value="' + tlEscapeHtml(pattern || '') + '"') +
         tlGpSchemaToggles('list:SCHEDULE', { onlySticky: onlySticky, showCount: showCount, toMenu: !!toMenu, showDirective: showDir, folded: !!folded }) +
         '<span class="gp-list-filter-count">' + (toMenu ? menuItems.length : visibleCount) + '/' + rows.length + '</span></div>';
       let scheduleItemNo = 0;
@@ -7300,7 +7309,7 @@
           ' data-fence="' + (it.hasFence ? '1' : '0') + '"' + navAttr + hide + '>' + prefix + brace + tlEscapeHtml(it.name) + '</option>';
       }).join('');
       const initCount = rawItems.filter((it) => (!useTerm || all || it.hasFence) && tlGpNamePatternHit(it.name, pattern)).length;
-      const filterBar = '<div class="gp-pmenu-filter-bar"><input type="text" class="gp-pmenu-filter-input" data-gp-temp-param="pattern" aria-label="临时关键字过滤" placeholder="输入关键字过滤（可用 * 通配，不写入文件）" value="' + tlEscapeHtml(pattern || '') + '">' +
+      const filterBar = '<div class="gp-pmenu-filter-bar">' + tlGpFilterInputHtml(useTerm ? 'TERM' : 'NAME', 'data-gp-temp-param="pattern" aria-label="临时关键字过滤" placeholder="输入关键字过滤（可用 * 通配，不写入文件）" value="' + tlEscapeHtml(pattern || '') + '"', 'gp-pmenu-filter-input') +
         (useTerm ? '<label class="gp-pmenu-all-toggle" title="临时显示没有围栏说明的术语"><input type="checkbox" class="gp-pmenu-all-cb" data-gp-temp-param="all"' + (all ? ' checked' : '') + '>全部</label>' : '') +
         tlGpSchemaToggles(useTerm ? 'pmenu:TERM' : 'pmenu:NAME', { showDirective: showDir, folded: !!folded }) +
         '<span class="gp-pmenu-filter-count">' + initCount + '/' + rawItems.length + '</span></div>';
@@ -8270,8 +8279,23 @@
     }
     function tlGpMenuReadSpecs(box) {
       let specs = [];
-      try { specs = JSON.parse(String(box.getAttribute('data-gp-menu-items') || '[]')); } catch (_) { specs = []; }
+      try { specs = JSON.parse(String(box && box.getAttribute ? box.getAttribute('data-gp-menu-items') || '[]' : '[]')); } catch (_) { specs = []; }
       return Array.isArray(specs) ? specs : [];
+    }
+    // ★ 2026-12-29：{menu} 子窗体编辑回填时主窗可能已重绘结果框，旧 box 成 detached 节点。
+    //   回调发生时按「当前指令原文」重新定位活着的菜单框，优先选属性调整正开着的那一个。
+    function tlGpMenuResolveLiveBox(box, key) {
+      if (box && box.isConnected !== false) return box;
+      if (typeof document === 'undefined' || !document.querySelectorAll) return box;
+      const boxes = Array.prototype.slice.call(document.querySelectorAll('.gp-menu-box') || []);
+      const k = String(key || '');
+      let best = null;
+      boxes.forEach((b) => {
+        if (k && String(b.getAttribute('data-gp-menu-key') || '') !== k) return;
+        if (b.querySelector('.gp-param-drawer.is-open')) { best = b; return; }
+        if (!best) best = b;
+      });
+      return best || box;
     }
     // ★ 2026-12-10：翻页/重绘后若 chip 意外缺失，用真值 data-gp-menu-items 重建，保证菜单项可点选。
     function tlGpMenuEnsureChips(box) {
@@ -8435,16 +8459,18 @@
             const specs = tlGpMenuReadSpecs(boxEdit);
             if (!Number.isInteger(idx) || idx < 0 || idx >= specs.length) return;
             const orig = String(specs[idx].directive || '');
+            const menuKey = String(boxEdit.getAttribute('data-gp-menu-key') || '');
             if (typeof window.tlMkEditDirective !== 'function') {
               if (typeof showToast === 'function') showToast('指令编辑子窗体未就绪', 'danger');
               return;
             }
             // 借快捷插字表单编辑：确认后把新指令回填到这一项，标签/quote 不变。
             window.tlMkEditDirective(orig, (newDir) => {
-              const live = tlGpMenuReadSpecs(boxEdit);
+              const liveBox = tlGpMenuResolveLiveBox(boxEdit, menuKey);
+              const live = tlGpMenuReadSpecs(liveBox);
               if (Number.isInteger(idx) && idx < live.length) {
                 live[idx].directive = String(newDir || '').trim();
-                tlGpMenuRerender(boxEdit, live);
+                tlGpMenuRerender(liveBox, live);
               }
             });
             return;
@@ -8528,7 +8554,7 @@
       const initCount = entries.filter(visible).length;
       const toMenu = tlParseListToken(directive, 'TERM').toMenu === true;
       const menuItems = toMenu ? tlGpTermMenuItems(entries, pattern, onlyFenced) : null;
-      const filterBar = '<div class="gp-list-filter-bar"><input type="text" class="gp-list-filter-input" data-gp-temp-param="pattern" aria-label="临时关键字过滤" placeholder="输入关键字过滤（可用 * 通配，不写入文件）" value="' + tlEscapeHtml(pattern || '') + '">' +
+      const filterBar = '<div class="gp-list-filter-bar">' + tlGpFilterInputHtml('TERM', 'data-gp-temp-param="pattern" aria-label="临时关键字过滤" placeholder="输入关键字过滤（可用 * 通配，不写入文件）" value="' + tlEscapeHtml(pattern || '') + '"') +
         tlGpSchemaToggles('list:TERM', { onlyFenced: !!onlyFenced, showCount: !!showCount, toMenu: !!toMenu, showDirective: showDir, folded: !!folded }) +
         '<span class="gp-list-filter-count">' + (toMenu ? menuItems.length : initCount) + '/' + entries.length + '</span></div>';
       const body = toMenu ? tlGpScheduleMenuBodyHtml(menuItems) : (initCount
@@ -8813,7 +8839,7 @@
       const placeholder = isName ? '输入 NAME 重新查找围栏小事件群名称（不写入文件）' : '输入 TERM 重新查找位置（不写入文件）';
       const ariaLabel = isName ? '临时更换 NAME 重新查找围栏名称' : '临时更换 TERM 重新查找';
       // ★ 输入框是查询词本体（不是结果过滤）：输入即重跑搜索并替换清单，不写 .md。
-      const filterBar = '<div class="gp-list-filter-bar"><input type="text" class="gp-list-filter-input" data-gp-temp-param="' + (isName ? 'name' : 'term') + '" aria-label="' + ariaLabel + '" placeholder="' + placeholder + '" value="' + tlEscapeHtml(term || '') + '">' +
+      const filterBar = '<div class="gp-list-filter-bar">' + tlGpFilterInputHtml(isName ? 'NAME' : 'TERM', 'data-gp-temp-param="' + (isName ? 'name' : 'term') + '" aria-label="' + ariaLabel + '" placeholder="' + placeholder + '" value="' + tlEscapeHtml(term || '') + '"') +
         tlGpSchemaToggles('whereuse', { showCount: !!showCount, showDirective: showDir, folded: !!folded }) +
         '<span class="gp-list-filter-count">' + initCount + '/' + initCount + '</span></div>';
       const body = tlWhereuseListHtml(term, hits, kind);
@@ -9041,7 +9067,7 @@
       const showDir = showDirective !== false;
       const t = tree || {};
       const total = (t.ancestors || []).length + 1 + (t.children || []).length;
-      const filterBar = '<div class="gp-list-filter-bar"><input type="text" class="gp-list-filter-input" data-gp-temp-param="term" aria-label="临时更换 TERM 重算关系树（不写入文件）" placeholder="输入 TERM 重算关系树（不写入文件）" value="' + tlEscapeHtml(t.term || '') + '">' +
+      const filterBar = '<div class="gp-list-filter-bar">' + tlGpFilterInputHtml('TERM', 'data-gp-temp-param="term" aria-label="临时更换 TERM 重算关系树（不写入文件）" placeholder="输入 TERM 重算关系树（不写入文件）" value="' + tlEscapeHtml(t.term || '') + '"') +
         tlGpSchemaToggles('breakdown', { showCount: !!showCount, showDirective: showDir, folded: !!folded }) +
         '<span class="gp-list-filter-count">' + total + '/' + total + '</span></div>';
       const fold = tlGpFoldControlHtml(folded);
@@ -11044,7 +11070,8 @@
         b.addEventListener('click', (e) => {
           e.preventDefault(); e.stopPropagation();
           titleInput.value = c.title;
-          dateInput.value = c.date;
+          // ★ 快捷插字表单的 {list SCHEDULE} 过滤栏只回填名称，没有日期栏（dateInput 为 null）。
+          if (dateInput) dateInput.value = c.date;
           panel.dataset.manualLocateDirty = 'true';
           if (box.parentNode) box.parentNode.removeChild(box);
           if (typeof showToast === 'function') showToast('已带入：' + c.title + '（' + c.date + '）', 'success');
@@ -15752,7 +15779,26 @@
 
     // 🆕 2026-12-06：主窗日程编辑「备注」三下 Shift 快捷插字适配层（marker-quick-insert-main.js 用）。
     //   数据一律复用本文件单一口径，⛔不在快捷插字模块另起扫描，也不依赖便利贴窗的 IPC。
+    // 🆕 2026-12-29：属性调整框过滤／查询栏 ▼ 候选钩子（与三下 Shift 共用同一份名称池与 locate 日程候选窗）。
     if (typeof window !== 'undefined') {
+      const S = window.GpDirectiveSchema || {};
+      window.gpFilterPickHooks = {
+        candidates: (pool, partial) => {
+          const p = String(pool || '').toUpperCase();
+          if (p === 'NAME') return S.filterPickNames((tlCollectGpIncludeIndex().nameChoices || {}).NAME || [], partial);
+          if (p === 'TERM') return S.filterPickNames(tlCollectGpPmenuItems('', 'TERM', true).map((x) => x.name), partial);
+          if (p === 'SCHEDULE') { try { return tlGpLocateNameCandidates(partial); } catch (_) { return []; } }
+          return [];
+        },
+        showPicks: (wrap, input, pool, cands, fire) => {
+          if (String(pool || '').toUpperCase() !== 'SCHEDULE') return false;
+          tlGpShowLocateNamePicks(wrap, input, { value: '' }, cands);
+          const box = wrap.querySelector('.gp-return-name-picks');
+          if (box) Array.prototype.forEach.call(box.querySelectorAll('.gp-return-name-pick'), (b) => b.addEventListener('click', fire));
+          return true;
+        },
+        toast: (msg, bad) => { if (typeof showToast === 'function') showToast(String(msg || ''), bad ? 'danger' : 'success'); }
+      };
       window.tlQuickInsertApi = {
         toast: (msg, bad) => {
           if (typeof showToast === 'function') showToast(String(msg || ''), bad ? 'danger' : 'success');

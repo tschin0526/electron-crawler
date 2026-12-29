@@ -1019,6 +1019,34 @@ body {
   background: var(--ev-card, #fff); color: var(--ev-text, #333);
 }
 .gp-list-filter-count { font-size: .8em; color: var(--ev-muted, #888); white-space: nowrap; }
+/* 🆕 2026-12-29：过滤／查询栏「输入框＋▼ 候选清单」（与桌面主窗同款，懒计算） */
+.gp-name-pick-wrap { position: relative; display: inline-flex; align-items: center; flex: 1 1 10em; min-width: 0; }
+.gp-name-pick-wrap > .gp-name-pick-input { flex: 1 1 auto; width: 100%; padding-right: 26px !important; }
+.gp-return-name-caret {
+  position: absolute; right: 1px; top: 1px; bottom: 1px; width: 24px;
+  border: 0; border-left: 1px solid rgba(127,127,127,.35); border-radius: 0 5px 5px 0;
+  background: rgba(212,175,55,.16); color: #9a7b12; font-size: 10px; line-height: 1; cursor: pointer;
+}
+.gp-return-name-caret:hover { background: rgba(212,175,55,.38); }
+.gp-name-pick-wrap > .gp-return-name-picks {
+  position: absolute; left: 0; top: 100%; width: 100%; min-width: 20em; z-index: 40;
+  max-height: 13em; overflow-y: auto; margin-top: 2px; padding: 6px;
+  border: 1px solid var(--gold, #D4AF37); border-radius: 7px;
+  background: var(--bg-secondary, var(--ev-card, #fff)); color: var(--text, var(--ev-text, #333));
+  box-shadow: 0 6px 18px rgba(0,0,0,.28);
+}
+.gp-return-name-picks-head { font-size: 10.5px; color: #9a7b12; padding: 0 2px 2px; }
+.gp-return-name-pick {
+  display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; padding: 4px 8px;
+  border: 1px solid rgba(212,175,55,.45); border-radius: 5px;
+  background: var(--bg-secondary, var(--ev-card, #fff)); color: inherit; font: inherit; font-size: 11.5px; cursor: pointer;
+}
+.gp-return-name-pick:hover { background: rgba(212,175,55,.22); border-color: var(--gold, #D4AF37); }
+.gp-return-name-pick-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gp-return-name-pick-date { flex: 0 0 auto; font-size: 10.5px; color: #9a7b12; font-variant-numeric: tabular-nums; }
+.gp-return-name-pick-sticky { flex: 0 0 auto; min-width: 16px; text-align: center; font-size: 11px; color: #aaa; }
+.gp-return-name-pick-sticky.has { color: #c8912a; }
+.gp-return-name-pick-lines { flex: 0 0 auto; min-width: 34px; text-align: right; font-size: 10px; color: #9a7b12; font-variant-numeric: tabular-nums; }
 .gp-name-list > li[hidden] { display: none; }
 /* 🆕 2026-11-22 {gpG8}：通用临时参数栏（include/list/pmenu 全部可用参数） */
 .gp-temp-param-bar { display: flex; align-items: center; gap: .45em; flex-wrap: wrap; margin-bottom: .4em; }

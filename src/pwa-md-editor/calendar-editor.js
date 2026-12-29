@@ -2878,6 +2878,15 @@ function calGpTempBar(parts) {
   const list = (parts || []).filter(Boolean);
   return list.length ? '<div class="gp-temp-param-bar">' + list.join('') + '</div>' : '';
 }
+// 🆕 2026-12-29：属性调整框过滤／查询栏「输入框＋▼ 候选清单」（候选按 pool 现算）。
+function calGpFilterInputHtml(pool, attrs, extraClass) {
+  const p = String(pool || '').toUpperCase();
+  const label = p === 'TERM' ? '术语' : p === 'SCHEDULE' ? '日程' : '名称';
+  return '<span class="gp-name-pick-wrap gp-return-name-field">' +
+    '<input type="text" class="gp-list-filter-input gp-name-pick-input' + (extraClass ? ' ' + extraClass : '') + '" data-gp-pick-pool="' + escapeHtml(p) + '" ' + (attrs || '') + '>' +
+    (p ? '<button type="button" class="gp-return-name-caret" title="点此或双击输入框，列出可选' + label + '">\u25BC</button>' : '') +
+    '</span>';
+}
 function calGpNameSelect(kindKey, current, choices) {
   const list = ((choices && choices[kindKey]) || []).slice();
   const cur = String(current == null ? '' : current);
@@ -3588,7 +3597,7 @@ function calGpNameListBoxHtml(list, showCount, directive, folded, pattern, showD
   const initCount = entries.filter((it) => calGpNamePatternHit(it.name, pattern)).length;
   const isNameList = /\{\s*list\s+NAME\b/i.test(String(directive || ''));
   const toMenu = isNameList && calParseListToken(directive, 'NAME').toMenu;
-  const filterBar = '<div class="gp-list-filter-bar"><input type="text" class="gp-list-filter-input" data-gp-temp-param="pattern" aria-label="临时关键字过滤" placeholder="输入关键字过滤（可用 * 通配，不写入文件）" value="' + escapeHtml(pattern || '') + '">' +
+  const filterBar = '<div class="gp-list-filter-bar">' + calGpFilterInputHtml('NAME', 'data-gp-temp-param="pattern" aria-label="临时关键字过滤" placeholder="输入关键字过滤（可用 * 通配，不写入文件）" value="' + escapeHtml(pattern || '') + '"') +
     calGpSchemaToggles('list:NAME', { showCount: !!showCount, toMenu: !!toMenu, showDirective: showDir, folded: !!folded }, isNameList ? null : ['toMenu']) +
     '<span class="gp-list-filter-count">' + initCount + '/' + entries.length + '</span></div>';
   const body = (initCount
@@ -3636,7 +3645,7 @@ function calGpScheduleListBoxHtml(rows, showCount, directive, folded, pattern, s
   const toMenu = calParseListToken(directive, headWord).toMenu === true;
   const visibleCount = rows.filter((it) => calGpSchedulePatternHit(it.title, it.date, it.src, pattern) && (!onlySticky || it.sticky > 0)).length;
   const menuItems = toMenu ? calGpScheduleMenuItems(rows, pattern, onlySticky) : null;
-  const filterBar = '<div class="gp-list-filter-bar"><input type="text" class="gp-list-filter-input" data-gp-temp-param="pattern" aria-label="临时关键字过滤" placeholder="输入名称、日期或来源过滤（可用 * 通配）" value="' + escapeHtml(pattern || '') + '">' +
+  const filterBar = '<div class="gp-list-filter-bar">' + calGpFilterInputHtml('SCHEDULE', 'data-gp-temp-param="pattern" aria-label="临时关键字过滤" placeholder="输入名称、日期或来源过滤（可用 * 通配）" value="' + escapeHtml(pattern || '') + '"') +
     calGpSchemaToggles('list:SCHEDULE', { onlySticky: onlySticky, showCount: showCount, toMenu: !!toMenu, showDirective: showDir, folded: !!folded }) +
     '<span class="gp-list-filter-count">' + (toMenu ? menuItems.length : visibleCount) + '/' + rows.length + '</span></div>';
   let scheduleItemNo = 0;
@@ -3813,7 +3822,7 @@ function calGpPmenuBoxHtml(items, directive, folded, pattern, kind, allArg, show
       prefix + brace + escapeHtml(it.name) + '</option>';
   }).join('');
   const initCount = rawItems.filter((it) => (!useTerm || all || it.hasFence) && calGpNamePatternHit(it.name, pattern)).length;
-  const filterBar = '<div class="gp-pmenu-filter-bar"><input type="text" class="gp-pmenu-filter-input" data-gp-temp-param="pattern" aria-label="临时关键字过滤" placeholder="输入关键字过滤（可用 * 通配，不写入文件）" value="' + escapeHtml(pattern || '') + '">' +
+  const filterBar = '<div class="gp-pmenu-filter-bar">' + calGpFilterInputHtml(useTerm ? 'TERM' : 'NAME', 'data-gp-temp-param="pattern" aria-label="临时关键字过滤" placeholder="输入关键字过滤（可用 * 通配，不写入文件）" value="' + escapeHtml(pattern || '') + '"', 'gp-pmenu-filter-input') +
     (useTerm ? '<label class="gp-pmenu-all-toggle" title="临时显示没有围栏说明的术语"><input type="checkbox" class="gp-pmenu-all-cb" data-gp-temp-param="all"' + (all ? ' checked' : '') + '>全部</label>' : '') +
     calGpSchemaToggles(useTerm ? 'pmenu:TERM' : 'pmenu:NAME', { showDirective: showDir, folded: !!folded }) +
     '<span class="gp-pmenu-filter-count">' + initCount + '/' + rawItems.length + '</span></div>';
@@ -4964,7 +4973,7 @@ function calGpTermListBoxHtml(list, showCount, directive, folded, pattern, showD
   const initCount = entries.filter(visible).length;
   const toMenu = calParseListToken(directive, 'TERM').toMenu === true;
   const menuItems = toMenu ? calGpTermMenuItems(entries, pattern, onlyFenced) : null;
-  const filterBar = '<div class="gp-list-filter-bar"><input type="text" class="gp-list-filter-input" data-gp-temp-param="pattern" aria-label="临时关键字过滤" placeholder="输入关键字过滤（可用 * 通配，不写入文件）" value="' + escapeHtml(pattern || '') + '">' +
+  const filterBar = '<div class="gp-list-filter-bar">' + calGpFilterInputHtml('TERM', 'data-gp-temp-param="pattern" aria-label="临时关键字过滤" placeholder="输入关键字过滤（可用 * 通配，不写入文件）" value="' + escapeHtml(pattern || '') + '"') +
     calGpSchemaToggles('list:TERM', { onlyFenced: !!onlyFenced, showCount: !!showCount, toMenu: !!toMenu, showDirective: showDir, folded: !!folded }) +
     '<span class="gp-list-filter-count">' + (toMenu ? menuItems.length : initCount) + '/' + entries.length + '</span></div>';
   const body = toMenu ? calGpScheduleMenuBodyHtml(menuItems) : (initCount
@@ -5397,7 +5406,7 @@ function calGpBreakdownBoxHtml(tree, directive, showCount, folded, showDirective
   const showDir = showDirective !== false;
   const t = tree || {};
   const total = (t.ancestors || []).length + 1 + (t.children || []).length;
-  const filterBar = '<div class="gp-list-filter-bar"><input type="text" class="gp-list-filter-input" data-gp-temp-param="term" aria-label="临时更换 TERM 重算关系树（不写入文件）" placeholder="输入 TERM 重算关系树（不写入文件）" value="' + escapeHtml(t.term || '') + '">' +
+  const filterBar = '<div class="gp-list-filter-bar">' + calGpFilterInputHtml('TERM', 'data-gp-temp-param="term" aria-label="临时更换 TERM 重算关系树（不写入文件）" placeholder="输入 TERM 重算关系树（不写入文件）" value="' + escapeHtml(t.term || '') + '"') +
     calGpSchemaToggles('breakdown', { showCount: !!showCount, showDirective: showDir, folded: !!folded }) +
     '<span class="gp-list-filter-count">' + total + '/' + total + '</span></div>';
   const fold = calGpFoldControlHtml(folded);
@@ -5463,7 +5472,7 @@ function calGpWhereuseBoxHtml(term, hits, showCount, directive, folded, showDire
   const ariaLabel = isName ? '临时更换 NAME 重新查找围栏名称'
     : isText ? '临时更换 TEXT 重新查找'
     : '临时更换 TERM 重新查找';
-  const filterBar = '<div class="gp-list-filter-bar"><input type="text" class="gp-list-filter-input" data-gp-temp-param="' + (isName ? 'name' : isText ? 'text' : 'term') + '" aria-label="' + ariaLabel + '" placeholder="' + placeholder + '" value="' + escapeHtml(term || '') + '">' +
+  const filterBar = '<div class="gp-list-filter-bar">' + calGpFilterInputHtml(isName ? 'NAME' : isText ? '' : 'TERM', 'data-gp-temp-param="' + (isName ? 'name' : isText ? 'text' : 'term') + '" aria-label="' + ariaLabel + '" placeholder="' + placeholder + '" value="' + escapeHtml(term || '') + '"') +
     calGpSchemaToggles('whereuse', { showCount: !!showCount, showDirective: showDir, folded: !!folded }) +
     '<span class="gp-list-filter-count">' + initCount + '/' + initCount + '</span></div>';
   const body = calWhereuseListHtml(term, hits, k);
@@ -11279,3 +11288,27 @@ if (typeof window !== 'undefined' && !window.__calReturnNameBound) {
 }
 // 首屏建好 combo（空栈也能 ＋ 加定位点）；便利贴开/关/翻页由 sticky-notes.js 调 calReturnSync 更新作用域。
 if (typeof window !== 'undefined') setTimeout(function () { calReturnSync(); }, 0);
+// 🆕 2026-12-29：属性调整框过滤／查询栏 ▼ 候选钩子（与三下 Shift 共用同一份名称池与 locate 日程候选窗）。
+if (typeof window !== 'undefined') {
+  const S = window.GpDirectiveSchema || {};
+  window.gpFilterPickHooks = {
+    candidates: (pool, partial) => {
+      const p = String(pool || '').toUpperCase();
+      if (p === 'NAME') return S.filterPickNames((calCollectGpIncludeIndex().nameChoices || {}).NAME || [], partial);
+      if (p === 'TERM') return S.filterPickNames(calCollectGpPmenuItems('', 'TERM', true).map((x) => x.name), partial);
+      if (p === 'SCHEDULE') {
+        const api = window.tlQuickInsertApi || {};
+        try { return api.locateCandidates ? api.locateCandidates(partial) : []; } catch (_) { return []; }
+      }
+      return [];
+    },
+    showPicks: (wrap, input, pool, cands, fire) => {
+      if (String(pool || '').toUpperCase() !== 'SCHEDULE') return false;
+      const api = window.tlQuickInsertApi || {};
+      if (typeof api.showLocatePicks !== 'function') return false;
+      api.showLocatePicks(wrap, input, null, cands, fire);
+      return true;
+    },
+    toast: (msg, bad) => { if (typeof showToast === 'function') showToast(String(msg || ''), bad ? 'error' : 'success'); }
+  };
+}

@@ -6099,7 +6099,8 @@ function noteGpShowLocateNamePicks(panel, titleEl, dateEl, cands, onPick) {
     b.addEventListener('click', (e) => {
       e.preventDefault(); e.stopPropagation();
       titleEl.value = c.title;
-      dateEl.value = c.date;
+      // ★ 快捷插字表单的 {list SCHEDULE} 过滤栏只回填名称，没有日期栏（dateEl 为 null）。
+      if (dateEl) dateEl.value = c.date;
       panel.dataset.manualLocateDirty = 'true';
       if (box.parentNode) box.parentNode.removeChild(box);
       if (typeof onPick === 'function') onPick(c);
@@ -10647,7 +10648,8 @@ function noteMarkerSchemaPresetBools(kind, attrs) {
   return S ? S.presetBools(kind, attrs) : {};
 }
 function noteMarkerDirectivePatternField(kind, placeholder) {
-  return { key: 'pattern', label: '过滤条件（' + kind + '）', type: 'text', forbid: '"}',
+  // 🆕 2026-12-29：{list}/{pmenu} 的 NAME／TERM／SCHEDULE 过滤栏统一带 ▼ 候选清单（保留自由输入与 * 通配）。
+  return { key: 'pattern', label: '过滤条件（' + kind + '）', type: 'name-pick', gpKind: String(kind || 'NAME').toUpperCase(), forbid: '"}',
     placeholder: placeholder || '可留空＝全部；* 通配，如 *便利* 或 TERM*' };
 }
 function noteMarkerDirectiveBuild(head, kindKey, pattern, bools) {
@@ -10965,7 +10967,9 @@ function noteMarkerDetectFromSelection(raw) {
     // 🆕 2026-12-09：{list SCHEDULE} 与 {list STICKY} 通用——两种写法都开「日程清单」表单，并保留原文头字。
     const schedWord = head === 'list'
       ? String((p.body.trim().match(/^(SCHEDULE|STICKY)\b/i) || [])[1] || '').toUpperCase() : '';
-    const kind = p.kind || (schedWord ? 'SCHEDULE'
+    // ★ {list STICKY} 与 {list SCHEDULE} 都开「日程清单」表单：p.kind 可能是 STICKY，
+    //   必须先归一成 SCHEDULE，否则会误落 {list NAME} 表单（{List STICKY} 编辑错表单真因）。
+    const kind = (p.kind === 'STICKY' ? 'SCHEDULE' : p.kind) || (schedWord ? 'SCHEDULE'
       : (Object.prototype.hasOwnProperty.call(p.attrs, 'term') ? 'TERM' : 'NAME'));
     const id = 'gp-' + head + '-' + (kind === 'TERM' ? 'term' : (kind === 'SCHEDULE' ? 'schedule' : 'name'));
     // pattern 要按「原文实际写的头字」读：{list STICKY="*晨*"} 的值挂在 attrs.sticky 上。
@@ -11094,7 +11098,7 @@ function noteMarkerStickyTitleControl(f) {
 function noteMarkerOpenNamePicks(wrap, input, choices) {
   const old = wrap.querySelector('.gp-return-name-picks');
   if (old && old.parentNode) old.parentNode.removeChild(old);
-  const needle = noteNormManualTitle(input.value);
+  const needle = noteNormManualTitle(String(input.value || '').replace(/\*/g, '').trim());
   const seen = Object.create(null);
   const names = (Array.isArray(choices) ? choices : []).map((n) => String(n == null ? '' : n).trim()).filter((s) => {
     if (!s || seen[s]) return false;
@@ -11140,9 +11144,24 @@ function noteMarkerNamePickControl(f, choices) {
   caret.title = '点此或双击输入框，列出可选' + f.label;
   caret.textContent = '\u25BC';
   wrap.appendChild(caret);
-  const open = (e) => {
+  const open = async (e) => {
     if (e) { e.preventDefault(); e.stopPropagation(); }
-    noteMarkerOpenNamePicks(wrap, input, choices);
+    const gk = String(f.gpKind || 'NAME').toUpperCase();
+    let pool = gk;
+    if (gk === 'WHEREUSE') {
+      const kSel = document.getElementById('nmf_kind');
+      pool = kSel ? String(kSel.value || 'TEXT').toUpperCase() : 'TEXT';
+    }
+    if (pool === 'TEXT') { showNoteMoveToast('TEXT 文字查询可自由输入 * 关键字', false); return; }
+    if (pool === 'SCHEDULE' || pool === 'STICKY') {
+      let cands = [];
+      try { cands = await noteGpLocateNameCandidates(input.value); } catch (_) { cands = []; }
+      if (!cands.length) { showNoteMoveToast('找不到符合的日程名称', true); return; }
+      noteGpShowLocateNamePicks(wrap, input, null, cands, () => noteMarkerUpdatePreview());
+      return;
+    }
+    const list = (choices && choices[pool]) || (Array.isArray(choices) ? choices : []);
+    noteMarkerOpenNamePicks(wrap, input, list);
   };
   let timer = null;
   input.addEventListener('input', () => {
@@ -11177,6 +11196,26 @@ if (typeof window !== 'undefined') {
     noteMarkerOpenNamePicks(panel, nameInput, cands);
   };
   window.gpEnumToastHook = (msg, bad) => { showNoteMoveToast(String(msg || ''), !!bad); };
+  // 🆕 2026-12-29：属性调整框过滤／查询栏 ▼ 候选钩子（复用同一份围栏名称池与 locate 日程候选窗）。
+  window.gpFilterPickHooks = {
+    candidates: async (pool, partial) => {
+      const p = String(pool || '').toUpperCase();
+      const S = window.GpDirectiveSchema || {};
+      if (p === 'SCHEDULE') {
+        try { return await noteGpLocateNameCandidates(partial); } catch (_) { return []; }
+      }
+      if (p !== 'NAME' && p !== 'TERM') return [];
+      let choices = null;
+      try { choices = await noteMarkerLoadGpNameChoices(); } catch (_) { choices = null; }
+      return S.filterPickNames((choices && choices[p]) || [], partial);
+    },
+    showPicks: (wrap, input, pool, cands, fire) => {
+      if (String(pool || '').toUpperCase() !== 'SCHEDULE') return false;
+      noteGpShowLocateNamePicks(wrap, input, { value: '' }, cands, fire);
+      return true;
+    },
+    toast: (msg, bad) => { showNoteMoveToast(String(msg || ''), !!bad); }
+  };
 }
 function noteMarkerGpNameControl(f, kind, choices) {
   const wrap = document.createElement('span');
@@ -11791,8 +11830,8 @@ const NOTE_MARKER_DEFS = [
     fields: [
       { key: 'kind', label: '搜寻类型', type: 'select', def: 'TEXT',
         options: [['TERM', 'TERM 术语'], ['NAME', 'NAME 名称'], ['TEXT', 'TEXT 文字']] },
-      { key: 'pattern', label: '查询词', type: 'text', required: true, forbid: '"}',
-        placeholder: '*关键字*（可用前后 * 通配）' },
+      { key: 'pattern', label: '查询词', type: 'name-pick', gpKind: 'WHEREUSE', required: true, forbid: '"}',
+        placeholder: '*关键字*（可用前后 * 通配；NAME／TERM 可点 ▼ 选）' },
       ...noteMarkerSchemaBoolFields('whereuse'),
     ],
     build: (v) => noteMarkerDirectiveBuild('whereuse', String(v.kind || 'TEXT').toUpperCase(), v.pattern,
@@ -11837,8 +11876,8 @@ const NOTE_MARKER_DEFS = [
     id: 'breakdown', label: '🌳 {BREAKDOWN} 术语关系树', forbid: '"}', schemaKind: 'breakdown',
     syntax: '{BREAKDOWN TERM="术语" showCount=false showDirective=true folded=false}',
     fields: [
-      { key: 'term', label: '术语', type: 'gp-name', gpKind: 'TERM', required: true, forbid: '"}',
-        placeholder: '要展开父链＋子链的术语' },
+      { key: 'term', label: '术语', type: 'name-pick', gpKind: 'TERM', required: true, forbid: '"}',
+        placeholder: '要展开父链＋子链的术语（双击或点 ▼ 从清单挑）' },
       ...noteMarkerSchemaBoolFields('breakdown'),
     ],
     build: (v) => noteMarkerDirectiveBuild('BREAKDOWN', 'TERM', v.term,
@@ -12359,7 +12398,7 @@ async function noteMarkerShowForm(def, preset, reference, onDone) {
       const initialKind = preset && preset.kind ? String(preset.kind) : (f.gpKind || (kindSel ? kindSel.value : 'NAME'));
       ctl.appendChild(noteMarkerGpNameControl(f, initialKind, nameChoices));
     } else if (f.type === 'name-pick') {
-      ctl.appendChild(noteMarkerNamePickControl(f, (nameChoices && nameChoices[f.gpKind || 'NAME']) || []));
+      ctl.appendChild(noteMarkerNamePickControl(f, nameChoices));
     } else if (f.type === 'macro-pick') {
       ctl.appendChild(noteMarkerNamePickControl(f, (nameChoices && nameChoices.MACRO) || []));
     } else if (f.type === 'sticky-pick') {
@@ -12433,6 +12472,8 @@ async function noteMarkerShowForm(def, preset, reference, onDone) {
 }
 function noteMarkerShowList() {
   noteMarkerDef = null;
+  // ★ 不清 noteMarkerDoneCb：{menu} 子窗体编辑时按「← 重选标示」换类型后仍须回填菜单项；
+  //   只有取消/插入完成（noteMarkerClose）才清回调。
   noteMarkerLineHitsCache = [];
   noteMarkerReplaceTarget = null;
   const list = document.getElementById('noteMarkerList');
@@ -12861,7 +12902,8 @@ async function noteMarkerOpenDetected(hit) {
     } catch (_) { /* 字典读取失败不影响表单，仍可用选区自带值 */ }
   }
   ov.classList.add('show');
-  await noteMarkerShowForm(hit.def, preset, reference);
+  // ★ {menu} 子窗体编辑态：重选标示后仍要把 onDone 带下去，否则「插入」只写游标、不回填菜单项。
+  await noteMarkerShowForm(hit.def, preset, reference, noteMarkerDoneCb);
   if (reference) {
     const title = document.getElementById('noteMarkerTitle');
     if (title) title.textContent += '（原有值仅作参照，留空＝不改动）';
@@ -13077,7 +13119,8 @@ function noteMarkerOnKeydown(e) {
         }
         if (!(await noteMarkerEnsureBlockMode())) return;
       }
-      noteMarkerShowForm(def);
+      // ★ noteMarkerShowList 刻意保留 noteMarkerDoneCb：在 {menu} 嵌套指令编辑中换类型后仍回填该项。
+      noteMarkerShowForm(def, null, null, noteMarkerDoneCb);
     }
   });
   ['input', 'change'].forEach((evt) => ov.addEventListener(evt, () => {
