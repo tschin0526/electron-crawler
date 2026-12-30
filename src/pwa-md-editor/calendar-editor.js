@@ -1534,13 +1534,9 @@ function calCleanScheduleTitle(s) {
   return String(s == null ? '' : s).replace(/<\/?[A-Za-z][^>]*>/g, '').replace(/^\s*#{1,6}\s+/, '').trim();
 }
 function calFindScheduleEventForInclude(title, date) {
-  const events = (state && Array.isArray(state.calEvents) ? state.calEvents : []);
-  const t = calCleanScheduleTitle(title).toLowerCase();
-  const d = String(date == null ? '' : date).trim();
-  if (!t) return null;
-  return (events || []).find((x) => x && x.uid &&
-    calCleanScheduleTitle(x.title).toLowerCase() === t &&
-    (!d || String(x.date || '') === d)) || null;
+  const S = window.GpDirectiveSchema || {};
+  if (typeof S.findScheduleRow !== 'function') return null;
+  return S.findScheduleRow(calCollectGpScheduleList(), title, date, calCleanScheduleTitle);
 }
 // ★ 2026-12-24：与桌面 tl 同口径——{include} 递归展开时整颗保护 {menu ...} token，
 //   避免 menu 选项内的 {include} 被外层 include 递归提前吃掉（串内容／开标签断裂／双 observer 死循环）。
@@ -1591,7 +1587,7 @@ function calExpandGpIncludes(text, index, renderInsert) {
         // SCHEDULE/STICKY= 不查围栏索引：按标题＋可选 DATE 查日程事件，正文取 ev.notes（与日程菜单同口径）。
         if (p.kind === 'schedule') {
           const ev = calFindScheduleEventForInclude(nm, p.date);
-          const raw = ev ? (String(ev.notes || '') || ('日程「' + nm + '」· ' + (p.date || ev.date) + '（没有备注内容）')) : '';
+          const raw = ev ? (String(ev.notes || '') || ('日程「' + nm + '」· ' + (p.date || ev.date || (ev.isView ? 'VIEW' : '')) + '（没有备注内容）')) : '';
           return render(raw, nm, p.showLabel, m, p.showDirective, p.folded, !ev, p.kind, p.date, p.headWord);
         }
         const key = p.lookupKey;
@@ -2348,7 +2344,7 @@ function calDrawerApplyName(box, name) {
     const body = box.querySelector('.gp-include-body');
     if (body) {
       body.innerHTML = ev
-        ? calGpIncludeTextBodyHtml(String(ev.notes || '') || ('日程「' + name + '」· ' + (date || ev.date) + '（没有备注内容）'))
+        ? calGpIncludeTextBodyHtml(String(ev.notes || '') || ('日程「' + name + '」· ' + (date || ev.date || (ev.isView ? 'VIEW' : '')) + '（没有备注内容）'))
         : calGpIncludeMissingHtml(name, '{include SCHEDULE}', date);
     }
     const label = box.querySelector('.gp-include-label-text');
@@ -2516,15 +2512,18 @@ if (typeof window !== 'undefined') {
 // ★ 2026-12-25：{list STICKY/SCHEDULE ... toMenu=true} 的日程菜单项（仅元数据＋跳转按钮，内容点选后现算）。
 function calGpScheduleMenuItems(rows, pattern, onlySticky) {
   const items = [];
+  const S = window.GpDirectiveSchema || {};
   rows.forEach((it) => {
-    if (!calGpSchedulePatternHit(it.title, it.date, it.src, pattern)) return;
+    if (!calGpSchedulePatternHit(it.title, it.isView ? 'VIEW' : it.date, it.src, pattern)) return;
     if (onlySticky && !it.sticky) return;
-    const dup = it.duplicateCount > 1 ? ' · 同名同日第' + it.ordinal + '/' + it.duplicateCount + '项' : '';
-    const label = it.title + ' · ' + it.date + dup;
-    const directive = '{locate STICKY=' + calMenuQuoteName(it.title) + ' DATE=' + calMenuQuoteName(it.date) + ' LINE=1}';
+    const label = (typeof S.scheduleRowLabel === 'function') ? S.scheduleRowLabel(it) : (it.title + ' · ' + it.date);
+    const directive = (typeof S.scheduleRowDirective === 'function')
+      ? S.scheduleRowDirective(it, calMenuQuoteName)
+      : ('{locate STICKY=' + calMenuQuoteName(it.title) + ' DATE=' + calMenuQuoteName(it.date) + ' LINE=1}');
     items.push({
       label: label, quote: calMenuQuoteName(label), directive: directive, html: '',
-      uid: it.uid, title: it.title, date: it.date, sticky: !!it.sticky
+      uid: it.uid, viewKey: it.viewKey || '', isView: !!it.isView,
+      title: it.title, date: it.date, sticky: !!it.sticky
     });
   });
   return items;
@@ -2533,13 +2532,11 @@ function calGpScheduleMenuBodyHtml(items) {
   const closeChip = '<button type="button" class="gp-menu-close-chip" data-gp-menu-close="1"' +
     ' title="全部关闭（折叠显示结果）" aria-label="全部关闭">✕</button>';
   const escAttr = (s) => escapeHtml(s).replace(/"/g, '&quot;');
+  const S = window.GpDirectiveSchema || {};
   const chips = closeChip + items.map((it, i) => '<button type="button" class="gp-menu-chip" data-menu-idx="' + i + '"' +
     ' data-gp-lazy="1"' +
     ' data-menu-directive="' + escAttr(it.directive || '') + '"' +
-    (it.uid ? ' data-gp-schedule-uid="' + escAttr(it.uid) + '"' +
-      ' data-gp-schedule-title="' + escAttr(it.title || '') + '"' +
-      ' data-gp-schedule-date="' + escAttr(it.date || '') + '"' +
-      ' data-gp-schedule-sticky="' + (it.sticky ? '1' : '0') + '"' : '') +
+    (it.uid ? (typeof S.scheduleRowAttrs === 'function' ? S.scheduleRowAttrs(it, escAttr) : '') + ' data-gp-schedule-sticky="' + (it.sticky ? '1' : '0') + '"' : '') +
     '>' + escapeHtml(it.label || '') + '</button>').join('');
   return '<div class="gp-enum-chips is-menu gp-menu-chips">' + chips + '</div><div class="gp-menu-content"></div>';
 }
@@ -3632,6 +3629,11 @@ function calCollectGpScheduleList() {
       sticky: stickyCount || (isTempSticky ? 1 : 0), duplicateKey: key });
     counts.set(key, (counts.get(key) || 0) + 1);
   });
+  // ★ 2026-12-30：LITE 无 __view__ 投影贴，函数名/签名与桌面 tl / VIEW gp 对齐（VIEW 源为空）。
+  const S = window.GpDirectiveSchema || {};
+  if (typeof S.appendViewScheduleRows === 'function') {
+    S.appendViewScheduleRows(rows, window.gpViewCatalogCache || [], null, counts);
+  }
   // ★ 2026-12-29：同名分组 + 组内日期降序（排序后再算同名同日第 N/M 项，编号与显示顺序一致）。
   const sorted = (window.GpDirectiveSchema && typeof window.GpDirectiveSchema.sortScheduleRows === 'function')
     ? window.GpDirectiveSchema.sortScheduleRows(rows) : rows;
@@ -3652,19 +3654,22 @@ function calGpScheduleListBoxHtml(rows, showCount, directive, folded, pattern, s
     calGpSchemaToggles('list:SCHEDULE', { onlySticky: onlySticky, showCount: showCount, toMenu: !!toMenu, showDirective: showDir, folded: !!folded }) +
     '<span class="gp-list-filter-count">' + (toMenu ? menuItems.length : visibleCount) + '/' + rows.length + '</span></div>';
   let scheduleItemNo = 0;
+  const S = window.GpDirectiveSchema || {};
   const body = toMenu ? calGpScheduleMenuBodyHtml(menuItems) : (rows.length ? '<ul class="gp-name-list gp-schedule-list">' + rows.map((it) => {
-    const dup = it.duplicateCount > 1 ? ' · 同名同日第' + it.ordinal + '/' + it.duplicateCount + '项' : '';
-    const label = it.title + ' · ' + it.date + dup;
-    const hidden = !calGpSchedulePatternHit(it.title, it.date, it.src, pattern) || (onlySticky && !it.sticky);
+    const label = (typeof S.scheduleRowLabel === 'function') ? S.scheduleRowLabel(it) : (it.title + ' · ' + it.date);
+    const hitDate = it.isView ? 'VIEW' : it.date;
+    const hidden = !calGpSchedulePatternHit(it.title, hitDate, it.src, pattern) || (onlySticky && !it.sticky);
     const seq = hidden ? '' : (++scheduleItemNo) + '.';
-    const ref = '<button type="button" class="gp-schedule-ref" data-gp-schedule-uid="' +
-      escapeHtml(it.uid) + '" data-gp-schedule-title="' + escapeHtml(it.title) +
-      '" data-gp-schedule-date="' + escapeHtml(it.date) +
-      '" title="' + (it.sticky ? '开启对应便利贴并定位' : '询问是否临时设为便利贴并定位') + '">' +
+    const attrs = (typeof S.scheduleRowAttrs === 'function') ? S.scheduleRowAttrs(it, escapeHtml)
+      : (' data-gp-schedule-uid="' + escapeHtml(it.uid) + '"');
+    const ref = '<button type="button" class="gp-schedule-ref"' + attrs +
+      ' title="' + (it.isView ? '开启对应 VIEW 便利贴并定位' : (it.sticky ? '开启对应便利贴并定位' : '询问是否临时设为便利贴并定位')) + '">' +
       escapeHtml(label) + '</button>';
-    const count = it.duplicateCount > 1 ? ' <span class="gp-name-list-count"' + (showCount ? '' : ' hidden') + '>(同名同日 ' + it.duplicateCount + ' 项)</span>' : '';
-    const sticky = it.sticky ? ' <span class="gp-schedule-sticky">便利贴' + (showCount ? ' ×' + it.sticky : '') + '</span>' : '';
-    return '<li' + (hidden ? ' hidden' : '') + ' data-list-item-name="' + escapeHtml(it.title) + '" data-list-item-date="' + escapeHtml(it.date) + '" data-list-item-src="' + escapeHtml(it.src) + '" data-list-filter-text="' + escapeHtml(it.title + ' ' + it.date + ' ' + it.src) + '" data-gp-has-sticky="' + (it.sticky ? '1' : '0') + '"><span class="gp-schedule-seq">' + seq + '</span>' + ref + count + sticky + '</li>';
+    const count = it.duplicateCount > 1 ? ' <span class="gp-name-list-count"' + (showCount ? '' : ' hidden') + '>' +
+      (it.isView ? '(同名 VIEW ' + it.duplicateCount + ' 项)' : '(同名同日 ' + it.duplicateCount + ' 项)') + '</span>' : '';
+    const sticky = it.sticky ? ' <span class="gp-schedule-sticky">' + (it.isView ? 'VIEW 便利贴' : '便利贴') +
+      (showCount ? ' ×' + it.sticky : '') + '</span>' : '';
+    return '<li' + (hidden ? ' hidden' : '') + ' data-list-item-name="' + escapeHtml(it.title) + '" data-list-item-date="' + escapeHtml(it.date) + '" data-list-item-src="' + escapeHtml(it.src) + '" data-list-filter-text="' + escapeHtml(it.title + ' ' + hitDate + ' ' + it.src) + '" data-gp-has-sticky="' + (it.sticky ? '1' : '0') + '"><span class="gp-schedule-seq">' + seq + '</span>' + ref + count + sticky + '</li>';
   }).join('') + '</ul>' : calGpListMissingHtml('schedule', pattern));
   const fold = calGpFoldControlHtml(folded);
   const legend = '<legend class="gp-include-label">' + fold + '<span class="gp-include-badge is-name"><span class="gp-brace-mark">{ }</span></span>' +
@@ -4312,15 +4317,16 @@ function calBuildEnumItems(parsed) {
       const date = String(spec.date || '').trim();
       const line = Math.max(1, parseInt(spec.line, 10) || 1);
       const buildSched = (row) => {
-        const ev = row ? events.find((x) => x && String(x.uid || '') === String(row.uid)) : null;
+        const ev = (row && !row.isView) ? events.find((x) => x && String(x.uid || '') === String(row.uid)) : null;
         const found = !!row;
-        const notes = ev ? String(ev.notes || '') : '';
+        const notes = row && row.isView ? String(row.notes || '') : (ev ? String(ev.notes || '') : '');
         const body = found
-          ? (notes || ('日程「' + row.title + '」· ' + row.date + '（没有备注内容）'))
+          ? (notes || ('日程「' + row.title + '」· ' + (row.isView ? 'VIEW' : row.date) + '（没有备注内容）'))
           : '找不到日程「' + escapeHtml(name) + '」' + (date ? '（DATE=' + escapeHtml(date) + '）' : '') + '对应的内容。';
         return { kind: kind, name: row ? String(row.title) : name,
           date: date || (row ? String(row.date || '') : ''),
           line: line, uid: row ? String(row.uid) : '',
+          viewKey: row && row.isView ? String(row.viewKey || row.uid) : '',
           body: body, hasFence: false, found: found, hasNav: found };
       };
       if (name.indexOf('*') >= 0) {
@@ -4366,7 +4372,8 @@ function calEnumBodyHtml(items, layout, action) {
   const attr = (it) => {
     const nav = it.hasNav ? ' data-nav-name="' + escapeHtml(it.name) + '"' : '';
     const sched = isSched(it)
-      ? ' data-nav-date="' + escapeHtml(it.date || '') + '" data-nav-line="' + (it.line || 1) + '"' : '';
+      ? ' data-nav-date="' + escapeHtml(it.date || '') + '" data-nav-line="' + (it.line || 1) + '"' +
+        (it.viewKey ? ' data-gp-view-key="' + escapeHtml(it.viewKey) + '"' : '') : '';
     return ' data-gp-lazy="1" data-item-name="' + escapeHtml(it.name) + '"' +
       ' data-nav-kind="' + escapeHtml(it.kind) + '"' + nav + sched;
   };
@@ -4683,7 +4690,9 @@ function calGpEnumInstall() {
         if (!name) { showToast('请先填名称（或从 ▼ 清单挑一个）', 'error'); if (nameEl) nameEl.focus(); return; }
         const sched = k === 'STICKY' || k === 'SCHEDULE';
         const date = String((dateEl && dateEl.value) || '').trim();
-        if (sched && !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+        const S = window.GpDirectiveSchema || {};
+        const isViewName = !!(S.isViewScheduleName && S.isViewScheduleName(name));
+        if (sched && !isViewName && !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
           showToast('日程项目的日期请填 YYYY-MM-DD（从 ▼ 清单挑会自动带入）', 'error');
           if (dateEl) dateEl.focus();
           return;

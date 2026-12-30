@@ -650,6 +650,19 @@
         }
         return;
       }
+      var viewRef = t && t.closest('.gp-schedule-ref[data-gp-view-key]');
+      if (viewRef) {
+        e.preventDefault(); e.stopPropagation();
+        var viewKey = String(viewRef.getAttribute('data-gp-view-key') || '').trim();
+        if (viewKey && window.electronAPI && typeof window.electronAPI.invoke === 'function') {
+          window.electronAPI.invoke('wake-main-from-note', {
+            action: 'gp-schedule-jump', targetUid: viewKey,
+            fields: { title: String(viewRef.getAttribute('data-gp-schedule-title') || '').trim(), date: '', line: 1 },
+            label: label
+          }).catch(function () {});
+        }
+        return;
+      }
       var scheduleRef = t && t.closest('.gp-schedule-ref[data-gp-schedule-uid]');
       if (scheduleRef) {
         e.preventDefault(); e.stopPropagation();

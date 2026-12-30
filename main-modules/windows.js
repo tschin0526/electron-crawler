@@ -1352,8 +1352,11 @@ async function ensureFreshStickyCatalog(timeoutMs) {
 }
 
 // 返回本次 Calendar 会话中全部已设定的便利贴，以及每张目前是否开启。
-ipcMain.handle('sticky-note-order', async () => {
-  await ensureFreshStickyCatalog(2000); // 🆕 方案B：返回前确保目录是现算的
+// 🆕 2026-12-30：纯只读查询（属性调整框 ▼ 候选清单 / 名称候选 / 跳转历史）带 catalogOnly=true，
+//   直接返回最近一次 sticky-note-sync 落下的现成目录，⛔不催主窗重算与广播 sticky-note-refresh ——
+//   否则刷新会让便利贴 applyNoteContent 重建 body，吞掉刚展开的候选窗并把抽屉输入回滚成指令原值。
+ipcMain.handle('sticky-note-order', async (e, arg) => {
+  if (!arg || !arg.catalogOnly) await ensureFreshStickyCatalog(2000); // 🆕 方案B：返回前确保目录是现算的
   const flipOpen = stickyNoteFlipWindow && !stickyNoteFlipWindow.isDestroyed();
   const catalog = new Map(stickyNoteCatalog.map(note => [noteWinId(note.key, note.idx), note]));
   if (stickyNoteMode === 'flip') {

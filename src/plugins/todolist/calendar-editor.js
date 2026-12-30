@@ -4703,13 +4703,9 @@
       return String(s == null ? '' : s).replace(/<\/?[A-Za-z][^>]*>/g, '').replace(/^\s*#{1,6}\s+/, '').trim();
     }
     function tlFindScheduleEventForInclude(title, date) {
-      const events = (typeof tlLiveCalEvents === 'function') ? tlLiveCalEvents() : (tlCalEvents || []);
-      const t = tlCleanScheduleTitle(title).toLowerCase();
-      const d = String(date == null ? '' : date).trim();
-      if (!t) return null;
-      return (events || []).find((x) => x && x.uid &&
-        tlCleanScheduleTitle(x.title).toLowerCase() === t &&
-        (!d || String(x.date || '') === d)) || null;
+      const S = window.GpDirectiveSchema || {};
+      if (typeof S.findScheduleRow !== 'function') return null;
+      return S.findScheduleRow(tlCollectGpScheduleList(), title, date, tlCleanScheduleTitle);
     }
     // ★ 2026-12-24：{include} 递归展开时整颗保护行内 {menu ...} token ——
     //   {menu} 的选项指令里允许写 {include}，若被外层 include 递归先吃掉，
@@ -4765,7 +4761,7 @@
             // SCHEDULE/STICKY= 不查围栏索引：按标题＋可选 DATE 查日程事件，正文取 ev.notes（与日程菜单同口径）。
             if (p.kind === 'schedule') {
               const ev = tlFindScheduleEventForInclude(nm, p.date);
-              const raw = ev ? (String(ev.notes || '') || ('日程「' + nm + '」· ' + (p.date || ev.date) + '（没有备注内容）')) : '';
+              const raw = ev ? (String(ev.notes || '') || ('日程「' + nm + '」· ' + (p.date || ev.date || (ev.isView ? 'VIEW' : '')) + '（没有备注内容）')) : '';
               return render(raw, nm, p.showLabel, m, p.showDirective, p.kind, p.folded, !ev, p.date, p.headWord);
             }
             const key = p.lookupKey;                        // name= → 裸小写；TERM= → 'term:' 前缀
@@ -5467,7 +5463,7 @@
         const body = box.querySelector('.gp-include-body');
         if (body) {
           body.innerHTML = ev
-            ? tlGpIncludeTextBodyHtml(String(ev.notes || '') || ('日程「' + name + '」· ' + (date || ev.date) + '（没有备注内容）'))
+            ? tlGpIncludeTextBodyHtml(String(ev.notes || '') || ('日程「' + name + '」· ' + (date || ev.date || (ev.isView ? 'VIEW' : '')) + '（没有备注内容）'))
             : tlGpIncludeMissingHtml(name, 'schedule', date);
         }
         const label = box.querySelector('.gp-include-label-text');
@@ -5580,13 +5576,14 @@
     function tlGpLazyCompute(descriptor) {
       const d = descriptor || {};
       const events = (typeof tlLiveCalEvents === 'function') ? tlLiveCalEvents() : (tlCalEvents || []);
-      const jumpOf = (uid, title, date, sticky) =>
-        '<div class="gp-menu-schedule-nav"><button type="button" class="gp-schedule-ref"' +
-        ' data-gp-schedule-uid="' + tlEscapeHtml(uid) + '"' +
-        ' data-gp-schedule-title="' + tlEscapeHtml(title) + '"' +
-        ' data-gp-schedule-date="' + tlEscapeHtml(date) + '"' +
-        ' title="' + (sticky ? '开启对应便利贴并定位' : '询问是否临时设为便利贴并定位') + '">' +
-        '\u2316 跳转到该日程／便利贴</button></div>';
+      const jumpOf = (row) => {
+        const S = window.GpDirectiveSchema || {};
+        const attrs = (typeof S.scheduleRowAttrs === 'function') ? S.scheduleRowAttrs(row, tlEscapeHtml)
+          : (' data-gp-schedule-uid="' + tlEscapeHtml(row && row.uid || '') + '"');
+        return '<div class="gp-menu-schedule-nav"><button type="button" class="gp-schedule-ref"' + attrs +
+          ' title="' + (row && row.isView ? '开启对应 VIEW 便利贴并定位' : (row && row.sticky ? '开启对应便利贴并定位' : '询问是否临时设为便利贴并定位')) + '">' +
+          '\u2316 跳转到该日程／便利贴</button></div>';
+      };
       const renderBody = (body) => (typeof tlGpIncludeTextBodyHtml === 'function')
         ? tlGpIncludeTextBodyHtml(body) : tlGpIncludeTextBodyPlainHtml(body);
       const renderDirective = (dir) => {
@@ -5613,12 +5610,19 @@
         }
         return html;
       }
+      if (d.type === 'view') {
+        const refs = tlCachedViewRefs();
+        const ref = refs.find((x) => x && String(x.key || '') === String(d.viewKey || '')) || null;
+        const row = ref ? { uid: ref.key, viewKey: ref.key, isView: true, title: ref.title, date: '', sticky: 1 } : null;
+        const body = ref ? String(ref.notes || '') : ('VIEW 便利贴「' + (d.title || d.viewKey || '') + '」已不存在。');
+        return renderBody(body) + (row ? jumpOf(row) : '');
+      }
       if (d.type === 'sched') {
         let ev = (events || []).find((x) => x && String(x.uid || '') === String(d.uid || ''));
         if (!ev && d.title) ev = (events || []).find((x) => x && String(x.title || '') === String(d.title || '') &&
           (!d.date || String(x.date || '') === String(d.date || '')));
         const body = (ev && String(ev.notes || '')) || ('日程「' + (d.title || '') + '」· ' + (d.date || '') + '（没有备注内容）');
-        return renderBody(body) + jumpOf(d.uid || (ev && ev.uid) || '', d.title || (ev && ev.title) || '', d.date || (ev && ev.date) || '', !!d.sticky);
+        return renderBody(body) + jumpOf({ uid: d.uid || (ev && ev.uid) || '', title: d.title || (ev && ev.title) || '', date: d.date || (ev && ev.date) || '', sticky: !!d.sticky });
       }
       const kind = String(d.kind || 'NAME').toUpperCase();
       const name = String(d.name || '');
@@ -5626,7 +5630,7 @@
         const ev = (events || []).find((x) => x && String(x.title || '') === name &&
           (!d.date || String(x.date || '') === String(d.date || '')));
         const body = (ev && String(ev.notes || '')) || ('日程「' + name + '」· ' + (d.date || '') + '（没有备注内容）');
-        return renderBody(body) + jumpOf(ev ? ev.uid : '', name, d.date || (ev && ev.date) || '', true);
+        return renderBody(body) + jumpOf({ uid: ev ? ev.uid : '', title: name, date: d.date || (ev && ev.date) || '', sticky: true });
       }
       return tlRenderGpBodyHtml(byFence(kind, name));
     }
@@ -5636,15 +5640,18 @@
     }
     function tlGpScheduleMenuItems(rows, pattern, onlySticky) {
       const items = [];
+      const S = window.GpDirectiveSchema || {};
       rows.forEach((it) => {
-        if (!tlGpSchedulePatternHit(it.title, it.date, it.src, pattern)) return;
+        if (!tlGpSchedulePatternHit(it.title, it.isView ? 'VIEW' : it.date, it.src, pattern)) return;
         if (onlySticky && !it.sticky) return;
-        const dup = it.duplicateCount > 1 ? ' · 同名同日第' + it.ordinal + '/' + it.duplicateCount + '项' : '';
-        const label = it.title + ' · ' + it.date + dup;
-        const directive = '{locate STICKY=' + tlMenuQuoteName(it.title) + ' DATE=' + tlMenuQuoteName(it.date) + ' LINE=1}';
+        const label = (typeof S.scheduleRowLabel === 'function') ? S.scheduleRowLabel(it) : (it.title + ' · ' + it.date);
+        const directive = (typeof S.scheduleRowDirective === 'function')
+          ? S.scheduleRowDirective(it, tlMenuQuoteName)
+          : ('{locate STICKY=' + tlMenuQuoteName(it.title) + ' DATE=' + tlMenuQuoteName(it.date) + ' LINE=1}');
         items.push({
           label: label, quote: tlMenuQuoteName(label), directive: directive, html: '',
-          uid: it.uid, title: it.title, date: it.date, sticky: !!it.sticky
+          uid: it.uid, viewKey: it.viewKey || '', isView: !!it.isView,
+          title: it.title, date: it.date, sticky: !!it.sticky
         });
       });
       return items;
@@ -5652,13 +5659,11 @@
     function tlGpScheduleMenuBodyHtml(items) {
       const closeChip = '<button type="button" class="gp-menu-close-chip" data-gp-menu-close="1"' +
         ' title="全部关闭（折叠显示结果）" aria-label="全部关闭">✕</button>';
+      const S = window.GpDirectiveSchema || {};
       const chips = closeChip + items.map((it, i) => '<button type="button" class="gp-menu-chip" data-menu-idx="' + i + '"' +
         ' data-gp-lazy="1"' +
         ' data-menu-directive="' + tlEscapeHtml(it.directive || '') + '"' +
-        (it.uid ? ' data-gp-schedule-uid="' + tlEscapeHtml(it.uid) + '"' +
-          ' data-gp-schedule-title="' + tlEscapeHtml(it.title || '') + '"' +
-          ' data-gp-schedule-date="' + tlEscapeHtml(it.date || '') + '"' +
-          ' data-gp-schedule-sticky="' + (it.sticky ? '1' : '0') + '"' : '') +
+        (it.uid ? (typeof S.scheduleRowAttrs === 'function' ? S.scheduleRowAttrs(it, tlEscapeHtml) : '') + ' data-gp-schedule-sticky="' + (it.sticky ? '1' : '0') + '"' : '') +
         '>' + tlEscapeHtml(it.label || '') + '</button>').join('');
       return '<div class="gp-enum-chips is-menu gp-menu-chips">' + chips + '</div><div class="gp-menu-content"></div>';
     }
@@ -7033,6 +7038,18 @@
       return '<fieldset class="gp-include-box gp-name-list-box" data-gp-name-list="1"' +
         ' data-gp-list-pattern="' + tlEscapeHtml(pattern || '') + '">' + legend + dirHtml + tlGpDrawerHtml(filterBar, directive) + '<div class="gp-include-body">' + body + '</div></fieldset>';
     }
+    // ★ 2026-12-30：只读已缓存的 VIEW 投影贴，绝不在 {list}/{include} 渲染中同步跑自定义 VIEW 规则现算（~8.2s）。
+    function tlCachedViewRefs() {
+      try {
+        const list = (typeof tlLiveCalEvents === 'function') ? tlLiveCalEvents() : (tlCalEvents || []);
+        const fp = tlStickyRefsFingerprint(list);
+        const rulesKey = JSON.stringify([tlCustomViewRules, tlBuiltinViewRule]);
+        const vKey = fp + '||' + rulesKey;
+        const refs = (_tlViewRefsCache && _tlViewRefsCacheKey === vKey) ? _tlViewRefsCache : [];
+        window.gpViewCatalogCache = refs;
+        return refs;
+      } catch (_) { return []; }
+    }
     function tlCollectGpScheduleList() {
       const events = (typeof tlLiveCalEvents === 'function') ? tlLiveCalEvents() : (tlCalEvents || []);
       const counts = new Map(), positions = new Map(), rows = [];
@@ -7049,6 +7066,10 @@
         rows.push(row);
         counts.set(key, (counts.get(key) || 0) + 1);
       });
+      const S = window.GpDirectiveSchema || {};
+      if (typeof S.appendViewScheduleRows === 'function') {
+        S.appendViewScheduleRows(rows, tlCachedViewRefs(), null, counts);
+      }
       // ★ 2026-12-29：同名分组 + 组内日期降序（排序后再算同名同日第 N/M 项，编号与显示顺序一致）。
       const sorted = (window.GpDirectiveSchema && typeof window.GpDirectiveSchema.sortScheduleRows === 'function')
         ? window.GpDirectiveSchema.sortScheduleRows(rows) : rows;
@@ -7063,25 +7084,28 @@
       const showDir = showDirective !== false;
       const headWord = tlGpScheduleHeadWord(null, directive);
       const toMenu = tlParseListToken(directive, headWord).toMenu === true;
-      const visibleCount = rows.filter((it) => tlGpSchedulePatternHit(it.title, it.date, it.src, pattern) && (!onlySticky || it.sticky > 0)).length;
+      const visibleCount = rows.filter((it) => tlGpSchedulePatternHit(it.title, it.isView ? 'VIEW' : it.date, it.src, pattern) && (!onlySticky || it.sticky > 0)).length;
       const menuItems = toMenu ? tlGpScheduleMenuItems(rows, pattern, onlySticky) : null;
       const filterBar = '<div class="gp-list-filter-bar">' + tlGpFilterInputHtml('SCHEDULE', 'data-gp-temp-param="pattern" aria-label="临时关键字过滤" placeholder="输入名称、日期或来源过滤（可用 * 通配）" value="' + tlEscapeHtml(pattern || '') + '"') +
         tlGpSchemaToggles('list:SCHEDULE', { onlySticky: onlySticky, showCount: showCount, toMenu: !!toMenu, showDirective: showDir, folded: !!folded }) +
         '<span class="gp-list-filter-count">' + (toMenu ? menuItems.length : visibleCount) + '/' + rows.length + '</span></div>';
       let scheduleItemNo = 0;
+      const S = window.GpDirectiveSchema || {};
       const body = toMenu ? tlGpScheduleMenuBodyHtml(menuItems) : (rows.length ? '<ul class="gp-name-list gp-schedule-list">' + rows.map((it) => {
-        const dup = it.duplicateCount > 1 ? ' · 同名同日第' + it.ordinal + '/' + it.duplicateCount + '项' : '';
-        const label = it.title + ' · ' + it.date + dup;
-        const hidden = !tlGpSchedulePatternHit(it.title, it.date, it.src, pattern) || (onlySticky && !it.sticky);
+        const label = (typeof S.scheduleRowLabel === 'function') ? S.scheduleRowLabel(it) : (it.title + ' · ' + it.date);
+        const hitDate = it.isView ? 'VIEW' : it.date;
+        const hidden = !tlGpSchedulePatternHit(it.title, hitDate, it.src, pattern) || (onlySticky && !it.sticky);
         const seq = hidden ? '' : (++scheduleItemNo) + '.';
-        const ref = '<button type="button" class="gp-schedule-ref" data-gp-schedule-uid="' +
-          tlEscapeHtml(it.uid) + '" data-gp-schedule-title="' + tlEscapeHtml(it.title) +
-          '" data-gp-schedule-date="' + tlEscapeHtml(it.date) +
-          '" title="' + (it.sticky ? '开启对应便利贴并定位' : '询问是否临时设为便利贴并定位') + '">' +
+        const attrs = (typeof S.scheduleRowAttrs === 'function') ? S.scheduleRowAttrs(it, tlEscapeHtml)
+          : (' data-gp-schedule-uid="' + tlEscapeHtml(it.uid) + '"');
+        const ref = '<button type="button" class="gp-schedule-ref"' + attrs +
+          ' title="' + (it.isView ? '开启对应 VIEW 便利贴并定位' : (it.sticky ? '开启对应便利贴并定位' : '询问是否临时设为便利贴并定位')) + '">' +
           tlEscapeHtml(label) + '</button>';
-        const count = it.duplicateCount > 1 ? ' <span class="gp-name-list-count"' + (showCount ? '' : ' hidden') + '>(同名同日 ' + it.duplicateCount + ' 项)</span>' : '';
-        const sticky = it.sticky ? ' <span class="gp-schedule-sticky">便利贴' + (showCount ? ' ×' + it.sticky : '') + '</span>' : '';
-        return '<li' + (hidden ? ' hidden' : '') + ' data-list-item-name="' + tlEscapeHtml(it.title) + '" data-list-item-date="' + tlEscapeHtml(it.date) + '" data-list-item-src="' + tlEscapeHtml(it.src) + '" data-list-filter-text="' + tlEscapeHtml(it.title + ' ' + it.date + ' ' + it.src) + '" data-gp-has-sticky="' + (it.sticky ? '1' : '0') + '"><span class="gp-schedule-seq">' + seq + '</span>' + ref + count + sticky + '</li>';
+        const count = it.duplicateCount > 1 ? ' <span class="gp-name-list-count"' + (showCount ? '' : ' hidden') + '>' +
+          (it.isView ? '(同名 VIEW ' + it.duplicateCount + ' 项)' : '(同名同日 ' + it.duplicateCount + ' 项)') + '</span>' : '';
+        const sticky = it.sticky ? ' <span class="gp-schedule-sticky">' + (it.isView ? 'VIEW 便利贴' : '便利贴') +
+          (showCount ? ' ×' + it.sticky : '') + '</span>' : '';
+        return '<li' + (hidden ? ' hidden' : '') + ' data-list-item-name="' + tlEscapeHtml(it.title) + '" data-list-item-date="' + tlEscapeHtml(it.date) + '" data-list-item-src="' + tlEscapeHtml(it.src) + '" data-list-filter-text="' + tlEscapeHtml(it.title + ' ' + hitDate + ' ' + it.src) + '" data-gp-has-sticky="' + (it.sticky ? '1' : '0') + '"><span class="gp-schedule-seq">' + seq + '</span>' + ref + count + sticky + '</li>';
       }).join('') + '</ul>' : tlGpListMissingHtml('schedule', pattern));
       const fold = tlGpFoldControlHtml(folded);
       const legend = '<legend class="gp-include-label">' + fold + '<span class="gp-include-badge is-name"><span class="gp-brace-mark">{ }</span></span>' +
@@ -7799,15 +7823,16 @@
           const date = String(spec.date || '').trim();
           const line = Math.max(1, parseInt(spec.line, 10) || 1);
           const buildSched = (row) => {
-            const ev = row ? (events || []).find((x) => x && String(x.uid || '') === String(row.uid)) : null;
+            const ev = (row && !row.isView) ? (events || []).find((x) => x && String(x.uid || '') === String(row.uid)) : null;
             const found = !!row;
-            const notes = ev ? String(ev.notes || '') : '';
+            const notes = row && row.isView ? String(row.notes || '') : (ev ? String(ev.notes || '') : '');
             const body = found
-              ? (notes || ('日程「' + row.title + '」· ' + row.date + '（没有备注内容）'))
+              ? (notes || ('日程「' + row.title + '」· ' + (row.isView ? 'VIEW' : row.date) + '（没有备注内容）'))
               : '找不到日程「' + tlEscapeHtml(name) + '」' + (date ? '（DATE=' + tlEscapeHtml(date) + '）' : '') + '对应的内容。';
             return { kind: kind, name: row ? String(row.title) : name,
               date: date || (row ? String(row.date || '') : ''),
               line: line, uid: row ? String(row.uid) : '',
+              viewKey: row && row.isView ? String(row.viewKey || row.uid) : '',
               body: body, hasFence: false, found: found, hasNav: found };
           };
           if (name.indexOf('*') >= 0) {
@@ -7853,7 +7878,8 @@
       const attr = (it) => {
         const nav = it.hasNav ? ' data-nav-name="' + tlEscapeHtml(it.name) + '"' : '';
         const sched = isSched(it)
-          ? ' data-nav-date="' + tlEscapeHtml(it.date || '') + '" data-nav-line="' + (it.line || 1) + '"' : '';
+          ? ' data-nav-date="' + tlEscapeHtml(it.date || '') + '" data-nav-line="' + (it.line || 1) + '"' +
+            (it.viewKey ? ' data-gp-view-key="' + tlEscapeHtml(it.viewKey) + '"' : '') : '';
         return ' data-gp-lazy="1" data-item-name="' + tlEscapeHtml(it.name) + '"' +
           ' data-nav-kind="' + tlEscapeHtml(it.kind) + '"' + nav + sched;
       };
@@ -8217,11 +8243,14 @@
             navBtn.setAttribute('data-gp-locate-title', name);
             navBtn.setAttribute('data-gp-locate-date', String(ref.getAttribute('data-nav-date') || ''));
             navBtn.setAttribute('data-gp-locate-line', String(parseInt(ref.getAttribute('data-nav-line'), 10) || 1));
+            if (ref.getAttribute('data-gp-view-key')) navBtn.setAttribute('data-gp-view-key', String(ref.getAttribute('data-gp-view-key')));
+            else navBtn.removeAttribute('data-gp-view-key');
           } else {
             navBtn.classList.remove('gp-locate-go');
             navBtn.removeAttribute('data-gp-locate-title');
             navBtn.removeAttribute('data-gp-locate-date');
             navBtn.removeAttribute('data-gp-locate-line');
+            navBtn.removeAttribute('data-gp-view-key');
           }
         }
         if (action === 'jump') {
@@ -11051,7 +11080,23 @@
         seen[key] = row;
         out.push(row);
       });
-      return out.sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title));
+      const sorted = out.sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title));
+      // ★ 2026-12-30：VIEW 便利贴并入 STICKY/SCHEDULE 候选池（日期栏留空，显示 VIEW）。
+      const viewCands = [];
+      const seenView = Object.create(null);
+      tlCachedViewRefs().forEach((v) => {
+        if (!v || typeof v.key !== 'string') return;
+        const full = String(v.title || '');
+        const title = full.replace(/<\/?[A-Za-z][^>]*>/g, '').replace(/^\s*#{1,6}\s+/, '').replace(/\s+/g, ' ').trim();
+        if (!title || (needle && tlNormManualTitle(title).indexOf(needle) < 0)) return;
+        const key = tlNormManualTitle(title);
+        if (seenView[key]) return;
+        seenView[key] = true;
+        viewCands.push({ title: title, date: '', hasSticky: true,
+          lineCount: String(v.notes || '').replace(/\r\n/g, '\n').split('\n').length,
+          isView: true, viewKey: v.key });
+      });
+      return sorted.concat(viewCands.sort((a, b) => a.title.localeCompare(b.title)));
     }
     // 在名称栏下方展开双栏清单（名称 | 起始日期），点选即把两项回填到表单对应栏位。
     function tlGpShowLocateNamePicks(panel, titleInput, dateInput, cands) {
@@ -11074,7 +11119,7 @@
         name.textContent = c.title;
         const date = document.createElement('span');
         date.className = 'gp-return-name-pick-date';
-        date.textContent = c.date;
+        date.textContent = c.isView ? 'VIEW' : c.date;
         const stick = document.createElement('span');
         stick.className = 'gp-return-name-pick-sticky' + (c.hasSticky ? ' has' : '');
         stick.textContent = c.hasSticky ? '\u{1F4CC}' : '\u2014';   // 📌 有便利贴 / — 无
@@ -11091,7 +11136,7 @@
           if (dateInput) dateInput.value = c.date;
           panel.dataset.manualLocateDirty = 'true';
           if (box.parentNode) box.parentNode.removeChild(box);
-          if (typeof showToast === 'function') showToast('已带入：' + c.title + '（' + c.date + '）', 'success');
+          if (typeof showToast === 'function') showToast('已带入：' + c.title + '（' + (c.isView ? 'VIEW' : c.date) + '）', 'success');
         });
         box.appendChild(b);
       });
@@ -11107,6 +11152,17 @@
       const date = String((fields && fields.date) || '').trim();
       const lineNumber = Number(fields && fields.line);
       if (!title) { showToast('请输入便利贴名称（日程事件标题）', 'danger'); return; }
+      // ★ 2026-12-30：{locate STICKY="VIEW标题"} 无日期时按 VIEW 投影贴标题聚焦（VIEW 没有日期）。
+      if (!date) {
+        const wantedView = tlNormManualTitle(title);
+        const hitView = tlCachedViewRefs().find((v) => v && tlNormManualTitle(v.title) === wantedView);
+        if (hitView) {
+          if (window.electronAPI && typeof window.electronAPI.invoke === 'function') {
+            window.electronAPI.invoke('focus-sticky-note', { key: hitView.key, idx: 0, noFocus: !!(o && o.noFocusSticky) }).catch(() => {});
+          }
+          return;
+        }
+      }
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { showToast('日期请填 YYYY-MM-DD', 'danger'); return; }
       if (!Number.isInteger(lineNumber) || lineNumber < 1) { showToast('行号必须是大于 0 的整数', 'danger'); return; }
       const textArea = document.getElementById('taskText');
@@ -11335,10 +11391,13 @@
       const date = String((dateInput && dateInput.value) || '').trim();
       const lineNumber = Number(lineInput && lineInput.value);
       if (!title) { showToast('请输入便利贴名称（日程事件标题）', 'danger'); return ''; }
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { showToast('日期请填 YYYY-MM-DD', 'danger'); return ''; }
+      // ★ 2026-12-30：VIEW 投影贴无日期，允许空日期并省去 DATE 段。
+      const S = window.GpDirectiveSchema || {};
+      const isViewName = !!(S.isViewScheduleName && S.isViewScheduleName(title));
+      if (!isViewName && !/^\d{4}-\d{2}-\d{2}$/.test(date)) { showToast('日期请填 YYYY-MM-DD', 'danger'); return ''; }
       if (!Number.isInteger(lineNumber) || lineNumber < 1) { showToast('行号必须是大于 0 的整数', 'danger'); return ''; }
       const attrTitle = title.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-      return '{locate STICKY="' + attrTitle + '" DATE="' + date + '" LINE=' + lineNumber + '}';
+      return '{locate STICKY="' + attrTitle + '"' + (isViewName ? '' : ' DATE="' + date + '"') + ' LINE=' + lineNumber + '}';
     }
     async function tlGpManualLocateCopy(panel) {
       const directive = tlGpManualLocateDirective(panel);
@@ -11530,6 +11589,32 @@
       //   只认带 data-gp-term-nav 的（＝有围栏详细说明者）；右键仍走 TERM 术语菜单。
       document.addEventListener('click', async function (e) {
         if (e.target && e.target.closest && e.target.closest('#tlGpReturnDock')) return;
+        // ★ 2026-12-30：VIEW 虚拟日程行走 focus-sticky-note({key})，⛔不走 events.find(uid) 与 YYYY-MM-DD 校验。
+        const viewRef = e.target && e.target.closest && e.target.closest('.gp-schedule-ref[data-gp-view-key]');
+        if (viewRef) {
+          e.preventDefault();
+          e.stopPropagation();
+          const viewKey = String(viewRef.getAttribute('data-gp-view-key') || '');
+          if (!viewKey) return;
+          const card = viewRef.closest('.ev-item[data-uid]') || viewRef.closest('[data-uid]');
+          const titleEl = card && card.querySelector('.ev-title');
+          const sourceUid = card ? String(card.getAttribute('data-uid') || '') : '';
+          const locate = tlLocateFromRef(viewRef);
+          tlGpReturnPrepare('main', '', 0, {
+            label: '主窗' + (titleEl && titleEl.textContent.trim() ? '「' + titleEl.textContent.trim().slice(0, 24) + '」' : ''),
+            uid: sourceUid,
+            localUnit: tlRefLocalUnit(viewRef),
+            locate: locate ? Object.assign({}, locate, { uid: sourceUid }) : null
+          });
+          if (!window.electronAPI || typeof window.electronAPI.invoke !== 'function') { tlGpReturnAbort(); return; }
+          window.electronAPI.invoke('focus-sticky-note', { key: viewKey, idx: 0 }).then((r) => {
+            if (!r || !r.success) {
+              tlGpReturnAbort();
+              if (typeof showToast === 'function') showToast('找不到对应的 VIEW 便利贴', 'danger');
+            }
+          }).catch(() => tlGpReturnAbort());
+          return;
+        }
         const scheduleRef = e.target && e.target.closest && e.target.closest('.gp-schedule-ref[data-gp-schedule-uid]');
         if (scheduleRef) {
           e.preventDefault();
@@ -11639,6 +11724,14 @@
         // 🆕 2026-12-19：宏定义徽标带 gpLocUid → 同名同日多份定义时精确定位到那份（tlLocateByFields 认 fields.uid）
         const locUid = String(go.getAttribute('data-gp-locate-uid') || '').trim();
         if (locUid) fields.uid = locUid;
+        // ★ 2026-12-30：VIEW 虚拟项的定位钮直接聚焦 VIEW 便利贴，⛔不走 YYYY-MM-DD 日期校验。
+        const goViewKey = String(go.getAttribute('data-gp-view-key') || '').trim();
+        if (goViewKey) {
+          tlGpReturnPrepare('main', '', 0, { label: '主窗', uid: '', localUnit: tlRefLocalUnit(go), locate: tlLocateFromLocateRef(go) });
+          tlGpReturnArmAndShow({ noCalibrate: true });
+          window.electronAPI.invoke('focus-sticky-note', { key: goViewKey, idx: 0, noFocus: true }).catch(() => {});
+          return;
+        }
         if (!fields.title || !/^\d{4}-\d{2}-\d{2}$/.test(fields.date) || !Number.isInteger(fields.line) || fields.line < 1) {
           tlLocateByFields(fields, { record: false });   // 交给核心显示参数错误提示
           return;

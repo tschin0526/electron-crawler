@@ -92,11 +92,15 @@
       input.dispatchEvent(new Event('input', { bubbles: true }));
       try { input.dispatchEvent(new Event('change', { bubbles: true })); } catch (_) { /* 部分桩环境无 change */ }
     };
+    // ★ 2026-12-30：逐输入栏序号——输入联动会防抖重算，异步候选（便利贴 IPC）回包可能乱序，
+    //   只采纳最后一次请求的清单，避免旧的全量结果盖回新的筛选结果。
+    const seq = (input.__gpFilterPickSeq = (input.__gpFilterPickSeq || 0) + 1);
     closeFilterPick(wrap);
     let res = [];
     try { res = (typeof hooks.candidates === 'function') ? hooks.candidates(p, input.value) : []; }
     catch (_) { res = []; }
     Promise.resolve(res).then((cands) => {
+      if (seq !== input.__gpFilterPickSeq) return;
       if (!Array.isArray(cands) || !cands.length) { toast('找不到符合的候选'); return; }
       if (typeof hooks.showPicks === 'function') {
         try {
@@ -150,6 +154,25 @@
       if (!wrap) return;
       ev.preventDefault(); ev.stopPropagation();
       openFilterPick(wrap, t);
+    });
+    // 🆕 2026-12-30：与三下 Shift tlMkNamePickControl 同口径——在输入框输入部分字后
+    //   180ms 防抖现算候选清单，让「属性调整框」也支持按已输入文字实时过滤（⛔清单停在打开瞬间）。
+    //   ★ 只响应真实输入（ev.isTrusted !== false）：点选候选后的 fire() 合成 input/change 不重弹清单。
+    document.addEventListener('input', (ev) => {
+      if (ev.isTrusted === false) return;
+      const t = ev.target;
+      if (!t || !t.classList || !t.classList.contains('gp-name-pick-input')) return;
+      const wrap = typeof t.closest === 'function' ? t.closest('.gp-name-pick-wrap') : null;
+      if (!wrap) return;
+      clearTimeout(t.__gpFilterPickTimer);
+      const val = String(t.value == null ? '' : t.value).trim();
+      if (!val) {
+        // 清空时作废在途异步候选并收起旧清单，避免全量 102 笔停在画面上。
+        t.__gpFilterPickSeq = (t.__gpFilterPickSeq || 0) + 1;
+        closeFilterPick(wrap);
+        return;
+      }
+      t.__gpFilterPickTimer = setTimeout(() => openFilterPick(wrap, t), 180);
     });
     document.addEventListener('mousedown', (ev) => {
       const t = ev.target;
@@ -291,15 +314,18 @@
   // ★ 2026-12-29：{list SCHEDULE/STICKY} 结果排序口径＝「同名分组 + 组内日期降序」。
   //   分组顺序＝该名称在事件档中首次出现的顺序（不按字典序，避免整表跳序）；
   //   同组内日期由新到旧；同日维持档案原顺序（稳定排序）。
+  //   ★ 2026-12-30：VIEW 虚拟日程行固定排在日期行之后（VIEW 没有日期），组内维持档案顺序。
   //   三端 *CollectGpScheduleList 统一调用，清单与 toMenu 选单同口径。
   function sortScheduleRows(rows) {
     if (!Array.isArray(rows) || rows.length < 2) return rows;
+    const normal = [], views = [];
+    rows.forEach((r, i) => { (r && r.isView ? views : normal).push({ r: r, i: i }); });
     const groupOrd = new Map();
-    rows.forEach((r, i) => {
-      const k = String((r && r.title) || '');
+    normal.forEach((x, i) => {
+      const k = String((x.r && x.r.title) || '');
       if (!groupOrd.has(k)) groupOrd.set(k, i);
     });
-    return rows.map((r, i) => ({ r: r, i: i })).sort((a, b) => {
+    const sortedNormal = normal.sort((a, b) => {
       const ga = groupOrd.get(String((a.r && a.r.title) || ''));
       const gb = groupOrd.get(String((b.r && b.r.title) || ''));
       if (ga !== gb) return ga - gb;
@@ -308,6 +334,79 @@
       if (da !== db) return da < db ? 1 : -1;   // 日期降序（新 → 旧）
       return a.i - b.i;                          // 同日稳定：维持档案原顺序
     }).map((x) => x.r);
+    return sortedNormal.concat(views.map((x) => x.r));
+  }
+  // ★ 2026-12-30：VIEW 便利贴统一归一为「虚拟日程行」——凡接受 STICKY/SCHEDULE 的指令
+  //   （list / toMenu / enum / include / locate / ▼ 候选）共用同一份行结构与渲染口径。
+  //   viewNotes：主窗取 _tlViewRefsCache，便利贴/VIEW 端取 sticky-note-order 的 view:true 快照。
+  //   excludeKey：宿主本身就是 VIEW 贴时排除自身，防止 {list STICKY} 自引用。
+  function gpCleanScheduleTitle(s) {
+    return String(s == null ? '' : s).replace(/<\/?[A-Za-z][^>]*>/g, '').replace(/^\s*#{1,6}\s+/, '').trim();
+  }
+  function appendViewScheduleRows(rows, viewNotes, excludeKey, counts) {
+    const out = Array.isArray(rows) ? rows : [];
+    (Array.isArray(viewNotes) ? viewNotes : []).forEach((n) => {
+      if (!n || !n.view || typeof n.key !== 'string' || !n.key) return;
+      const key = String(n.key);
+      if (excludeKey && key === String(excludeKey)) return;
+      if (out.some((r) => r && r.viewKey === key)) return;
+      const title = gpCleanScheduleTitle(n.title);
+      if (!title) return;
+      const dupKey = title.toLowerCase() + '\u0000';
+      const row = {
+        uid: key, viewKey: key, isView: true, title: title, date: '',
+        src: '', notes: String(n.notes == null ? '' : n.notes),
+        html: String(n.html == null ? '' : n.html),
+        sticky: 1, duplicateKey: dupKey
+      };
+      out.push(row);
+      if (counts && typeof counts.set === 'function') counts.set(dupKey, (counts.get(dupKey) || 0) + 1);
+    });
+    return out;
+  }
+  function scheduleRowLabel(row) {
+    if (!row) return '';
+    const dup = row.duplicateCount > 1
+      ? ' · ' + (row.isView ? '同名第' : '同名同日第') + row.ordinal + '/' + row.duplicateCount + '项' : '';
+    return row.isView ? (String(row.title || '') + ' · VIEW' + dup)
+      : (String(row.title || '') + ' · ' + String(row.date || '') + dup);
+  }
+  // 按钮/chip 通用属性：VIEW 行只输出 data-gp-view-key（⛔不带 data-gp-schedule-uid），点击分流干净。
+  function scheduleRowAttrs(row, esc) {
+    if (!row) return '';
+    const e = typeof esc === 'function' ? esc : (s) => String(s == null ? '' : s);
+    if (row.isView) {
+      return ' data-gp-view-key="' + e(row.viewKey || row.uid) + '"' +
+        ' data-gp-schedule-title="' + e(row.title || '') + '"' +
+        ' data-gp-schedule-sticky="1"';
+    }
+    return ' data-gp-schedule-uid="' + e(row.uid || '') + '"' +
+      ' data-gp-schedule-title="' + e(row.title || '') + '"' +
+      ' data-gp-schedule-date="' + e(row.date || '') + '"';
+  }
+  function scheduleRowDirective(row, quote) {
+    if (!row) return '';
+    const q = typeof quote === 'function' ? quote : (s) => '"' + String(s == null ? '' : s) + '"';
+    return row.isView
+      ? '{locate STICKY=' + q(row.title) + ' LINE=1}'
+      : '{locate STICKY=' + q(row.title) + ' DATE=' + q(row.date) + ' LINE=1}';
+  }
+  // 判断名称是否为当前会话中的 VIEW 投影贴（供 {enum}/{locate} 表单放宽空日期校验）。
+  function isViewScheduleName(name) {
+    const t = gpCleanScheduleTitle(name).toLowerCase();
+    if (!t) return false;
+    const views = (typeof window !== 'undefined' && Array.isArray(window.gpViewCatalogCache)) ? window.gpViewCatalogCache : [];
+    return views.some((v) => v && v.view && gpCleanScheduleTitle(v.title).toLowerCase() === t);
+  }
+  // include / enum 按虚拟日程行查资料：VIEW 行没有日期，DATE 缺省或空即按标题命中。
+  function findScheduleRow(rows, title, date, cleanTitle) {
+    const c = typeof cleanTitle === 'function' ? cleanTitle : gpCleanScheduleTitle;
+    const t = c(title).toLowerCase();
+    const d = String(date == null ? '' : date).trim();
+    if (!t) return null;
+    return (Array.isArray(rows) ? rows : []).find((r) => r &&
+      c(r.title).toLowerCase() === t &&
+      (r.isView ? !d : (!d || String(r.date || '') === d))) || null;
   }
   window.GpDirectiveSchema = {
     BOOL_PARAMS: BOOL_PARAMS, KINDS: KINDS, UNIVERSAL: UNIVERSAL,
@@ -316,7 +415,14 @@
     filterPickNames: filterPickNames, openFilterPick: openFilterPick,
     DIRECTIVE_SKELETONS: DIRECTIVE_SKELETONS, openDirectivePick: openDirectivePick,
     wrapDirectivePickInput: wrapDirectivePickInput,
-    sortScheduleRows: sortScheduleRows
+    sortScheduleRows: sortScheduleRows,
+    gpCleanScheduleTitle: gpCleanScheduleTitle,
+    appendViewScheduleRows: appendViewScheduleRows,
+    scheduleRowLabel: scheduleRowLabel,
+    scheduleRowAttrs: scheduleRowAttrs,
+    scheduleRowDirective: scheduleRowDirective,
+    findScheduleRow: findScheduleRow,
+    isViewScheduleName: isViewScheduleName
   };
   installFilterPickDelegation();
   installDirectivePickDelegation();

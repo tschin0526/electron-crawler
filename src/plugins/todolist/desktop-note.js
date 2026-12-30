@@ -1362,6 +1362,23 @@ function setupControls() {
   //     #锚点  → 不拦，留给窗内原生片段滚动。
   const bodyClickEl = document.getElementById('body');
   if (bodyClickEl) bodyClickEl.addEventListener('click', (e) => {
+    // ★ 2026-12-30：VIEW 虚拟行带 data-gp-view-key，直接请主进程 focus-sticky-note，⛔不走 gp-schedule-jump 的日期校验。
+    const viewRef = e.target.closest && e.target.closest('.gp-schedule-ref[data-gp-view-key]');
+    if (viewRef) {
+      e.preventDefault();
+      e.stopPropagation();
+      const viewKey = String(viewRef.getAttribute('data-gp-view-key') || '');
+      if (!viewKey) return;
+      const titleText = (document.getElementById('title') || {}).textContent || '';
+      const locate = noteLocateFromRef(viewRef);
+      ipcRenderer.invoke('wake-main-from-note', {
+        key: KEY, idx: IDX, action: 'gp-schedule-jump', targetUid: viewKey,
+        scrollTop: currentScrollTop(),
+        locate: locate ? Object.assign({}, locate, { uid: KEY }) : null,
+        label: '便利贴「' + String(titleText).trim().slice(0, 24) + '」'
+      }).catch((error) => console.error('[desktop-note] VIEW 便利贴跳转失败:', error));
+      return;
+    }
     const scheduleRef = e.target.closest && e.target.closest('.gp-schedule-ref[data-gp-schedule-uid]');
     if (scheduleRef) {
       e.preventDefault();
@@ -1526,6 +1543,17 @@ function setupControls() {
       // 🆕 2026-12-19：宏定义徽标带 gpLocUid → 同名同日多份定义时精确定位
       const locUid = String(locateGo.getAttribute('data-gp-locate-uid') || '').trim();
       if (locUid) fields.uid = locUid;
+      const goViewKey = String(locateGo.getAttribute('data-gp-view-key') || '').trim();
+      if (goViewKey) {
+        const titleText = (document.getElementById('title') || {}).textContent || '';
+        ipcRenderer.invoke('wake-main-from-note', {
+          key: KEY, idx: IDX, action: 'gp-schedule-jump', targetUid: goViewKey,
+          scrollTop: currentScrollTop(),
+          locate: noteLocateFromLocateRef(locateGo),
+          label: '便利贴「' + String(titleText).trim().slice(0, 24) + '」'
+        }).catch(() => {});
+        return;
+      }
       if (fields.title && /^\d{4}-\d{2}-\d{2}$/.test(fields.date) && Number.isInteger(fields.line) && fields.line > 0) {
         const titleText = (document.getElementById('title') || {}).textContent || '';
         noteRecordJumpHistory({ action: 'gp-locate-jump', fields: fields });
@@ -4072,10 +4100,11 @@ function noteMenuIncludeOpen(e) {
   const isSchedule = /^\s*\{locate\s+(STICKY|SCHEDULE)\b/i.test(dir);
   if (isSchedule) {
     // ★ 2026-12-28：全懒渲染后不再有 data-content，uid/title/date 直接读 chip 元数据。
+    const viewKey = String(chip.getAttribute('data-gp-view-key') || '').trim();
     const uid = String(chip.getAttribute('data-gp-schedule-uid') || '').trim();
     const sTitle = String(chip.getAttribute('data-gp-schedule-title') || '').trim();
     const sDate = String(chip.getAttribute('data-gp-schedule-date') || '').trim();
-    if (!uid || !sTitle || !/^\d{4}-\d{2}-\d{2}$/.test(sDate)) return;  // 信息不全 → 不拦，交原生右键
+    if (viewKey ? (!sTitle) : (!uid || !sTitle || !/^\d{4}-\d{2}-\d{2}$/.test(sDate))) return;  // 信息不全 → 不拦，交原生右键
     e.preventDefault();
     e.stopPropagation();
     noteFindSameClose();
@@ -4085,10 +4114,10 @@ function noteMenuIncludeOpen(e) {
     noteMenuIncludeTarget = {
       kind: 'schedule',
       name: String(chip.textContent || '').trim(),
-      uid: uid, title: sTitle, date: sDate,
+      uid: uid, viewKey: viewKey, title: sTitle, date: sDate,
       chip: chip
     };
-    if (info) info.textContent = 'ℹ️ 目标：' + sTitle + ' · ' + sDate;
+    if (info) info.textContent = 'ℹ️ 目标：' + sTitle + ' · ' + (viewKey ? 'VIEW' : sDate);
     if (jumpBtn) { jumpBtn.textContent = '⏎ 跳转到该日程／便利贴'; jumpBtn.title = '开启对应便利贴并定位到该项目'; }
     if (winBtn) winBtn.title = '在独立窗体中显示该日程／便利贴的内容';
     if (!menu) return;
@@ -5726,7 +5755,7 @@ async function noteRecordGpJumpHistory(name, isTerm) {
   // ★ v374：⛔不能只扫 refMeta（已存在的便利贴）——第一次目标还不是便利贴时会漏记。
   //   sticky-note-order.events 才是全量日程事件（含尚未设为便利贴的那些）。
   let result = null;
-  try { result = await ipcRenderer.invoke('sticky-note-order'); } catch (_) { result = null; }
+  try { result = await noteGpReadCatalogSnapshot(); } catch (_) { result = null; }
   const sources = [];
   if (result && Array.isArray(result.events)) result.events.forEach((x) => sources.push(x));
   if (result && Array.isArray(result.notes)) result.notes.forEach((x) => sources.push(x));
@@ -6044,6 +6073,43 @@ function noteGpManualPrevContentLine(lines, from) {
 //   ★ 主窗：复用既有「滚动」链（wake-main-from-note → tlScrollToEventByUid），会自动显示主窗；
 //   ★ 便利贴：按 uid 找到对应贴 → focus-sticky-note 带 focusUnit → 翻页/开窗后滚到该行并闪烁。
 //   ⛔ 不入返回栈：与主窗手动定位点设定同口径，只定位、不产生「返回原位」层数。
+// 🆕 2026-12-30：只读目录快照（▼ 候选清单 / 名称候选 / 跳转历史共用）。
+//   带 catalogOnly=true 复用 sticky-note-order 现有通道，⛔不触发主窗重算与广播 sticky-note-refresh，
+//   避免便利贴 body 重建吞掉刚展开的 .gp-return-name-picks、把抽屉输入回滚成指令原值。
+// ★ 2026-12-30：VIEW 便利贴目录的同步快照（供 view-sticky-rules.js 同步渲染 {list}/{enum}/{include}）。
+//   只读 catalogOnly 查询/主进程顺序更新时顺手更新，⛔不在渲染中发 IPC、⛔不触发主窗重算广播。
+let noteGpViewCatalog = [];
+function noteGpRememberCatalog(res) {
+  const notes = (res && Array.isArray(res.notes)) ? res.notes
+    : ((res && Array.isArray(res.order)) ? res.order : null);
+  if (!notes) return;
+  noteGpViewCatalog = notes.filter((n) => n && n.view && typeof n.key === 'string');
+  if (typeof window !== 'undefined') window.gpViewCatalogCache = noteGpViewCatalog;
+}
+function noteGpViewNotesSync() {
+  if (noteGpViewCatalog.length) return noteGpViewCatalog;
+  if (typeof window !== 'undefined' && Array.isArray(window.gpViewCatalogCache) && window.gpViewCatalogCache.length) {
+    return window.gpViewCatalogCache;
+  }
+  const out = [], seen = new Set();
+  const push = (n) => {
+    if (!n || !n.view || typeof n.key !== 'string' || seen.has(n.key)) return;
+    seen.add(n.key); out.push(n);
+  };
+  flipOrder.forEach(push);
+  refMeta.forEach((m, key) => { if (m && m.view) push(Object.assign({ key: key }, m)); });
+  return out;
+}
+// 宿主自己是 VIEW 贴时排除自身，防止 {list STICKY} / {enum STICKY} 自引用。
+if (typeof window !== 'undefined') window.gpViewSelfKey = isViewNote() ? KEY : '';
+function noteGpReadCatalogSnapshot() {
+  return ipcRenderer.invoke('sticky-note-order', { catalogOnly: true }).then((res) => {
+    noteGpRememberCatalog(res);
+    return res;
+  });
+}
+// 开窗后静默预热只读目录（catalogOnly，无刷新广播），使首屏 {list STICKY} 即含 VIEW 行。
+if (typeof window !== 'undefined') setTimeout(() => { noteGpReadCatalogSnapshot().catch(() => {}); }, 0);
 // ★ 名称栏双击 → 按「已输入的部分内容」模糊搜索可能的名称清单（与主窗 tlGpLocateNameCandidates 同口径）。
 //   输入经 noteNormManualTitle 去标示/空白/小写后对事件标题做 includes 部分比对；数据源走 IPC。
 //   每项 {title: 显示用干净名称, date: 起始日}；无有效起始日者跳过；同名同日去重，日期升序。
@@ -6051,7 +6117,7 @@ function noteGpManualPrevContentLine(lines, from) {
 async function noteGpLocateNameCandidates(partial) {
   const needle = noteNormManualTitle(partial);
   let res = null;
-  try { res = await ipcRenderer.invoke('sticky-note-order'); } catch (e) { res = null; }
+  try { res = await noteGpReadCatalogSnapshot(); } catch (e) { res = null; }
   const events = (res && Array.isArray(res.events)) ? res.events : [];
   const seen = Object.create(null);
   const out = [];
@@ -6076,7 +6142,24 @@ async function noteGpLocateNameCandidates(partial) {
     seen[key] = row;
     out.push(row);
   });
-  return out.sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title));
+  const sorted = out.sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title));
+  // ★ 2026-12-30：VIEW 便利贴并入 STICKY/SCHEDULE 候选池（日期栏留空，显示 VIEW）。
+  const viewRows = noteGpViewNotesSync();
+  const viewCands = [];
+  const seenView = Object.create(null);
+  viewRows.forEach((n) => {
+    if (!n || !n.view || typeof n.key !== 'string' || n.key === KEY) return;
+    const full = String(n.title || '');
+    const title = full.replace(/<\/?[A-Za-z][^>]*>/g, '').replace(/^\s*#{1,6}\s+/, '').replace(/\s+/g, ' ').trim();
+    if (!title || (needle && noteNormManualTitle(title).indexOf(needle) < 0)) return;
+    const key = noteNormManualTitle(title);
+    if (seenView[key]) return;
+    seenView[key] = true;
+    viewCands.push({ title: title, date: '', hasSticky: true,
+      lineCount: String(n.notes || '').replace(/\r\n/g, '\n').split('\n').length,
+      isView: true, viewKey: n.key });
+  });
+  return sorted.concat(viewCands.sort((a, b) => a.title.localeCompare(b.title)));
 }
 function noteGpShowLocateNamePicks(panel, titleEl, dateEl, cands, onPick) {
   const old = panel.querySelector('.gp-return-name-picks');
@@ -6098,7 +6181,7 @@ function noteGpShowLocateNamePicks(panel, titleEl, dateEl, cands, onPick) {
     name.textContent = c.title;
     const date = document.createElement('span');
     date.className = 'gp-return-name-pick-date';
-    date.textContent = c.date;
+    date.textContent = c.isView ? 'VIEW' : c.date;
     const stick = document.createElement('span');
     stick.className = 'gp-return-name-pick-sticky' + (c.hasSticky ? ' has' : '');
     stick.textContent = c.hasSticky ? '\u{1F4CC}' : '\u2014';   // 📌 有便利贴 / — 无
@@ -6116,7 +6199,7 @@ function noteGpShowLocateNamePicks(panel, titleEl, dateEl, cands, onPick) {
       panel.dataset.manualLocateDirty = 'true';
       if (box.parentNode) box.parentNode.removeChild(box);
       if (typeof onPick === 'function') onPick(c);
-      showNoteMoveToast('已带入：' + c.title + '（' + c.date + '）', false);
+      showNoteMoveToast('已带入：' + c.title + '（' + (c.isView ? 'VIEW' : c.date) + '）', false);
     });
     box.appendChild(b);
   });
@@ -6131,6 +6214,15 @@ async function noteLocateByFields(fields, opts) {
   const date = String((fields && fields.date) || '').trim();
   const lineNumber = Number(fields && fields.line);
   if (!title) { showNoteMoveToast('请输入便利贴名称（日程事件标题）', true); return; }
+  // ★ 2026-12-30：{locate STICKY="VIEW标题"} 无日期时按 VIEW 投影贴标题聚焦。
+  if (!date) {
+    const wantedView = noteNormManualTitle(title);
+    const hitView = noteGpViewNotesSync().find((v) => v && noteNormManualTitle(v.title) === wantedView);
+    if (hitView) {
+      try { await ipcRenderer.invoke('focus-sticky-note', { key: hitView.key, idx: 0, noFocus: !!(o && o.noFocusSticky) }); } catch (e) {}
+      return;
+    }
+  }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { showNoteMoveToast('日期请填 YYYY-MM-DD', true); return; }
   if (!Number.isInteger(lineNumber) || lineNumber < 1) { showNoteMoveToast('行号必须是大于 0 的整数', true); return; }
   let res = null;
@@ -6265,10 +6357,13 @@ function noteGpManualLocateDirective(panel) {
   const date = String((dateEl && dateEl.value) || '').trim();
   const lineNumber = Number(lineEl && lineEl.value);
   if (!title) { showNoteMoveToast('请输入便利贴名称（日程事件标题）', true); return ''; }
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { showNoteMoveToast('日期请填 YYYY-MM-DD', true); return ''; }
+  // ★ 2026-12-30：VIEW 投影贴无日期，允许空日期并省去 DATE 段。
+  const S = window.GpDirectiveSchema || {};
+  const isViewName = !!(S.isViewScheduleName && S.isViewScheduleName(title));
+  if (!isViewName && !/^\d{4}-\d{2}-\d{2}$/.test(date)) { showNoteMoveToast('日期请填 YYYY-MM-DD', true); return ''; }
   if (!Number.isInteger(lineNumber) || lineNumber < 1) { showNoteMoveToast('行号必须是大于 0 的整数', true); return ''; }
   const attrTitle = title.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-  return '{locate STICKY="' + attrTitle + '" DATE="' + date + '" LINE=' + lineNumber + '}';
+  return '{locate STICKY="' + attrTitle + '"' + (isViewName ? '' : ' DATE="' + date + '"') + ' LINE=' + lineNumber + '}';
 }
 async function noteGpManualLocateCopy(panel) {
   const directive = noteGpManualLocateDirective(panel);
@@ -9547,6 +9642,7 @@ function applyFlipOrder(order) {
   const currentKey = current ? String(current.key || '') : '';
   const currentIdx = current ? (+current.idx || 0) : 0;
   flipOrder = (Array.isArray(order) ? order : []).filter(note => note && typeof note.key === 'string');
+  noteGpRememberCatalog({ order: flipOrder });
   flipTotal = flipOrder.length;
   let target = -1;
   if (currentId) target = flipOrder.findIndex(note => stickyFlipIdentity(note) === currentId);
@@ -10514,9 +10610,9 @@ document.addEventListener('keydown', (e) => {
       //   与 chip 预览里 ⏎ 按钮同一链路（gp-schedule-jump），⛔不当 include 跳围栏定义。
       if (t.kind === 'schedule') {
         const titleText = (document.getElementById('title') || {}).textContent || '';
-        noteRecordJumpHistory({ action: 'gp-schedule-jump', fields: { title: t.title, date: t.date, line: 1 } });
+        if (!t.viewKey) noteRecordJumpHistory({ action: 'gp-schedule-jump', fields: { title: t.title, date: t.date, line: 1 } });
         ipcRenderer.invoke('wake-main-from-note', {
-          key: KEY, idx: IDX, action: 'gp-schedule-jump', targetUid: t.uid,
+          key: KEY, idx: IDX, action: 'gp-schedule-jump', targetUid: t.viewKey || t.uid,
           scrollTop: currentScrollTop(),
           locate: noteLocateFromRef(t.chip),
           label: '便利贴「' + String(titleText).trim().slice(0, 24) + '」'
@@ -11041,7 +11137,7 @@ async function noteMarkerLoadGpNameChoices() {
   const inp = document.getElementById('addCheckInput');
   if (inp && inp.value) texts.push(inp.value);
   let result = null;
-  try { result = await ipcRenderer.invoke('sticky-note-order'); } catch (_) { result = null; }
+  try { result = await noteGpReadCatalogSnapshot(); } catch (_) { result = null; }
   const push = (n) => { if (n && n.notes) texts.push(n.notes); };
   if (result && Array.isArray(result.notes)) result.notes.forEach(push);
   if (result && Array.isArray(result.events)) result.events.forEach(push);
@@ -11438,7 +11534,9 @@ function noteMarkerEnumItemsControl(f, nameChoices) {
     if (!name) { showNoteMoveToast('请先填名称（或从 ▼ 清单挑一个）', true); nameInput.focus(); return; }
     const sched = kind === 'STICKY' || kind === 'SCHEDULE';
     const date = String(dateInput.value || '').trim();
-    if (sched && !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    const S = window.GpDirectiveSchema || {};
+    const isViewName = !!(S.isViewScheduleName && S.isViewScheduleName(name));
+    if (sched && !isViewName && !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
       showNoteMoveToast('日程项目的日期请填 YYYY-MM-DD（从 ▼ 清单挑会自动带入）', true);
       dateInput.focus();
       return;

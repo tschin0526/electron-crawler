@@ -730,7 +730,8 @@ function tlMkEnumItemsControl(f, nameChoices) {
     if (!name) { tlMkToast('请先填名称（或从 ▼ 清单挑一个）', true); nameInput.focus(); return; }
     const sched = kind === 'STICKY' || kind === 'SCHEDULE';
     const date = String(dateInput.value || '').trim();
-    if (sched && !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    const isViewName = !!(window.GpDirectiveSchema && typeof window.GpDirectiveSchema.isViewScheduleName === 'function' && window.GpDirectiveSchema.isViewScheduleName(name));
+    if (sched && !isViewName && !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
       tlMkToast('日程项目的日期请填 YYYY-MM-DD（从 ▼ 清单挑会自动带入）', true);
       dateInput.focus();
       return;

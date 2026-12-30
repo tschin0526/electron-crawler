@@ -1165,13 +1165,9 @@
     return String(s == null ? '' : s).replace(/<\/?[A-Za-z][^>]*>/g, '').replace(/^\s*#{1,6}\s+/, '').trim();
   }
   function gpFindScheduleEventForInclude(title, date, D) {
-    const events = (D && Array.isArray(D.gpEvents) ? D.gpEvents : []);
-    const t = gpCleanScheduleTitle(title).toLowerCase();
-    const d = String(date == null ? '' : date).trim();
-    if (!t) return null;
-    return (events || []).find((x) => x && x.uid &&
-      gpCleanScheduleTitle(x.title).toLowerCase() === t &&
-      (!d || String(x.date || '') === d)) || null;
+    const S = (typeof window !== 'undefined' && window.GpDirectiveSchema) || {};
+    if (typeof S.findScheduleRow !== 'function') return null;
+    return S.findScheduleRow(gpCollectScheduleList(D), title, date, gpCleanScheduleTitle);
   }
   // 就地展开：同名全部按原顺序插入到 {include} 语法所在位置（不在段尾追加），递归防环（深度 8），代码围栏内不解析。
   //   renderInsert(raw,name)：可选回调，把展开后的内容预渲染成 HTML（如 .gp-include-box）；无回调则返回纯文本。
@@ -1226,7 +1222,7 @@
         // SCHEDULE/STICKY= 不查围栏索引：按标题＋可选 DATE 查日程事件，正文取 ev.notes（与日程菜单同口径）。
         if (p.kind === 'schedule') {
           const ev = gpFindScheduleEventForInclude(nm, p.date, D);
-          const raw = ev ? (String(ev.notes || '') || ('日程「' + nm + '」· ' + (p.date || ev.date) + '（没有备注内容）')) : '';
+          const raw = ev ? (String(ev.notes || '') || ('日程「' + nm + '」· ' + (p.date || ev.date || (ev.isView ? 'VIEW' : '')) + '（没有备注内容）')) : '';
           return render ? render(raw, nm, p.showLabel, m, p.showDirective, p.kind, p.folded, !ev, p.date, p.headWord) : m;
         }
         const key = p.lookupKey;
@@ -1878,7 +1874,7 @@
       const body = box.querySelector('.gp-include-body');
       if (body) {
         body.innerHTML = ev
-          ? gpIncludeTextBodyHtml(String(ev.notes || '') || ('日程「' + name + '」· ' + (date || ev.date) + '（没有备注内容）'), D)
+          ? gpIncludeTextBodyHtml(String(ev.notes || '') || ('日程「' + name + '」· ' + (date || ev.date || (ev.isView ? 'VIEW' : '')) + '（没有备注内容）'), D)
           : gpGpIncludeMissingHtml(name, 'schedule', D || { esc: (s) => String(s == null ? '' : s) }, date);
       }
       const label = box.querySelector('.gp-include-label-text');
@@ -1995,6 +1991,8 @@
     if (!ref || typeof ref.getAttribute !== 'function') return '';
     const g = (k) => String(ref.getAttribute(k) || '');
     if (g('data-gp-lazy') !== '1') return '';
+    const viewKey = g('data-gp-view-key');
+    if (viewKey) return 'view:' + viewKey;
     const uid = g('data-gp-schedule-uid');
     if (uid) return 'sched:' + uid;
     const dir = g('data-menu-directive');
@@ -2010,6 +2008,9 @@
     const key = gpLazyKeyOf(ref);
     if (!key) return null;
     const g = (k) => String(ref.getAttribute(k) || '');
+    if (key.indexOf('view:') === 0) return {
+      type: 'view', viewKey: key.slice(5), title: g('data-gp-schedule-title')
+    };
     if (key.indexOf('sched:') === 0) return {
       type: 'sched', uid: key.slice(6),
       title: g('data-gp-schedule-title'), date: g('data-gp-schedule-date'),
@@ -2086,21 +2087,23 @@
   // ★ 2026-12-25：{list STICKY/SCHEDULE ... toMenu=true} 的日程菜单项（仅元数据＋跳转按钮，内容点选后现算）。
   function gpScheduleMenuItems(rows, pattern, onlySticky, D) {
     const items = [];
+    const S = (typeof window !== 'undefined' && window.GpDirectiveSchema) || {};
     rows.forEach((it) => {
-      if (!gpSchedulePatternHit(it.title, it.date, it.src, pattern)) return;
+      if (!gpSchedulePatternHit(it.title, it.isView ? 'VIEW' : it.date, it.src, pattern)) return;
       if (onlySticky && !it.sticky) return;
-      const dup = it.duplicateCount > 1 ? ' · 同名同日第' + it.ordinal + '/' + it.duplicateCount + '项' : '';
-      const label = it.title + ' · ' + it.date + dup;
-      const jump = '<div class="gp-menu-schedule-nav"><button type="button" class="gp-schedule-ref"' +
-        ' data-gp-schedule-uid="' + D.esc(it.uid) + '"' +
-        ' data-gp-schedule-title="' + D.esc(it.title) + '"' +
-        ' data-gp-schedule-date="' + D.esc(it.date) + '"' +
-        ' title="' + (it.sticky ? '开启对应便利贴并定位' : '询问是否临时设为便利贴并定位') + '">' +
+      const label = (typeof S.scheduleRowLabel === 'function') ? S.scheduleRowLabel(it) : (it.title + ' · ' + it.date);
+      const attrs = (typeof S.scheduleRowAttrs === 'function') ? S.scheduleRowAttrs(it, D.esc)
+        : (' data-gp-schedule-uid="' + D.esc(it.uid) + '"');
+      const jump = '<div class="gp-menu-schedule-nav"><button type="button" class="gp-schedule-ref"' + attrs +
+        ' title="' + (it.isView ? '开启对应 VIEW 便利贴并定位' : (it.sticky ? '开启对应便利贴并定位' : '询问是否临时设为便利贴并定位')) + '">' +
         '\u2316 跳转到该日程／便利贴</button></div>';
-      const directive = '{locate STICKY=' + gpMenuQuoteName(it.title) + ' DATE=' + gpMenuQuoteName(it.date) + ' LINE=1}';
+      const directive = (typeof S.scheduleRowDirective === 'function')
+        ? S.scheduleRowDirective(it, gpMenuQuoteName)
+        : ('{locate STICKY=' + gpMenuQuoteName(it.title) + ' DATE=' + gpMenuQuoteName(it.date) + ' LINE=1}');
       items.push({
         label: label, quote: gpMenuQuoteName(label), directive: directive,
-        html: jump, uid: it.uid, title: it.title, date: it.date, sticky: !!it.sticky
+        html: jump, uid: it.uid, viewKey: it.viewKey || '', isView: !!it.isView,
+        title: it.title, date: it.date, sticky: !!it.sticky
       });
     });
     return items;
@@ -2108,13 +2111,11 @@
   function gpScheduleMenuBodyHtml(items, D) {
     const closeChip = '<button type="button" class="gp-menu-close-chip" data-gp-menu-close="1"' +
       ' title="全部关闭（折叠显示结果）" aria-label="全部关闭">✕</button>';
+    const S = (typeof window !== 'undefined' && window.GpDirectiveSchema) || {};
     const chips = closeChip + items.map((it, i) => '<button type="button" class="gp-menu-chip" data-menu-idx="' + i + '"' +
       ' data-gp-lazy="1"' +
       ' data-menu-directive="' + D.esc(it.directive || '') + '"' +
-      (it.uid ? ' data-gp-schedule-uid="' + D.esc(it.uid) + '"' +
-        ' data-gp-schedule-title="' + D.esc(it.title || '') + '"' +
-        ' data-gp-schedule-date="' + D.esc(it.date || '') + '"' +
-        ' data-gp-schedule-sticky="' + (it.sticky ? '1' : '0') + '"' : '') +
+      (it.uid ? (typeof S.scheduleRowAttrs === 'function' ? S.scheduleRowAttrs(it, D.esc) : '') + ' data-gp-schedule-sticky="' + (it.sticky ? '1' : '0') + '"' : '') +
       '>' + D.esc(it.label || '') + '</button>').join('');
     return '<div class="gp-enum-chips is-menu gp-menu-chips">' + chips + '</div><div class="gp-menu-content"></div>';
   }
@@ -3796,6 +3797,13 @@
         sticky: stickyCount || (isTempSticky ? 1 : 0), duplicateKey: key });
       counts.set(key, (counts.get(key) || 0) + 1);
     });
+    const S = (typeof window !== 'undefined' && window.GpDirectiveSchema) || {};
+    if (typeof S.appendViewScheduleRows === 'function') {
+      const viewNotes = (D && Array.isArray(D.gpViewNotes)) ? D.gpViewNotes
+        : ((typeof window !== 'undefined' && Array.isArray(window.gpViewCatalogCache)) ? window.gpViewCatalogCache : []);
+      const selfKey = (D && D.gpViewExcludeKey) || (typeof window !== 'undefined' ? window.gpViewSelfKey : '') || '';
+      S.appendViewScheduleRows(rows, viewNotes, selfKey, counts);
+    }
     // ★ 2026-12-29：同名分组 + 组内日期降序（排序后再算同名同日第 N/M 项，编号与显示顺序一致）。
     const sorted = (typeof window !== 'undefined' && window.GpDirectiveSchema &&
       typeof window.GpDirectiveSchema.sortScheduleRows === 'function')
@@ -3811,23 +3819,27 @@
     const showDir = showDirective !== false;
     const headWord = gpScheduleHeadWord(null, directive);
     const toMenu = gpParseListToken(directive, headWord).toMenu === true;
-    const visibleCount = rows.filter((it) => gpSchedulePatternHit(it.title, it.date, it.src, pattern) && (!onlySticky || it.sticky > 0)).length;
+    const visibleCount = rows.filter((it) => gpSchedulePatternHit(it.title, it.isView ? 'VIEW' : it.date, it.src, pattern) && (!onlySticky || it.sticky > 0)).length;
     const menuItems = toMenu ? gpScheduleMenuItems(rows, pattern, onlySticky, D) : null;
     const filterBar = '<div class="gp-list-filter-bar">' + gpFilterInputHtml(D, 'SCHEDULE', 'data-gp-temp-param="pattern" aria-label="临时关键字过滤" placeholder="输入名称、日期或来源过滤（可用 * 通配）" value="' + D.esc(pattern || '') + '"') +
       gpSchemaToggles(D, 'list:SCHEDULE', { onlySticky: onlySticky, showCount: showCount, toMenu: !!toMenu, showDirective: showDir, folded: !!folded }) +
       '<span class="gp-list-filter-count">' + (toMenu ? menuItems.length : visibleCount) + '/' + rows.length + '</span></div>';
     let scheduleItemNo = 0;
+    const S = (typeof window !== 'undefined' && window.GpDirectiveSchema) || {};
     const body = toMenu ? gpScheduleMenuBodyHtml(menuItems, D) : (rows.length ? '<ul class="gp-name-list gp-schedule-list">' + rows.map((it) => {
-      const dup = it.duplicateCount > 1 ? ' · 同名同日第' + it.ordinal + '/' + it.duplicateCount + '项' : '';
-      const label = it.title + ' · ' + it.date + dup;
-      const hidden = !gpSchedulePatternHit(it.title, it.date, it.src, pattern) || (onlySticky && !it.sticky);
+      const label = (typeof S.scheduleRowLabel === 'function') ? S.scheduleRowLabel(it) : (it.title + ' · ' + it.date);
+      const hitDate = it.isView ? 'VIEW' : it.date;
+      const hidden = !gpSchedulePatternHit(it.title, hitDate, it.src, pattern) || (onlySticky && !it.sticky);
       const seq = hidden ? '' : (++scheduleItemNo) + '.';
-      const ref = '<button type="button" class="gp-schedule-ref" data-gp-schedule-uid="' + D.esc(it.uid) +
-        '" data-gp-schedule-title="' + D.esc(it.title) + '" data-gp-schedule-date="' + D.esc(it.date) +
-        '" title="' + (it.sticky ? '开启对应便利贴并定位' : '询问是否临时设为便利贴并定位') + '">' + D.esc(label) + '</button>';
-      const count = it.duplicateCount > 1 ? ' <span class="gp-name-list-count"' + (showCount ? '' : ' hidden') + '>(同名同日 ' + it.duplicateCount + ' 项)</span>' : '';
-      const sticky = it.sticky ? ' <span class="gp-schedule-sticky">便利贴' + (showCount ? ' ×' + it.sticky : '') + '</span>' : '';
-      return '<li' + (hidden ? ' hidden' : '') + ' data-list-item-name="' + D.esc(it.title) + '" data-list-item-date="' + D.esc(it.date) + '" data-list-item-src="' + D.esc(it.src) + '" data-list-filter-text="' + D.esc(it.title + ' ' + it.date + ' ' + it.src) + '" data-gp-has-sticky="' + (it.sticky ? '1' : '0') + '"><span class="gp-schedule-seq">' + seq + '</span>' + ref + count + sticky + '</li>';
+      const attrs = (typeof S.scheduleRowAttrs === 'function') ? S.scheduleRowAttrs(it, D.esc)
+        : (' data-gp-schedule-uid="' + D.esc(it.uid) + '"');
+      const ref = '<button type="button" class="gp-schedule-ref"' + attrs +
+        ' title="' + (it.isView ? '开启对应 VIEW 便利贴并定位' : (it.sticky ? '开启对应便利贴并定位' : '询问是否临时设为便利贴并定位')) + '">' + D.esc(label) + '</button>';
+      const count = it.duplicateCount > 1 ? ' <span class="gp-name-list-count"' + (showCount ? '' : ' hidden') + '>' +
+        (it.isView ? '(同名 VIEW ' + it.duplicateCount + ' 项)' : '(同名同日 ' + it.duplicateCount + ' 项)') + '</span>' : '';
+      const sticky = it.sticky ? ' <span class="gp-schedule-sticky">' + (it.isView ? 'VIEW 便利贴' : '便利贴') +
+        (showCount ? ' ×' + it.sticky : '') + '</span>' : '';
+      return '<li' + (hidden ? ' hidden' : '') + ' data-list-item-name="' + D.esc(it.title) + '" data-list-item-date="' + D.esc(it.date) + '" data-list-item-src="' + D.esc(it.src) + '" data-list-filter-text="' + D.esc(it.title + ' ' + hitDate + ' ' + it.src) + '" data-gp-has-sticky="' + (it.sticky ? '1' : '0') + '"><span class="gp-schedule-seq">' + seq + '</span>' + ref + count + sticky + '</li>';
     }).join('') + '</ul>' : gpGpListMissingHtml('schedule', pattern, D));
     const fold = gpGpFoldControlHtml(folded);
     const legend = '<legend class="gp-include-label">' + fold + '<span class="gp-include-badge is-name"><span class="gp-brace-mark">{ }</span></span>' +
@@ -4209,15 +4221,16 @@
         const date = String(spec.date || '').trim();
         const line = Math.max(1, parseInt(spec.line, 10) || 1);
         const buildSched = (row) => {
-          const ev = row ? gpEvents.find((x) => x && String(x.uid || '') === String(row.uid)) : null;
+          const ev = (row && !row.isView) ? gpEvents.find((x) => x && String(x.uid || '') === String(row.uid)) : null;
           const found = !!row;
-          const notes = ev ? String(ev.notes || '') : '';
+          const notes = row && row.isView ? String(row.notes || '') : (ev ? String(ev.notes || '') : '');
           const body = found
-            ? (notes || ('日程「' + row.title + '」· ' + row.date + '（没有备注内容）'))
+            ? (notes || ('日程「' + row.title + '」· ' + (row.isView ? 'VIEW' : row.date) + '（没有备注内容）'))
             : '找不到日程「' + esc(name) + '」' + (date ? '（DATE=' + esc(date) + '）' : '') + '对应的内容。';
           return { kind: kind, name: row ? String(row.title) : name,
             date: date || (row ? String(row.date || '') : ''),
             line: line, uid: row ? String(row.uid) : '',
+            viewKey: row && row.isView ? String(row.viewKey || row.uid) : '',
             body: body, hasFence: false, found: found, hasNav: found };
         };
         if (name.indexOf('*') >= 0) {
@@ -4264,7 +4277,8 @@
     const attr = (it) => {
       const nav = it.hasNav ? ' data-nav-name="' + esc(it.name) + '"' : '';
       const sched = isSched(it)
-        ? ' data-nav-date="' + esc(it.date || '') + '" data-nav-line="' + (it.line || 1) + '"' : '';
+        ? ' data-nav-date="' + esc(it.date || '') + '" data-nav-line="' + (it.line || 1) + '"' +
+          (it.viewKey ? ' data-gp-view-key="' + esc(it.viewKey) + '"' : '') : '';
       return ' data-gp-lazy="1" data-item-name="' + esc(it.name) + '"' +
         ' data-nav-kind="' + esc(it.kind) + '"' + nav + sched;
     };
@@ -4598,7 +4612,8 @@
     const attr = (it) => {
       const nav = it.hasNav ? ' data-nav-name="' + esc(it.name) + '"' : '';
       const sched = isSched(it)
-        ? ' data-nav-date="' + esc(it.date || '') + '" data-nav-line="' + (it.line || 1) + '"' : '';
+        ? ' data-nav-date="' + esc(it.date || '') + '" data-nav-line="' + (it.line || 1) + '"' +
+          (it.viewKey ? ' data-gp-view-key="' + esc(it.viewKey) + '"' : '') : '';
       return ' data-gp-lazy="1" data-item-name="' + esc(it.name) + '"' +
         ' data-nav-kind="' + esc(it.kind) + '"' + nav + sched;
     };
@@ -4828,7 +4843,9 @@
           if (!name) { toast('请先填名称（或从 ▼ 清单挑一个）', true); if (nameEl) nameEl.focus(); return; }
           const sched = k === 'STICKY' || k === 'SCHEDULE';
           const date = String((dateEl && dateEl.value) || '').trim();
-          if (sched && !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+          const S = (typeof window !== 'undefined' && window.GpDirectiveSchema) || {};
+          const isViewName = !!(S.isViewScheduleName && S.isViewScheduleName(name));
+          if (sched && !isViewName && !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
             toast('日程项目的日期请填 YYYY-MM-DD（从 ▼ 清单挑会自动带入）', true);
             if (dateEl) dateEl.focus();
             return;
@@ -4893,11 +4910,14 @@
           navBtn.setAttribute('data-gp-locate-title', name);
           navBtn.setAttribute('data-gp-locate-date', String(ref.getAttribute('data-nav-date') || ''));
           navBtn.setAttribute('data-gp-locate-line', String(parseInt(ref.getAttribute('data-nav-line'), 10) || 1));
+          if (ref.getAttribute('data-gp-view-key')) navBtn.setAttribute('data-gp-view-key', String(ref.getAttribute('data-gp-view-key')));
+          else navBtn.removeAttribute('data-gp-view-key');
         } else {
           navBtn.classList.remove('gp-locate-go');
           navBtn.removeAttribute('data-gp-locate-title');
           navBtn.removeAttribute('data-gp-locate-date');
           navBtn.removeAttribute('data-gp-locate-line');
+          navBtn.removeAttribute('data-gp-view-key');
         }
       }
       if (action === 'jump') {

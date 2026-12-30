@@ -1082,26 +1082,30 @@
 // v466（2026-12-30）：三下 Shift {menu} 表单「✎ 指令」改为打开完整参数子窗体（同属性调整），
 //       确认回填并恢复外层表单，取消/Esc 无损返回；资源查询戳刷为 lite-menu-subform-20261230；
 //       APP_VERSION/manifest 1.10.277→1.10.278。
-// v467（2026-12-30）：修 {menu} 表单「✎ 指令」首次点击失效——标签输入 blur 时重建列表吞掉 click；
-//       移除 blur 重建并对 ✎/✕ 加 mousedown preventDefault。资源查询戳 lite-menu-firstclick-20261230；
-//       APP_VERSION/manifest 1.10.278→1.10.279。
-const CACHE_NAME = 'md-editor-lite-v467';
+// v468（2026-12-30）：属性调整框 ▼ 候选清单与三下 Shift 同口径——输入部分字 180ms 防抖现算过滤，
+//       逐输入栏序号丢弃乱序回包，清空时收起旧清单。资源查询戳 lite-view-sticky-20261230；
+//       APP_VERSION/manifest 1.10.279→1.10.280。
+// v469（2026-12-30）：共享 schema 增加 VIEW 虚拟日程行归一/排序/标签/属性/查找，
+//       所有接受 STICKY/SCHEDULE 的指令（list/toMenu/enum/include/locate）同口径；
+//       LITE 无 __view__ 投影贴，函数名/签名对齐返回空。资源戳 lite-view-sticky-20261230；
+//       APP_VERSION/manifest 1.10.280→1.10.281。
+const CACHE_NAME = 'md-editor-lite-v469';
 const ASSETS = [
   './',
   './index.html',
-  './style.css?v=lite-menu-firstclick-20261230',
+  './style.css?v=lite-view-sticky-20261230',
   './lunar.js',
   './almanac-s2t.js',
   './app.js',
   './md-renderer.js?v=lite-table-perf-20261226',
   './md-table-grid.js',
-  './calendar-editor.js?v=lite-menu-firstclick-20261230',
-  '/vsr.js?v=lite-menu-firstclick-20261230',
+  './calendar-editor.js?v=lite-view-sticky-20261230',
+  '/vsr.js?v=lite-view-sticky-20261230',
   './marker-quick-insert-lite.js?v=lite-locate-quick-20261227',
   './sticky-settings.js',
   './sticky-notes.js',
-  '/marker-quick-insert-main.js?v=lite-menu-firstclick-20261230',
-  '/gp-directive-schema.js?v=lite-menu-firstclick-20261230',
+  '/marker-quick-insert-main.js?v=lite-view-sticky-20261230',
+  '/gp-directive-schema.js?v=lite-view-sticky-20261230',
   './manifest.json',
   './icon.svg',
   './icon-180.png',

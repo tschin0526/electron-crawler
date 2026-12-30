@@ -8635,6 +8635,29 @@
     async function tlOnGpScheduleRequest(payload) {
       const uid = String((payload && payload.targetUid) || '');
       if (!uid) return;
+      // ★ 2026-12-30：VIEW 虚拟行（__view__ 前缀）直接走 focus-sticky-note，⛔不走 events.find(uid)。
+      if (uid.indexOf('__view__') === 0) {
+        if (typeof tlGpReturnPrepare === 'function') {
+          tlGpReturnPrepare('sticky', payload.fromKey, payload.fromIdx, {
+            scrollTop: payload.fromScrollTop,
+            label: payload.fromLabel || '便利贴',
+            locate: payload.fromLocate || null
+          });
+        }
+        try {
+          const res = await window.electronAPI.invoke('focus-sticky-note', { key: uid, idx: 0, noFocus: true });
+          if (!res || !res.success) {
+            if (typeof tlGpReturnAbort === 'function') tlGpReturnAbort();
+            if (typeof showToast === 'function') showToast('找不到对应的 VIEW 便利贴', 'danger');
+            return;
+          }
+        } catch (e) {
+          if (typeof tlGpReturnAbort === 'function') tlGpReturnAbort();
+          return;
+        }
+        if (typeof tlGpReturnArmAndShow === 'function') tlGpReturnArmAndShow({ noCalibrate: true });
+        return;
+      }
       const events = (typeof tlLiveCalEvents === 'function')
         ? tlLiveCalEvents()
         : ((typeof tlAllEvents === 'function') ? tlAllEvents(document.getElementById('taskText').value) : tlCalEvents);
