@@ -8513,11 +8513,19 @@ async function renderNoteContent() {
 //      或主进程推送刷新（applyNoteContent）重设后，监听也不会丢；旧写法把监听绑在瞬态 .vsr-display 上，
 //      翻页重渲染后监听随 DOM 一起被销毁，导致桌面点「页签方式」毫无反应（手机端无翻页/刷新重渲染故正常）。
 let noteViewDisplayBound = false;
-function applyNoteViewDisplay() {
-  const key = (typeof KEY !== 'undefined' && KEY) ? KEY : '';   // 模块级 KEY＝当前便利贴 key，作 localStorage 命名空间
+// ★ 2026-12-31：只认「本张 VIEW 便利贴自己的正文根 .vsr-display」（#body 的直接子元素）。
+//   {include SCHEDULE="VIEW标题"} / {menu} 懒渲染结果里的 .vsr-display 嵌在 .gp-include-box 等容器内，
+//   ⛔不得当成 VIEW 贴自己的表头控件搬到 #vsrHead / #vsrTabs（刷新便利贴重设 body 后曾因此错位）。
+function noteOwnViewDisplay() {
+  if (typeof isViewNote !== 'function' || !isViewNote()) return null;
   const body = document.getElementById('body');
   const disp = body && body.querySelector('.vsr-display');
+  return (disp && disp.parentElement === body) ? disp : null;
+}
+function applyNoteViewDisplay() {
+  const disp = noteOwnViewDisplay();
   if (!disp) return;
+  const key = (typeof KEY !== 'undefined' && KEY) ? KEY : '';   // 模块级 KEY＝当前便利贴 key，作 localStorage 命名空间
   const segCount = Math.max(0, parseInt(disp.getAttribute('data-segs') || '0', 10) || 0);
   const store = (typeof localStorage !== 'undefined') ? localStorage : null;
   const modeKey = 'vsr-display-mode:' + key, activeKey = 'vsr-display-active:' + key;
@@ -8527,23 +8535,42 @@ function applyNoteViewDisplay() {
   disp.classList.toggle('vsr-mode-tabs', mode === 'tabs');
   disp.classList.toggle('vsr-mode-flat', mode !== 'tabs');
   // 🆕 页签栏可能被搬到标题栏 #vsrTabs（桌面），故 mode 类也同步到 #vsrTabs，驱动 .vsr-tabs-head 的显隐
+  const head = document.getElementById('vsrHead');
   const tabsHead = document.getElementById('vsrTabs');
   if (tabsHead) { tabsHead.classList.toggle('vsr-mode-tabs', mode === 'tabs'); tabsHead.classList.toggle('vsr-mode-flat', mode !== 'tabs'); }
-  // 🆕 模式按钮可能已被搬到标题栏 #vsrHead（桌面），故在 #note 范围内查找（兼容正文内与头部两种位置）
-  const noteEl = document.getElementById('note');
-  if (noteEl) noteEl.querySelectorAll('.vsr-mode-btn').forEach((b) => { b.classList.toggle('vsr-active', b.getAttribute('data-mode') === mode); });
-  // 🆕 页签（.vsr-tab）同样可能已被搬到 #vsrTabs（桌面），故在 #note 范围内查找（兼容两种位置）
-  if (noteEl) noteEl.querySelectorAll('.vsr-tab').forEach((t) => { t.classList.toggle('vsr-active', parseInt(t.getAttribute('data-seg'), 10) === active); });
-  disp.querySelectorAll('.vsr-seg').forEach((s) => { s.classList.toggle('vsr-active', parseInt(s.getAttribute('data-seg'), 10) === active); });
+  // 🆕 只在「头部（#vsrHead 模式开关 + #vsrTabs 搬迁来的页签栏）＋本贴自己的 display 直属控件」范围内同步按钮态，
+  //   ⛔不碰正文（含嵌套）include 结果框里的同名按钮。
+  //   ⚠️ #vsrTabs 不可漏：placeViewDisplayToggleInHeader 把 .vsr-tabs 整体搬到这里后，
+  //      页签按钮已不在 disp 内，漏了它会导致点击后 vsr-active 永不更新（第 0 颗始终硬编码选中、实际选中页签无高亮）。
+  const ownControls = (sel) => {
+    const inHeader = [head, tabsHead].reduce((acc, root) => {
+      if (root && root.querySelectorAll) acc.push.apply(acc, Array.prototype.slice.call(root.querySelectorAll(sel)));
+      return acc;
+    }, []);
+    const inDisp = Array.prototype.slice.call(disp.querySelectorAll(sel))
+      .filter((el) => el.closest('.vsr-display') === disp);
+    return inHeader.concat(inDisp);
+  };
+  ownControls('.vsr-mode-btn').forEach((b) => { b.classList.toggle('vsr-active', b.getAttribute('data-mode') === mode); });
+  ownControls('.vsr-tab').forEach((t) => { t.classList.toggle('vsr-active', parseInt(t.getAttribute('data-seg'), 10) === active); });
+  ownControls('.vsr-seg').forEach((s) => { s.classList.toggle('vsr-active', parseInt(s.getAttribute('data-seg'), 10) === active); });
 }
 function onBodyViewDisplayClick(e) {
   const t = e.target.closest && e.target.closest('.vsr-mode-btn, .vsr-tab');
   if (!t) return;
+  const own = noteOwnViewDisplay();
+  const inHeader = !!(t.closest && t.closest('#vsrHead, #vsrTabs'));
+  if (inHeader && !own) return;
+  const disp = inHeader ? own : (t.closest && t.closest('.vsr-display'));
+  if (!disp) return;
+  // include 结果框／懒渲染预览里的页签：复用 view-sticky-rules.js 同口径（本窗 gpViewDisplayOwnHandler=true 跳过其 document 委托）
+  if (disp !== own) {
+    const V = window.ViewStickyRules;
+    if (V && typeof V.gpToggleIncludeViewDisplay === 'function') V.gpToggleIncludeViewDisplay(t);
+    return;
+  }
   const key = (typeof KEY !== 'undefined' && KEY) ? KEY : '';
   const store = (typeof localStorage !== 'undefined') ? localStorage : null;
-  const body = document.getElementById('body');
-  const disp = body && body.querySelector('.vsr-display');
-  if (!disp) return;
   const segCount = Math.max(0, parseInt(disp.getAttribute('data-segs') || '0', 10) || 0);
   if (t.classList.contains('vsr-mode-btn')) {
     const mode = t.getAttribute('data-mode') === 'tabs' ? 'tabs' : 'flat';
@@ -8577,21 +8604,23 @@ function refreshNoteViewDisplay() {
 function placeViewDisplayToggleInHeader() {
   const head = document.getElementById('vsrHead');
   const tabsHead = document.getElementById('vsrTabs');
-  const body = document.getElementById('body');
-  const disp = body && body.querySelector('.vsr-display');
+  const disp = noteOwnViewDisplay();
   // 无多段落控件 → 两处表头控件整块隐藏并清空（避免翻页/刷新重渲染残留旧节点）
   if (!head) { /* noop */ } else if (!disp) { head.innerHTML = ''; head.style.display = 'none'; }
   if (!tabsHead) { /* noop */ } else if (!disp) { tabsHead.innerHTML = ''; tabsHead.className = 'vsr-tabs-head'; }
   if (!head || !disp) return;
+  // 只取「直属本贴 display」的控件，⛔不误搬其内部嵌套 include 结果框的同名控件
+  const ownFirst = (sel) => Array.prototype.slice.call(disp.querySelectorAll(sel))
+    .find((el) => el.closest('.vsr-display') === disp) || null;
   // 🆕 模式切换控件（顺序平铺／页签方式）搬到 #vsrHead
   head.innerHTML = '';
-  const toggle = disp.querySelector('.vsr-display-toggle');
+  const toggle = ownFirst('.vsr-display-toggle');
   if (!toggle) { head.style.display = 'none'; }
   else { head.appendChild(toggle); head.style.display = 'flex'; }   // 节点整体搬移（委托监听挂在 #note 上，移出 #body 仍生效）
   // 🆕 段落页签栏（.vsr-tabs）搬到 #vsrTabs，使其像模式切换胶囊一样固定表头、滚动时不掉
   if (tabsHead) {
     tabsHead.innerHTML = '';
-    const tabs = disp.querySelector('.vsr-tabs');
+    const tabs = ownFirst('.vsr-tabs');
     if (!tabs) { tabsHead.className = 'vsr-tabs-head'; }   // 无页签（理论上多段落必有，保险）
     else { tabsHead.appendChild(tabs); }                    // 节点整体搬移；显隐由 applyNoteViewDisplay 同步的 mode 类驱动
   }

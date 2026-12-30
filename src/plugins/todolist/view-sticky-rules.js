@@ -111,6 +111,38 @@
   }
   // ★ 2026-12-30：页签切换委托（主窗 include 结果框 / 独立窗体 / 未自带处理的宿主）。
   //   desktop-note.js 有自己的 VIEW 贴模式记忆与表头搬迁，置 window.gpViewDisplayOwnHandler=true 跳过，避免双写。
+  // include 结果框／懒渲染预览／独立窗体共用的页签点击口径（单一来源）；
+  //   desktop-note.js 因 gpViewDisplayOwnHandler=true 跳过 document 委托，改由本函数显式复用。
+  function gpToggleIncludeViewDisplay(t) {
+    const disp = t && t.closest && t.closest('.vsr-display');
+    if (!disp) return false;
+    // 全端共用单一偏好（像素一致，⛔各框分叉）
+    const scope = 'inc';
+    const store = (typeof localStorage !== 'undefined') ? localStorage : null;
+    const segCount = Math.max(0, parseInt(disp.getAttribute('data-segs') || '0', 10) || 0);
+    let mode = disp.classList.contains('vsr-mode-tabs') ? 'tabs' : 'flat';
+    let active = 0;
+    const cur = disp.querySelector('.vsr-seg.vsr-active');
+    if (cur) active = parseInt(cur.getAttribute('data-seg'), 10) || 0;
+    if (t.classList.contains('vsr-mode-btn')) {
+      mode = t.getAttribute('data-mode') === 'tabs' ? 'tabs' : 'flat';
+      if (store) store.setItem('vsr-inc-mode:' + scope, mode);
+    } else if (t.classList.contains('vsr-tab')) {
+      const s = parseInt(t.getAttribute('data-seg'), 10);
+      if (!isFinite(s) || s < 0 || s >= segCount) return false;
+      active = s;
+      if (store) store.setItem('vsr-inc-active:' + scope, String(s));
+    } else return false;
+    disp.classList.toggle('vsr-mode-tabs', mode === 'tabs');
+    disp.classList.toggle('vsr-mode-flat', mode !== 'tabs');
+    const root = t.closest('.gp-include-box') || disp;
+    if (root.querySelectorAll) {
+      root.querySelectorAll('.vsr-mode-btn').forEach((b) => b.classList.toggle('vsr-active', b.getAttribute('data-mode') === mode));
+      root.querySelectorAll('.vsr-tab').forEach((b) => b.classList.toggle('vsr-active', parseInt(b.getAttribute('data-seg'), 10) === active));
+      root.querySelectorAll('.vsr-seg').forEach((b) => b.classList.toggle('vsr-active', parseInt(b.getAttribute('data-seg'), 10) === active));
+    }
+    return true;
+  }
   function gpInstallViewDisplayDelegation() {
     gpEnsureViewDisplayStyle();
     if (typeof document === 'undefined' || !document.addEventListener || global.__gpViewDisplayDelegated) return;
@@ -118,34 +150,7 @@
     document.addEventListener('click', (e) => {
       if (global.gpViewDisplayOwnHandler) return;
       const t = e.target && e.target.closest && e.target.closest('.vsr-mode-btn, .vsr-tab');
-      if (!t) return;
-      const disp = t.closest('.vsr-display');
-      if (!disp) return;
-      // 全端 include 结果框／懒渲染预览／独立窗体共用单一偏好（像素一致，⛔各框分叉）
-      const scope = 'inc';
-      const store = (typeof localStorage !== 'undefined') ? localStorage : null;
-      const segCount = Math.max(0, parseInt(disp.getAttribute('data-segs') || '0', 10) || 0);
-      let mode = disp.classList.contains('vsr-mode-tabs') ? 'tabs' : 'flat';
-      let active = 0;
-      const cur = disp.querySelector('.vsr-seg.vsr-active');
-      if (cur) active = parseInt(cur.getAttribute('data-seg'), 10) || 0;
-      if (t.classList.contains('vsr-mode-btn')) {
-        mode = t.getAttribute('data-mode') === 'tabs' ? 'tabs' : 'flat';
-        if (store) store.setItem('vsr-inc-mode:' + scope, mode);
-      } else if (t.classList.contains('vsr-tab')) {
-        const s = parseInt(t.getAttribute('data-seg'), 10);
-        if (!isFinite(s) || s < 0 || s >= segCount) return;
-        active = s;
-        if (store) store.setItem('vsr-inc-active:' + scope, String(s));
-      }
-      disp.classList.toggle('vsr-mode-tabs', mode === 'tabs');
-      disp.classList.toggle('vsr-mode-flat', mode !== 'tabs');
-      const root = t.closest('.gp-include-box') || document;
-      if (root.querySelectorAll) {
-        root.querySelectorAll('.vsr-mode-btn').forEach((b) => b.classList.toggle('vsr-active', b.getAttribute('data-mode') === mode));
-        root.querySelectorAll('.vsr-tab').forEach((b) => b.classList.toggle('vsr-active', parseInt(b.getAttribute('data-seg'), 10) === active));
-        root.querySelectorAll('.vsr-seg').forEach((b) => b.classList.toggle('vsr-active', parseInt(b.getAttribute('data-seg'), 10) === active));
-      }
+      if (t) gpToggleIncludeViewDisplay(t);
     });
   }
   // 注入并应用 include 结果框/独立窗体里 VIEW 页签的默认模式（默认页签方式，偏好可记忆）。
@@ -6172,6 +6177,7 @@
     gpApplyTableWidth: gpApplyTableWidth,
     gpCycleTableWidth: gpCycleTableWidth,
     gpApplyIncludeViewDisplay: gpApplyIncludeViewDisplay,
-    gpApplyIncludeViewDisplayHtml: gpApplyIncludeViewDisplayHtml
+    gpApplyIncludeViewDisplayHtml: gpApplyIncludeViewDisplayHtml,
+    gpToggleIncludeViewDisplay: gpToggleIncludeViewDisplay
   };
 })(typeof window !== 'undefined' ? window : globalThis);
