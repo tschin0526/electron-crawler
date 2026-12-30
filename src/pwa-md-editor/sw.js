@@ -1079,23 +1079,29 @@
 // v465（2026-12-29）：修复 {menu} 未保存项目编辑在正文重建时丢失（点「✎ 指令」触发 sticky-note-order
 //       → sticky-note-refresh）；/vsr.js 新增 captureDirtyMenus / restoreDirtyMenus，便利贴窗重建前后套用。
 //       资源查询戳刷为 lite-menu-dirty-20261229；APP_VERSION/manifest 1.10.276→1.10.277。
-const CACHE_NAME = 'md-editor-lite-v465';
+// v466（2026-12-30）：三下 Shift {menu} 表单「✎ 指令」改为打开完整参数子窗体（同属性调整），
+//       确认回填并恢复外层表单，取消/Esc 无损返回；资源查询戳刷为 lite-menu-subform-20261230；
+//       APP_VERSION/manifest 1.10.277→1.10.278。
+// v467（2026-12-30）：修 {menu} 表单「✎ 指令」首次点击失效——标签输入 blur 时重建列表吞掉 click；
+//       移除 blur 重建并对 ✎/✕ 加 mousedown preventDefault。资源查询戳 lite-menu-firstclick-20261230；
+//       APP_VERSION/manifest 1.10.278→1.10.279。
+const CACHE_NAME = 'md-editor-lite-v467';
 const ASSETS = [
   './',
   './index.html',
-  './style.css?v=lite-menu-dirty-20261229',
+  './style.css?v=lite-menu-firstclick-20261230',
   './lunar.js',
   './almanac-s2t.js',
   './app.js',
   './md-renderer.js?v=lite-table-perf-20261226',
   './md-table-grid.js',
-  './calendar-editor.js?v=lite-menu-dirty-20261229',
-  '/vsr.js?v=lite-menu-dirty-20261229',
+  './calendar-editor.js?v=lite-menu-firstclick-20261230',
+  '/vsr.js?v=lite-menu-firstclick-20261230',
   './marker-quick-insert-lite.js?v=lite-locate-quick-20261227',
   './sticky-settings.js',
   './sticky-notes.js',
-  '/marker-quick-insert-main.js?v=lite-menu-dirty-20261229',
-  '/gp-directive-schema.js?v=lite-menu-dirty-20261229',
+  '/marker-quick-insert-main.js?v=lite-menu-firstclick-20261230',
+  '/gp-directive-schema.js?v=lite-menu-firstclick-20261230',
   './manifest.json',
   './icon.svg',
   './icon-180.png',

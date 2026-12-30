@@ -774,6 +774,9 @@ function tlMkEnumItemsControl(f, nameChoices) {
 //   逐项「标签输入 ＋ 指令原文预览 ＋ ✎ 指令 ＋ ✕」、新增列「标签 ＋ 指令原文 ＋ ＋ 加入」，
 //   ⛔不用名称池当标签下拉。真值仍写隐藏 #nmf_raw（check/build 唯一真值，⛔不改取值链）。
 //   非标准旧写法（如 "花"）原样保留可改可删、不改写。
+// 🆕 2026-12-30：✎ 指令 改为打开完整参数子窗体（与「属性调整」同口径），⛔不再行内裸输原文。
+let tlMkSubReturn = null;                       // 子窗体取消/Esc 时返回外层 {menu} 表单的钩子
+let tlMkMenuAddDraft = { label: '', dir: '' };  // 新增行草稿，跨子窗体保留
 function tlMkMenuQuoteLabel(v) {
   const s = String(v == null ? '' : v);
   if (s.indexOf('"') >= 0 && s.indexOf("'") < 0) return "'" + s + "'";
@@ -824,10 +827,12 @@ function tlMkMenuItemsControl(f) {
   const addLabel = document.createElement('input');
   addLabel.type = 'text'; addLabel.className = 'nm-menu-add-label';
   addLabel.placeholder = '菜单项标签'; addLabel.spellcheck = false; addLabel.autocomplete = 'off';
+  addLabel.addEventListener('input', () => { tlMkMenuAddDraft.label = addLabel.value; });
   const addDir = document.createElement('input');
   addDir.type = 'text'; addDir.className = 'nm-menu-add-dir';
   addDir.placeholder = '指令原文（点 ▼ 选花指令框架，也可自行输入）';
   addDir.spellcheck = false; addDir.autocomplete = 'off';
+  addDir.addEventListener('input', () => { tlMkMenuAddDraft.dir = addDir.value; });
   const addBtn = document.createElement('button');
   addBtn.type = 'button'; addBtn.className = 'nm-menu-add-btn';
   addBtn.textContent = '\uFF0B 加入';
@@ -882,7 +887,9 @@ function tlMkMenuItemsControl(f) {
         }
         commitSilent(live);
       });
-      labelInput.addEventListener('blur', () => { renderList(); });
+      // ★ ⛔不要在 blur 时 renderList()：打开表单会自动 focus 第一项标签输入，
+      //   首次点「✎ 指令」的 mousedown 触发 blur→重建整颗列表→按钮在 mouseup 前脱离 DOM，
+      //   click 丢失（表现为「点一次没反应、第二次才有效」）。
       const code = document.createElement('code');
       code.className = 'nm-menu-item-dir';
       const oneLine = String(it.directive || '').replace(/\s+/g, ' ').trim();
@@ -891,41 +898,34 @@ function tlMkMenuItemsControl(f) {
       const editBtn = document.createElement('button');
       editBtn.type = 'button';
       editBtn.className = 'nm-menu-item-edit';
-      editBtn.title = '在行内编辑此指令原文';
+      editBtn.title = '在子窗体编辑此指令（完整参数表单）';
       editBtn.textContent = '\u270E 指令';
       const del = document.createElement('button');
       del.type = 'button';
       del.className = 'nm-menu-item-del';
       del.title = '删除此项目';
       del.textContent = '\u2715';
-      let editing = false;
+      // 与 gp-directive-schema.js 的 ▼ caret 同口径：mousedown preventDefault 防止输入框 blur 触发重建。
+      editBtn.addEventListener('mousedown', (ev) => ev.preventDefault());
       editBtn.addEventListener('click', (ev) => {
         ev.preventDefault(); ev.stopPropagation();
-        if (editing) { renderList(); return; }
-        editing = true;
-        code.hidden = true;
-        const dirInput = document.createElement('input');
-        dirInput.type = 'text';
-        dirInput.className = 'nm-menu-item-dir-input';
-        dirInput.placeholder = '指令原文（点 ▼ 选花指令框架）';
-        dirInput.spellcheck = false; dirInput.autocomplete = 'off';
-        dirInput.value = String(it.directive || '');
-        dirInput.addEventListener('input', () => {
+        const cur = readSpecs()[idx];
+        if (!cur) return;
+        // ★ 与「属性调整」✎ 指令 同口径：开完整参数子窗体，回填该项，不再行内裸输原文。
+        tlMkOpenMenuDirectiveEditor(String(cur.directive || ''), (newDir) => {
           const live = readSpecs();
-          if (!live[idx]) return;
+          if (!live[idx]) return '';
           if (live[idx].directive === null) {
             const clean = tlMkMenuStripQuote(labelInput.value);
             live[idx].label = clean;
             live[idx].quote = tlMkMenuQuoteLabel(clean);
           }
-          live[idx].directive = String(dirInput.value || '').replace(/\s*\n\s*/g, ' ').trim();
-          commitSilent(live);
+          live[idx].directive = String(newDir || '').replace(/\s*\n\s*/g, ' ').trim();
+          hidden.value = serialize(live);
+          return hidden.value;
         });
-        dirInput.addEventListener('blur', () => { renderList(); });
-        code.parentNode.insertBefore(window.GpDirectiveSchema ? window.GpDirectiveSchema.wrapDirectivePickInput(dirInput) : dirInput, code.nextSibling);
-        editBtn.textContent = '\u2713 完成';
-        dirInput.focus();
       });
+      del.addEventListener('mousedown', (ev) => ev.preventDefault());
       del.addEventListener('click', (ev) => {
         ev.preventDefault(); ev.stopPropagation();
         const next = readSpecs();
@@ -948,6 +948,7 @@ function tlMkMenuItemsControl(f) {
     next.push({ label: clean, quote: tlMkMenuQuoteLabel(clean), directive: dir });
     writeSpecs(next);
     addLabel.value = ''; addDir.value = '';
+    tlMkMenuAddDraft.label = ''; tlMkMenuAddDraft.dir = '';
     addLabel.focus();
   };
   addBtn.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); doAdd(); });
@@ -1450,6 +1451,16 @@ function tlMkInputDateTime(ts) {
     'T' + tlMkPad2(d.getHours()) + ':' + tlMkPad2(d.getMinutes());
 }
 function tlMkClose(refocus) {
+  // 🆕 2026-12-30：{menu} 内层指令子窗体按取消/Esc → 回到外层 {menu} 表单（⛔不整个关闭）。
+  //   确认插入走 tlMkDoneCb 分支的 tlMkClose(false)：清钩子后由回调恢复外层表单。
+  if (tlMkSubReturn && refocus !== false) {
+    const back = tlMkSubReturn;
+    tlMkSubReturn = null;
+    tlMkSetOpen(true);
+    back();
+    return;
+  }
+  tlMkSubReturn = null;
   tlMkSetOpen(false);
   tlMkDef = null;
   tlMkDoneCb = null;
@@ -2138,6 +2149,7 @@ async function tlMkOpenDetected(hit) {
 async function tlMkOpenList() {
   const ov = tlMkOv();
   if (!ov) return;
+  tlMkSubReturn = null;   // 三下 Shift 全新开启：清掉可能残留的子窗体返回钩子
   tlMkReplaceTarget = null;
   // 🆕 选区辨认：选中现成花刮号指令时，直接开对应表单并预填，不再要求先从清单挑一项。
   const inp = tlMkInput();
@@ -2323,4 +2335,40 @@ window.tlMkEditDirective = function (raw, onDone) {
   tlMkShowForm(hit.def, hit.preset, null, onDone);
   return true;
 };
+// 🆕 2026-12-30：{menu} 快捷插字表单点「✎ 指令」——借本引擎完整参数表单编辑单条内层指令。
+//   确认后回填该项并恢复外层 {menu} 表单；取消/Esc 无损返回；不可识别原文则给标示清单重选。
+function tlMkOpenMenuDirectiveEditor(orig, onDone) {
+  const menuDef = tlMkDef;
+  if (!menuDef || menuDef.id !== 'menu' || typeof onDone !== 'function') return false;
+  const snap = tlMkReadValues(menuDef).values;   // 外层全部栏位快照（含 bool / emoji / caption）
+  const outerDone = tlMkDoneCb;
+  const outerTarget = tlMkReplaceTarget;
+  const outerHead = tlMkHeadWord;
+  const restoreMenu = () => {
+    tlMkSubReturn = null;
+    tlMkSetOpen(true);
+    tlMkReplaceTarget = outerTarget;
+    tlMkHeadWord = outerHead;
+    Promise.resolve(tlMkShowForm(menuDef, snap, null, outerDone)).then(() => {
+      const form = document.getElementById('tlMkForm');
+      const lbl = form && form.querySelector('.nm-menu-add-label');
+      const dir = form && form.querySelector('.nm-menu-add-dir');
+      if (lbl) lbl.value = tlMkMenuAddDraft.label;
+      if (dir) dir.value = tlMkMenuAddDraft.dir;
+    });
+  };
+  const cb = (newDir) => {
+    const raw = onDone(newDir);   // 回写外层隐藏 #nmf_raw（闭包仍持有该节点）
+    if (typeof raw === 'string') snap.raw = raw;
+    restoreMenu();
+  };
+  tlMkSubReturn = restoreMenu;
+  tlMkDoneCb = cb;
+  if (window.tlMkEditDirective(String(orig || ''), cb)) return true;
+  tlMkShowList();
+  tlMkSetOpen(true);
+  tlMkFocusFirstItem();
+  return true;
+}
+window.tlMkOpenMenuDirectiveEditor = tlMkOpenMenuDirectiveEditor;
 

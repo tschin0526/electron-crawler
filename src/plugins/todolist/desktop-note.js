@@ -11482,6 +11482,9 @@ function noteMarkerEnumItemsControl(f, nameChoices) {
 //   逐项「标签输入 ＋ 指令原文预览 ＋ ✎ 指令 ＋ ✕」、新增列「标签 ＋ 指令原文 ＋ ＋ 加入」，
 //   ⛔不用名称池当标签下拉。真值仍写隐藏 #nmf_raw（check/build 唯一真值，⛔不改取值链）。
 //   非标准旧写法（如 "花"）原样保留可改可删、不改写。
+// 🆕 2026-12-30：✎ 指令 改为打开完整参数子窗体（与「属性调整」同口径），⛔不再行内裸输原文。
+let noteMarkerSubReturn = null;                       // 子窗体取消/Esc 时返回外层 {menu} 表单的钩子
+let noteMarkerMenuAddDraft = { label: '', dir: '' };  // 新增行草稿，跨子窗体保留
 function noteMarkerMenuQuoteLabel(v) {
   const s = String(v == null ? '' : v);
   if (s.indexOf('"') >= 0 && s.indexOf("'") < 0) return "'" + s + "'";
@@ -11532,10 +11535,12 @@ function noteMarkerMenuItemsControl(f) {
   const addLabel = document.createElement('input');
   addLabel.type = 'text'; addLabel.className = 'nm-menu-add-label';
   addLabel.placeholder = '菜单项标签'; addLabel.spellcheck = false; addLabel.autocomplete = 'off';
+  addLabel.addEventListener('input', () => { noteMarkerMenuAddDraft.label = addLabel.value; });
   const addDir = document.createElement('input');
   addDir.type = 'text'; addDir.className = 'nm-menu-add-dir';
   addDir.placeholder = '指令原文（点 ▼ 选花指令框架，也可自行输入）';
   addDir.spellcheck = false; addDir.autocomplete = 'off';
+  addDir.addEventListener('input', () => { noteMarkerMenuAddDraft.dir = addDir.value; });
   const addBtn = document.createElement('button');
   addBtn.type = 'button'; addBtn.className = 'nm-menu-add-btn';
   addBtn.textContent = '\uFF0B 加入';
@@ -11590,7 +11595,9 @@ function noteMarkerMenuItemsControl(f) {
         }
         commitSilent(live);
       });
-      labelInput.addEventListener('blur', () => { renderList(); });
+      // ★ ⛔不要在 blur 时 renderList()：打开表单会自动 focus 第一项标签输入，
+      //   首次点「✎ 指令」的 mousedown 触发 blur→重建整颗列表→按钮在 mouseup 前脱离 DOM，
+      //   click 丢失（表现为「点一次没反应、第二次才有效」）。
       const code = document.createElement('code');
       code.className = 'nm-menu-item-dir';
       const oneLine = String(it.directive || '').replace(/\s+/g, ' ').trim();
@@ -11599,41 +11606,34 @@ function noteMarkerMenuItemsControl(f) {
       const editBtn = document.createElement('button');
       editBtn.type = 'button';
       editBtn.className = 'nm-menu-item-edit';
-      editBtn.title = '在行内编辑此指令原文';
+      editBtn.title = '在子窗体编辑此指令（完整参数表单）';
       editBtn.textContent = '\u270E 指令';
       const del = document.createElement('button');
       del.type = 'button';
       del.className = 'nm-menu-item-del';
       del.title = '删除此项目';
       del.textContent = '\u2715';
-      let editing = false;
+      // 与 gp-directive-schema.js 的 ▼ caret 同口径：mousedown preventDefault 防止输入框 blur 触发重建。
+      editBtn.addEventListener('mousedown', (ev) => ev.preventDefault());
       editBtn.addEventListener('click', (ev) => {
         ev.preventDefault(); ev.stopPropagation();
-        if (editing) { renderList(); return; }
-        editing = true;
-        code.hidden = true;
-        const dirInput = document.createElement('input');
-        dirInput.type = 'text';
-        dirInput.className = 'nm-menu-item-dir-input';
-        dirInput.placeholder = '指令原文（点 ▼ 选花指令框架）';
-        dirInput.spellcheck = false; dirInput.autocomplete = 'off';
-        dirInput.value = String(it.directive || '');
-        dirInput.addEventListener('input', () => {
+        const cur = readSpecs()[idx];
+        if (!cur) return;
+        // ★ 与「属性调整」✎ 指令 同口径：开完整参数子窗体，回填该项，不再行内裸输原文。
+        noteMarkerOpenMenuDirectiveEditor(String(cur.directive || ''), (newDir) => {
           const live = readSpecs();
-          if (!live[idx]) return;
+          if (!live[idx]) return '';
           if (live[idx].directive === null) {
             const clean = noteMarkerMenuStripQuote(labelInput.value);
             live[idx].label = clean;
             live[idx].quote = noteMarkerMenuQuoteLabel(clean);
           }
-          live[idx].directive = String(dirInput.value || '').replace(/\s*\n\s*/g, ' ').trim();
-          commitSilent(live);
+          live[idx].directive = String(newDir || '').replace(/\s*\n\s*/g, ' ').trim();
+          hidden.value = serialize(live);
+          return hidden.value;
         });
-        dirInput.addEventListener('blur', () => { renderList(); });
-        code.parentNode.insertBefore(window.GpDirectiveSchema ? window.GpDirectiveSchema.wrapDirectivePickInput(dirInput) : dirInput, code.nextSibling);
-        editBtn.textContent = '\u2713 完成';
-        dirInput.focus();
       });
+      del.addEventListener('mousedown', (ev) => ev.preventDefault());
       del.addEventListener('click', (ev) => {
         ev.preventDefault(); ev.stopPropagation();
         const next = readSpecs();
@@ -11656,6 +11656,7 @@ function noteMarkerMenuItemsControl(f) {
     next.push({ label: clean, quote: noteMarkerMenuQuoteLabel(clean), directive: dir });
     writeSpecs(next);
     addLabel.value = ''; addDir.value = '';
+    noteMarkerMenuAddDraft.label = ''; noteMarkerMenuAddDraft.dir = '';
     addLabel.focus();
   };
   addBtn.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); doAdd(); });
@@ -12153,6 +12154,17 @@ function noteMarkerInputDateTime(ts) {
     'T' + noteMarkerPad2(d.getHours()) + ':' + noteMarkerPad2(d.getMinutes());
 }
 function noteMarkerClose(refocus) {
+  // 🆕 2026-12-30：{menu} 内层指令子窗体按取消/Esc → 回到外层 {menu} 表单（⛔不整个关闭）。
+  //   确认插入走 noteMarkerDoneCb 分支的 noteMarkerClose(false)：清钩子后由回调恢复外层表单。
+  if (noteMarkerSubReturn && refocus !== false) {
+    const back = noteMarkerSubReturn;
+    noteMarkerSubReturn = null;
+    const ov = noteMarkerOv();
+    if (ov) ov.classList.add('show');
+    back();
+    return;
+  }
+  noteMarkerSubReturn = null;
   const ov = noteMarkerOv();
   if (ov) ov.classList.remove('show');
   noteMarkerDef = null;
@@ -12934,6 +12946,7 @@ async function noteMarkerOpenDetected(hit) {
 async function noteMarkerOpenList() {
   const ov = noteMarkerOv();
   if (!ov) return;
+  noteMarkerSubReturn = null;   // 三下 Shift 全新开启：清掉可能残留的子窗体返回钩子
   // 表格网格模式下那颗 textarea 是隐藏的，游标不在可见内容上 → 先切回原文再插，避免写进看不见的地方
   if (!noteMarkerHostEl && noteTableGrid && noteTableGrid.isGridVisible()) {
     showStickyRefreshFeedback('表格网格编辑中无法定位游标：请先按「改 Markdown 原文」切回文字编辑，再连按三下 Shift', true);
@@ -13170,5 +13183,43 @@ function noteMarkerOnKeydown(e) {
     return true;
   };
 })();
+// 🆕 2026-12-30：{menu} 快捷插字表单点「✎ 指令」——借本引擎完整参数表单编辑单条内层指令。
+//   确认后回填该项并恢复外层 {menu} 表单；取消/Esc 无损返回；不可识别原文则给标示清单重选。
+function noteMarkerOpenMenuDirectiveEditor(orig, onDone) {
+  const menuDef = noteMarkerDef;
+  if (!menuDef || menuDef.id !== 'menu' || typeof onDone !== 'function') return false;
+  const snap = noteMarkerReadValues(menuDef).values;   // 外层全部栏位快照（含 bool / emoji / caption）
+  const outerDone = noteMarkerDoneCb;
+  const outerTarget = noteMarkerReplaceTarget;
+  const outerHead = noteMarkerHeadWord;
+  const restoreMenu = () => {
+    noteMarkerSubReturn = null;
+    const ov = noteMarkerOv();
+    if (ov) ov.classList.add('show');
+    noteMarkerReplaceTarget = outerTarget;
+    noteMarkerHeadWord = outerHead;
+    Promise.resolve(noteMarkerShowForm(menuDef, snap, null, outerDone)).then(() => {
+      const form = document.getElementById('noteMarkerForm');
+      const lbl = form && form.querySelector('.nm-menu-add-label');
+      const dir = form && form.querySelector('.nm-menu-add-dir');
+      if (lbl) lbl.value = noteMarkerMenuAddDraft.label;
+      if (dir) dir.value = noteMarkerMenuAddDraft.dir;
+    });
+  };
+  const cb = (newDir) => {
+    const raw = onDone(newDir);   // 回写外层隐藏 #nmf_raw（闭包仍持有该节点）
+    if (typeof raw === 'string') snap.raw = raw;
+    restoreMenu();
+  };
+  noteMarkerSubReturn = restoreMenu;
+  noteMarkerDoneCb = cb;
+  if (window.noteMarkerEditDirective(String(orig || ''), cb)) return true;
+  noteMarkerShowList();
+  const ov = noteMarkerOv();
+  if (ov) ov.classList.add('show');
+  noteMarkerFocusFirstItem();
+  return true;
+}
+window.noteMarkerOpenMenuDirectiveEditor = noteMarkerOpenMenuDirectiveEditor;
 
 init();
