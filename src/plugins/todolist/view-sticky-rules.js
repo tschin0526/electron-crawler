@@ -28,6 +28,187 @@
 (function (global) {
   'use strict';
 
+  // ★ 2026-12-30：VIEW 多段落「顺序平铺／页签方式」CSS 单一来源——
+  //   desktop-note.html / index.html / card-markdown-window.html 均加载本文件，
+  //   由下方 gpInstallViewDisplayDelegation 注入一次，供 VIEW 贴、include 结果框与独立窗体共用。
+  const VSR_DISPLAY_CSS = `
+    /* VIEW 段落标题 tooltip：多段落时 hover 「段落 N」标题即见该段条件；与便利贴标题合并 tooltip 并存 */
+    .vsr-seg-hd { position: relative; }
+    .vsr-seg-hd[data-tip]:not([data-tip=""]):hover::after {
+      content: attr(data-tip);
+      position: absolute; left: 0; top: 100%; z-index: 40; margin-top: 5px;
+      width: max-content; max-width: 340px; padding: 6px 9px;
+      border: 1px solid rgba(212,175,55,.6); border-radius: 8px;
+      background: var(--menu-bg, rgba(40,42,54,.98)); color: var(--note-fg, #f2f4f8);
+      font: 400 12px/1.45 var(--ui-font, system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif);
+      white-space: pre-line; word-break: break-word;
+      box-shadow: 0 10px 24px rgba(0,0,0,.35); pointer-events: none; -webkit-app-region: no-drag;
+    }
+    /* VIEW 胶囊页签 tooltip：页签方式时 .vsr-seg-hd 被隐藏（.vsr-mode-tabs .vsr-seg-hd{display:none}），
+       故把同一条「该段条件摘要」tooltip 挂到胶囊 .vsr-tab 上——hover 胶囊即见该段条件。
+       与平铺段标题 tooltip 同源（均来自 buildRef 写入的 data-tip）。
+       胶囊被 JS 搬到表头 .vsr-tabs-head 时元素仍是 .vsr-tab，同一规则覆盖正文与表头两处。 */
+    .vsr-tab[data-tip]:not([data-tip=""]):hover::after {
+      content: attr(data-tip);
+      position: absolute; left: 0; top: 100%; z-index: 40; margin-top: 5px;
+      width: max-content; max-width: 340px; padding: 6px 9px;
+      border: 1px solid rgba(212,175,55,.6); border-radius: 8px;
+      background: var(--menu-bg, rgba(40,42,54,.98)); color: var(--note-fg, #f2f4f8);
+      font: 400 12px/1.45 var(--ui-font, system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif);
+      white-space: pre-line; word-break: break-word;
+      box-shadow: 0 10px 24px rgba(0,0,0,.35); pointer-events: none; -webkit-app-region: no-drag;
+    }
+    /* 🆕 VIEW 多段落：顺序平铺／页签方式 随时切换（控件在便利贴正文内，偏好记忆在 localStorage） */
+    .vsr-display { margin: 0; }
+    .vsr-display-toggle {
+      display: flex; gap: 4px; margin: .2em 0 .6em; -webkit-app-region: no-drag; user-select: none;
+    }
+    .vsr-mode-btn {
+      flex: 0 0 auto; cursor: pointer; padding: 2px 10px; border-radius: 999px;
+      border: 1px solid color-mix(in srgb, var(--note-fg) 28%, transparent);
+      background: transparent; color: var(--note-fg, #5b6170);
+      font: 600 11px/1.4 var(--ui-font, system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif);
+      opacity: .8;
+    }
+    .vsr-mode-btn:hover { opacity: 1; }
+    .vsr-mode-btn.vsr-active {
+      background: color-mix(in srgb, #D4AF37 30%, transparent);
+      border-color: #D4AF37; color: var(--note-fg, #1f2430); opacity: 1;
+    }
+    .vsr-tabs { display: none; flex-wrap: wrap; gap: 4px; margin: 0 0 .6em; }
+    .vsr-tab {
+      position: relative;
+      cursor: pointer; padding: 2px 10px; border-radius: 999px;
+      border: 1px solid color-mix(in srgb, var(--note-fg) 24%, transparent);
+      background: transparent; color: var(--note-fg, #5b6170);
+      font: 600 11px/1.4 var(--ui-font, system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif);
+      max-width: 100%; min-width: 0;
+    }
+    /* 标签文字单独成层做省略号截断：.vsr-tab 本身必须 overflow:visible，否则条件 tooltip(::after, top:100%) 会被按钮 overflow:hidden 裁掉 */
+    .vsr-tab-label { display: block; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .vsr-tab:hover { border-color: #D4AF37; }
+    .vsr-tab.vsr-active {
+      background: color-mix(in srgb, #D4AF37 30%, transparent);
+      border-color: #D4AF37; color: var(--note-fg, #1f2430);
+    }
+    /* 顺序平铺（默认）：页签栏隐藏，所有段落堆叠显示（含各自 .vsr-seg-hd 标题） */
+    .vsr-display.vsr-mode-flat .vsr-tabs { display: none; }
+    .vsr-display.vsr-mode-flat .vsr-seg { display: block; }
+    .vsr-display.vsr-mode-flat .vsr-seg-hd { display: block; }
+    /* 页签方式：显示页签栏、隐藏段落内标题、仅显示 active 段落 */
+    .vsr-display.vsr-mode-tabs .vsr-tabs { display: flex; }
+    .vsr-display.vsr-mode-tabs .vsr-seg { display: none; }
+    .vsr-display.vsr-mode-tabs .vsr-seg.vsr-active { display: block; }
+    .vsr-display.vsr-mode-tabs .vsr-seg-hd { display: none; }
+  `;
+  function gpEnsureViewDisplayStyle() {
+    if (typeof document === 'undefined' || !document.head) return;
+    if (document.getElementById('vsr-display-style')) return;
+    const st = document.createElement('style');
+    st.id = 'vsr-display-style';
+    st.textContent = VSR_DISPLAY_CSS;
+    document.head.appendChild(st);
+  }
+  // ★ 2026-12-30：页签切换委托（主窗 include 结果框 / 独立窗体 / 未自带处理的宿主）。
+  //   desktop-note.js 有自己的 VIEW 贴模式记忆与表头搬迁，置 window.gpViewDisplayOwnHandler=true 跳过，避免双写。
+  function gpInstallViewDisplayDelegation() {
+    gpEnsureViewDisplayStyle();
+    if (typeof document === 'undefined' || !document.addEventListener || global.__gpViewDisplayDelegated) return;
+    global.__gpViewDisplayDelegated = true;
+    document.addEventListener('click', (e) => {
+      if (global.gpViewDisplayOwnHandler) return;
+      const t = e.target && e.target.closest && e.target.closest('.vsr-mode-btn, .vsr-tab');
+      if (!t) return;
+      const disp = t.closest('.vsr-display');
+      if (!disp) return;
+      // 全端 include 结果框／懒渲染预览／独立窗体共用单一偏好（像素一致，⛔各框分叉）
+      const scope = 'inc';
+      const store = (typeof localStorage !== 'undefined') ? localStorage : null;
+      const segCount = Math.max(0, parseInt(disp.getAttribute('data-segs') || '0', 10) || 0);
+      let mode = disp.classList.contains('vsr-mode-tabs') ? 'tabs' : 'flat';
+      let active = 0;
+      const cur = disp.querySelector('.vsr-seg.vsr-active');
+      if (cur) active = parseInt(cur.getAttribute('data-seg'), 10) || 0;
+      if (t.classList.contains('vsr-mode-btn')) {
+        mode = t.getAttribute('data-mode') === 'tabs' ? 'tabs' : 'flat';
+        if (store) store.setItem('vsr-inc-mode:' + scope, mode);
+      } else if (t.classList.contains('vsr-tab')) {
+        const s = parseInt(t.getAttribute('data-seg'), 10);
+        if (!isFinite(s) || s < 0 || s >= segCount) return;
+        active = s;
+        if (store) store.setItem('vsr-inc-active:' + scope, String(s));
+      }
+      disp.classList.toggle('vsr-mode-tabs', mode === 'tabs');
+      disp.classList.toggle('vsr-mode-flat', mode !== 'tabs');
+      const root = t.closest('.gp-include-box') || document;
+      if (root.querySelectorAll) {
+        root.querySelectorAll('.vsr-mode-btn').forEach((b) => b.classList.toggle('vsr-active', b.getAttribute('data-mode') === mode));
+        root.querySelectorAll('.vsr-tab').forEach((b) => b.classList.toggle('vsr-active', parseInt(b.getAttribute('data-seg'), 10) === active));
+        root.querySelectorAll('.vsr-seg').forEach((b) => b.classList.toggle('vsr-active', parseInt(b.getAttribute('data-seg'), 10) === active));
+      }
+    });
+  }
+  // 注入并应用 include 结果框/独立窗体里 VIEW 页签的默认模式（默认页签方式，偏好可记忆）。
+  function gpApplyIncludeViewDisplay(root) {
+    gpEnsureViewDisplayStyle();
+    if (typeof document === 'undefined') return;
+    const scopeRoot = root && root.querySelectorAll ? root : document;
+    const store = (typeof localStorage !== 'undefined') ? localStorage : null;
+    if (scopeRoot.querySelectorAll) {
+      scopeRoot.querySelectorAll('.vsr-display').forEach((disp) => {
+        if (disp.__vsrIncApplied) return;
+        disp.__vsrIncApplied = true;
+        const scope = 'inc';
+        let mode = 'tabs', active = 0;
+        if (store) {
+          const m = store.getItem('vsr-inc-mode:' + scope);
+          if (m === 'flat' || m === 'tabs') mode = m;
+          const a = parseInt(store.getItem('vsr-inc-active:' + scope), 10);
+          if (isFinite(a) && a >= 0 && a < (parseInt(disp.getAttribute('data-segs'), 10) || 0)) active = a;
+        }
+        disp.classList.toggle('vsr-mode-tabs', mode === 'tabs');
+        disp.classList.toggle('vsr-mode-flat', mode !== 'tabs');
+        if (disp.querySelectorAll) {
+          disp.querySelectorAll('.vsr-mode-btn').forEach((b) => b.classList.toggle('vsr-active', b.getAttribute('data-mode') === mode));
+          disp.querySelectorAll('.vsr-tab').forEach((b) => b.classList.toggle('vsr-active', parseInt(b.getAttribute('data-seg'), 10) === active));
+          disp.querySelectorAll('.vsr-seg').forEach((b) => b.classList.toggle('vsr-active', parseInt(b.getAttribute('data-seg'), 10) === active));
+        }
+      });
+    }
+  }
+  // HTML 字符串口径：在主窗 include 正文展开阶段就先套好页签默认，避免 observer 异步触发前闪一帧平铺。
+  function gpApplyIncludeViewDisplayHtml(html) {
+    const s = String(html == null ? '' : html);
+    if (!s || s.indexOf('vsr-display') < 0 || typeof document === 'undefined' || !document.createElement) return s;
+    const wrap = document.createElement('div');
+    wrap.innerHTML = s;
+    gpApplyIncludeViewDisplay(wrap);
+    return wrap.innerHTML;
+  }
+  gpInstallViewDisplayDelegation();
+  // 主窗/独立窗体：正文由各端异步重建，挂轻量 MutationObserver 只认新增的 .vsr-display，
+  //   ⛔不在 desktop-note.html 上抢它的 VIEW 贴模式记忆（gpViewDisplayOwnHandler）。
+  //   card-markdown-window.html 在 <head> 加载本文件（此时 document.body 为 null），故挂 documentElement。
+  if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined' && document.documentElement && !global.gpViewDisplayOwnHandler) {
+    const obs = new MutationObserver((muts) => {
+      let hit = false;
+      for (let i = 0; i < muts.length; i++) {
+        const list = muts[i].addedNodes || [];
+        for (let j = 0; j < list.length; j++) {
+          const n = list[j];
+          if (!n || n.nodeType !== 1) continue;
+          if ((n.classList && n.classList.contains('vsr-display')) || (n.querySelector && n.querySelector('.vsr-display'))) { hit = true; break; }
+        }
+        if (hit) break;
+      }
+      if (hit) gpApplyIncludeViewDisplay(document);
+    });
+    obs.observe(document.documentElement, { childList: true, subtree: true });
+    if (document.readyState === 'loading' && document.addEventListener) {
+      document.addEventListener('DOMContentLoaded', () => gpApplyIncludeViewDisplay(document));
+    }
+  }
+
   // ===== 🆕 2026-12-11：emoji 短代码（GFM :name:）↔ 字符，四端单一来源 =====
   //   数据源沿用宿主已加载的 vendor/gemoji-data.js（约 1900 条，含 herb → 🌿）。
   //   花刮号指令原文只写短代码（emoji=:herb:），渲染层才转字符，避免 emoji 混进纯文本。
@@ -1222,7 +1403,11 @@
         // SCHEDULE/STICKY= 不查围栏索引：按标题＋可选 DATE 查日程事件，正文取 ev.notes（与日程菜单同口径）。
         if (p.kind === 'schedule') {
           const ev = gpFindScheduleEventForInclude(nm, p.date, D);
-          const raw = ev ? (String(ev.notes || '') || ('日程「' + nm + '」· ' + (p.date || ev.date || (ev.isView ? 'VIEW' : '')) + '（没有备注内容）')) : '';
+          // ★ 2026-12-30：VIEW 投影贴直接透传已渲染的 .vsr-display 页签 HTML。
+          const S = (typeof window !== 'undefined' && window.GpDirectiveSchema) || {};
+          const raw = !ev ? '' : (ev.isView && ev.html && S.stashViewHtml
+            ? S.stashViewHtml(ev.html)
+            : (String(ev.notes || '') || ('日程「' + nm + '」· ' + (p.date || ev.date || (ev.isView ? 'VIEW' : '')) + '（没有备注内容）')));
           return render ? render(raw, nm, p.showLabel, m, p.showDirective, p.kind, p.folded, !ev, p.date, p.headWord) : m;
         }
         const key = p.lookupKey;
@@ -1873,8 +2058,11 @@
       const ev = gpFindScheduleEventForInclude(name, date, D);
       const body = box.querySelector('.gp-include-body');
       if (body) {
+        const S = (typeof window !== 'undefined' && window.GpDirectiveSchema) || {};
         body.innerHTML = ev
-          ? gpIncludeTextBodyHtml(String(ev.notes || '') || ('日程「' + name + '」· ' + (date || ev.date || (ev.isView ? 'VIEW' : '')) + '（没有备注内容）'), D)
+          ? (ev.isView && ev.html && S.stashViewHtml
+            ? gpIncludeTextBodyHtml(S.stashViewHtml(ev.html), D)
+            : gpIncludeTextBodyHtml(String(ev.notes || '') || ('日程「' + name + '」· ' + (date || ev.date || (ev.isView ? 'VIEW' : '')) + '（没有备注内容）'), D))
           : gpGpIncludeMissingHtml(name, 'schedule', D || { esc: (s) => String(s == null ? '' : s) }, date);
       }
       const label = box.querySelector('.gp-include-label-text');
@@ -2069,6 +2257,7 @@
     const key = gpLazyKeyOf(ref);
     if (key && gpLazyCache.has(key)) {
       out.innerHTML = gpLazyCache.get(key);
+      gpApplyIncludeViewDisplay(out);
       gpLazyPictureFill(out);
       return Promise.resolve();
     }
@@ -2076,6 +2265,7 @@
     return gpLazyResolve(ref).then((html) => {
       if (seq !== out.__gpLazySeq) return;
       out.innerHTML = html || (emptyText || '选择上方菜单项目以显示内容');
+      gpApplyIncludeViewDisplay(out);
       gpLazyPictureFill(out);
     });
   }
@@ -2647,6 +2837,10 @@
     return gpRestoreMacroDefLines(gpRestoreSourceDirectivesInBody(html, prot.payloads), macroDefProtect.payloads, D);
   }
   function gpIncludeTextBodyHtml(raw, D) {
+    // ★ 2026-12-30：VIEW 页签 HTML 已渲染完毕，直接透传。
+    const S = (typeof window !== 'undefined' && window.GpDirectiveSchema) || {};
+    const _vh = (typeof S.takeViewHtml === 'function') ? S.takeViewHtml(raw) : '';
+    if (_vh) return (typeof S.viewDisplayHtml === 'function') ? S.viewDisplayHtml(_vh) : _vh;
     const prepared = gpIncludeBodyProtectSetext(gpIncludeBodyCheckboxLines(raw, D));
     // ★ 2026-12-24：1～4 层交回完整展开链；仅进入前 _d>=3（即第 5 层内容）先保护源码指令只作文本。
     if (_gpIncludeBodyDepth < 5) {
@@ -5855,9 +6049,12 @@
   function openContentWindow(opts) {
     const o = opts || {};
     const theme = contentWindowTheme(o.sourceEl, o.bodyEl);
+    // ★ 2026-12-30：独立窗体里的 VIEW .vsr-display 先套用与 include 结果框同一口径的
+    //   默认「页签方式」与 active 段落，避免首帧先平铺再闪烁切换（仍复用 gpApplyIncludeViewDisplay）。
+    const inner = gpApplyIncludeViewDisplayHtml(o.html || o.emptyText || '<p>暂无可显示内容</p>');
     const html = '<style>:root{--note-bg:' + theme.noteBg + ';--note-fg:' + theme.noteFg + '}</style>' +
       '<div class="body" id="body" style="font-size:' + theme.noteFs + ';font-weight:' + theme.noteFw + '">' +
-      (o.html || o.emptyText || '<p>暂无可显示内容</p>') + '</div>';
+      inner + '</div>';
     return invokeOpenCardWindow({
       id: o.id || ('content:' + Date.now()),
       title: o.title || '内容',
@@ -5973,6 +6170,8 @@
     gpSyncScreenWidth: gpSyncScreenWidth,
     gpTableWidthLabel: gpTableWidthLabel,
     gpApplyTableWidth: gpApplyTableWidth,
-    gpCycleTableWidth: gpCycleTableWidth
+    gpCycleTableWidth: gpCycleTableWidth,
+    gpApplyIncludeViewDisplay: gpApplyIncludeViewDisplay,
+    gpApplyIncludeViewDisplayHtml: gpApplyIncludeViewDisplayHtml
   };
 })(typeof window !== 'undefined' ? window : globalThis);

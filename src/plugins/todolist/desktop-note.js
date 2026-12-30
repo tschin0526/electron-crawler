@@ -4,6 +4,9 @@
 
 // 加载标记：用来确认便利贴窗已重载到「项次对齐 v305」脚本（旧窗可能仍显示 24）。
 window.__noteEditorBuild = 'dotseq-v305-20261201';
+// ★ 2026-12-30：本窗自带 VIEW 贴模式记忆（applyNoteViewDisplay / onBodyViewDisplayClick），
+//   view-sticky-rules.js 的 include 页签委托与 observer 须跳过（HTML 中已前置声明，此处双保险）。
+window.gpViewDisplayOwnHandler = true;
 console.log('[便利贴] 已加载 — BUILD dotseq-v305-20261201（项次与只读端同批 block 计数）');
 
 const fs = require('fs');

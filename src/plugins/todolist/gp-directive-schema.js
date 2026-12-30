@@ -391,6 +391,36 @@
       ? '{locate STICKY=' + q(row.title) + ' LINE=1}'
       : '{locate STICKY=' + q(row.title) + ' DATE=' + q(row.date) + ' LINE=1}';
   }
+  // ★ 2026-12-30：VIEW 投影贴已由 view-sticky-rules.js 渲染成 .vsr-display 页签 HTML。
+  //   {include SCHEDULE/STICKY="VIEW标题"} 以占位 token 透传该 HTML，⛔不再经 markdown 二次解析
+  //   （否则 .vsr-display / .vsr-tab 结构与 data-seg 属性会被 marked 破坏，页签失效）。
+  const viewHtmlStash = new Map();
+  let viewHtmlSeq = 0;
+  function stripViewPayload(html) {
+    return String(html == null ? '' : html)
+      .replace(/<span\b[^>]*\bhidden\b[^>]*\bdata-gp-(?:include-bodies|whereuse-hits|whereuse-payload)\b[^>]*>[\s\S]*?<\/span>/gi, '');
+  }
+  function stashViewHtml(html) {
+    const tok = '%%GPVIEWHTML_' + (++viewHtmlSeq) + '_ZZ%%';
+    viewHtmlStash.set(tok, stripViewPayload(html));
+    while (viewHtmlStash.size > 600) viewHtmlStash.delete(viewHtmlStash.keys().next().value);
+    return tok;
+  }
+  function takeViewHtml(raw) {
+    if (typeof raw !== 'string') return '';
+    const m = raw.trim().match(/^%%GPVIEWHTML_(\d+)_ZZ%%$/);
+    if (!m) return '';
+    const tok = m[0];
+    const html = viewHtmlStash.get(tok) || '';
+    viewHtmlStash.delete(tok);
+    return html;
+  }
+  // 统一入口：把 VIEW 已渲染的 .vsr-display HTML 套上 include 页签默认（单一来源在 view-sticky-rules.js）。
+  function viewDisplayHtml(html) {
+    const V = (typeof window !== 'undefined' && window.ViewStickyRules) || null;
+    return (V && typeof V.gpApplyIncludeViewDisplayHtml === 'function')
+      ? V.gpApplyIncludeViewDisplayHtml(html) : String(html == null ? '' : html);
+  }
   // 判断名称是否为当前会话中的 VIEW 投影贴（供 {enum}/{locate} 表单放宽空日期校验）。
   function isViewScheduleName(name) {
     const t = gpCleanScheduleTitle(name).toLowerCase();
@@ -422,7 +452,11 @@
     scheduleRowAttrs: scheduleRowAttrs,
     scheduleRowDirective: scheduleRowDirective,
     findScheduleRow: findScheduleRow,
-    isViewScheduleName: isViewScheduleName
+    isViewScheduleName: isViewScheduleName,
+    stripViewPayload: stripViewPayload,
+    stashViewHtml: stashViewHtml,
+    takeViewHtml: takeViewHtml,
+    viewDisplayHtml: viewDisplayHtml
   };
   installFilterPickDelegation();
   installDirectivePickDelegation();

@@ -1587,7 +1587,10 @@ function calExpandGpIncludes(text, index, renderInsert) {
         // SCHEDULE/STICKY= 不查围栏索引：按标题＋可选 DATE 查日程事件，正文取 ev.notes（与日程菜单同口径）。
         if (p.kind === 'schedule') {
           const ev = calFindScheduleEventForInclude(nm, p.date);
-          const raw = ev ? (String(ev.notes || '') || ('日程「' + nm + '」· ' + (p.date || ev.date || (ev.isView ? 'VIEW' : '')) + '（没有备注内容）')) : '';
+          const S = window.GpDirectiveSchema || {};
+          const raw = !ev ? '' : (ev.isView && ev.html && S.stashViewHtml
+            ? S.stashViewHtml(ev.html)
+            : (String(ev.notes || '') || ('日程「' + nm + '」· ' + (p.date || ev.date || (ev.isView ? 'VIEW' : '')) + '（没有备注内容）')));
           return render(raw, nm, p.showLabel, m, p.showDirective, p.folded, !ev, p.kind, p.date, p.headWord);
         }
         const key = p.lookupKey;
@@ -3046,6 +3049,9 @@ function calGpRenderLayerText(text) {
   return calRestoreMacroDefLines(calRestoreSourceDirectivesInBody(html, prot.payloads), macroDefProtect.payloads);
 }
 function calGpIncludeTextBodyHtml(raw, indexArg) {
+  const S = window.GpDirectiveSchema || {};
+  const _vh = (typeof S.takeViewHtml === 'function') ? S.takeViewHtml(raw) : '';
+  if (_vh) return (typeof S.viewDisplayHtml === 'function') ? S.viewDisplayHtml(_vh) : _vh;
   const prepared = calGpIncludeBodyProtectSetext(calGpIncludeBodyCheckboxLines(raw));
   // ★ 2026-12-24：1～4 层交回完整展开链；仅进入前 _d>=3（即第 5 层内容）先保护源码指令只作文本。
   if (typeof calRenderWithIncludes === 'function' && _calIncludeBodyDepth < 5) {

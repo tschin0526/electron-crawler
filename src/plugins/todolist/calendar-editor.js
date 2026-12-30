@@ -4702,10 +4702,37 @@
     function tlCleanScheduleTitle(s) {
       return String(s == null ? '' : s).replace(/<\/?[A-Za-z][^>]*>/g, '').replace(/^\s*#{1,6}\s+/, '').trim();
     }
+    // ★ 2026-12-30：自定义 VIEW 规则延后套用（tlFireDeferredCustomViewRules 的定位/信标保护门＋30s 兜底），
+    //   缓存里可能只有内置「🔔 提醒」，尚无「# 分页签显示」这类自定义投影贴 →
+    //   {include SCHEDULE="自定义VIEW标题"} 会误报「找不到日程事件」。按命中失败时只对这一条规则现算一次。
+    let _tlViewRuleFallbackDepth = 0;
+    function tlFindViewRuleForInclude(title) {
+      const S = window.GpDirectiveSchema || {};
+      const clean = (typeof tlCleanScheduleTitle === 'function') ? tlCleanScheduleTitle : (S.gpCleanScheduleTitle || ((s) => String(s || '').trim()));
+      const want = clean(title).toLowerCase();
+      if (!want) return null;
+      const pending = (typeof tlPendingCustomViewRules !== 'undefined' && Array.isArray(tlPendingCustomViewRules))
+        ? tlPendingCustomViewRules : [];
+      const rules = (Array.isArray(tlCustomViewRules) && tlCustomViewRules.length) ? tlCustomViewRules : pending;
+      return rules.find((r) => r && r.enabled && clean(r.title).toLowerCase() === want) || null;
+    }
     function tlFindScheduleEventForInclude(title, date) {
       const S = window.GpDirectiveSchema || {};
       if (typeof S.findScheduleRow !== 'function') return null;
-      return S.findScheduleRow(tlCollectGpScheduleList(), title, date, tlCleanScheduleTitle);
+      const hit = S.findScheduleRow(tlCollectGpScheduleList(), title, date, tlCleanScheduleTitle);
+      if (hit) return hit;
+      if (_tlViewRuleFallbackDepth > 0 || (date && String(date).trim())) return null;
+      const rule = tlFindViewRuleForInclude(title);
+      if (!rule || !window.ViewStickyRules || typeof window.ViewStickyRules.buildRef !== 'function') return null;
+      _tlViewRuleFallbackDepth++;
+      try {
+        const events = (typeof tlLiveCalEvents === 'function') ? tlLiveCalEvents() : (tlCalEvents || []);
+        const ref = window.ViewStickyRules.buildRef(rule, events, tlCustomViewDeps());
+        if (!ref) return null;
+        return { uid: ref.key, viewKey: ref.key, isView: true, title: ref.title, date: '',
+          notes: String(ref.notes || ''), html: String(ref.html || ''), sticky: 1 };
+      } catch (e) { console.error('[tlFindScheduleEventForInclude] VIEW 规则按需现算失败:', e); return null; }
+      finally { _tlViewRuleFallbackDepth--; }
     }
     // ★ 2026-12-24：{include} 递归展开时整颗保护行内 {menu ...} token ——
     //   {menu} 的选项指令里允许写 {include}，若被外层 include 递归先吃掉，
@@ -4761,7 +4788,11 @@
             // SCHEDULE/STICKY= 不查围栏索引：按标题＋可选 DATE 查日程事件，正文取 ev.notes（与日程菜单同口径）。
             if (p.kind === 'schedule') {
               const ev = tlFindScheduleEventForInclude(nm, p.date);
-              const raw = ev ? (String(ev.notes || '') || ('日程「' + nm + '」· ' + (p.date || ev.date || (ev.isView ? 'VIEW' : '')) + '（没有备注内容）')) : '';
+              // ★ 2026-12-30：VIEW 投影贴直接透传已渲染的 .vsr-display 页签 HTML（与 VIEW 便利贴同口径）。
+              const S = window.GpDirectiveSchema || {};
+              const raw = !ev ? '' : (ev.isView && ev.html && S.stashViewHtml
+                ? S.stashViewHtml(ev.html)
+                : (String(ev.notes || '') || ('日程「' + nm + '」· ' + (p.date || ev.date || (ev.isView ? 'VIEW' : '')) + '（没有备注内容）')));
               return render(raw, nm, p.showLabel, m, p.showDirective, p.kind, p.folded, !ev, p.date, p.headWord);
             }
             const key = p.lookupKey;                        // name= → 裸小写；TERM= → 'term:' 前缀
@@ -5462,8 +5493,11 @@
         const ev = tlFindScheduleEventForInclude(name, date);
         const body = box.querySelector('.gp-include-body');
         if (body) {
+          const S = window.GpDirectiveSchema || {};
           body.innerHTML = ev
-            ? tlGpIncludeTextBodyHtml(String(ev.notes || '') || ('日程「' + name + '」· ' + (date || ev.date || (ev.isView ? 'VIEW' : '')) + '（没有备注内容）'))
+            ? (ev.isView && ev.html && S.stashViewHtml
+              ? tlGpIncludeTextBodyHtml(S.stashViewHtml(ev.html))
+              : tlGpIncludeTextBodyHtml(String(ev.notes || '') || ('日程「' + name + '」· ' + (date || ev.date || (ev.isView ? 'VIEW' : '')) + '（没有备注内容）')))
             : tlGpIncludeMissingHtml(name, 'schedule', date);
         }
         const label = box.querySelector('.gp-include-label-text');
@@ -5576,6 +5610,13 @@
     function tlGpLazyCompute(descriptor) {
       const d = descriptor || {};
       const events = (typeof tlLiveCalEvents === 'function') ? tlLiveCalEvents() : (tlCalEvents || []);
+      // ★ 2026-12-30：懒计算是用户点选菜单选项才触发的一次性现算，允许补齐 VIEW 缓存——
+      //   tlCachedViewRefs() 在启动/列表热路径只读 _tlViewRefsCache（⛔不跑 ~8.2s 规则现算），
+      //   若此时缓存尚未建好（或指纹已变），{include SCHEDULE="VIEW标题"} 会误报「找不到日程事件」。
+      //   tlStickyNoteRefs 自带三层指纹缓存，命中时只算指纹、零重算。
+      if (typeof tlStickyNoteRefs === 'function' && typeof tlLiveCalEvents === 'function') {
+        try { tlStickyNoteRefs(tlLiveCalEvents()); } catch (_) {}
+      }
       const jumpOf = (row) => {
         const S = window.GpDirectiveSchema || {};
         const attrs = (typeof S.scheduleRowAttrs === 'function') ? S.scheduleRowAttrs(row, tlEscapeHtml)
@@ -5614,6 +5655,9 @@
         const refs = tlCachedViewRefs();
         const ref = refs.find((x) => x && String(x.key || '') === String(d.viewKey || '')) || null;
         const row = ref ? { uid: ref.key, viewKey: ref.key, isView: true, title: ref.title, date: '', sticky: 1 } : null;
+        // ★ 2026-12-30：直接透传 VIEW 引擎已渲染的 .vsr-display 页签 HTML（含顺序平铺／页签方式切换）。
+        const S = window.GpDirectiveSchema || {};
+        if (ref && ref.html && S.stripViewPayload) return S.viewDisplayHtml(S.stripViewPayload(ref.html));
         const body = ref ? String(ref.notes || '') : ('VIEW 便利贴「' + (d.title || d.viewKey || '') + '」已不存在。');
         return renderBody(body) + (row ? jumpOf(row) : '');
       }
@@ -6177,6 +6221,10 @@
       return tlRestoreMacroDefLines(tlRestoreSourceDirectivesInBody(html, prot.payloads), macroDefProtect.payloads);
     }
     function tlGpIncludeTextBodyHtml(raw, indexArg) {
+      // ★ 2026-12-30：VIEW 页签 HTML 已渲染完毕，直接透传，⛔不经 markdown 二次解析。
+      const S = window.GpDirectiveSchema || {};
+      const _vh = (typeof S.takeViewHtml === 'function') ? S.takeViewHtml(raw) : '';
+      if (_vh) return (typeof S.viewDisplayHtml === 'function') ? S.viewDisplayHtml(_vh) : _vh;
       const prepared = tlGpIncludeBodyProtectSetext(tlGpIncludeBodyCheckboxLines(raw));
       // ★ 2026-12-24：1～4 层交回完整展开链；仅进入前 _d>=3（即第 5 层内容）先保护源码指令只作文本。
       if (typeof tlRenderWithIncludes === 'function' && _tlIncludeBodyDepth < 5) {

@@ -1089,23 +1089,26 @@
 //       所有接受 STICKY/SCHEDULE 的指令（list/toMenu/enum/include/locate）同口径；
 //       LITE 无 __view__ 投影贴，函数名/签名对齐返回空。资源戳 lite-view-sticky-20261230；
 //       APP_VERSION/manifest 1.10.280→1.10.281。
-const CACHE_NAME = 'md-editor-lite-v469';
+// v470（2026-12-30）：include 结果框/独立窗体透传 VIEW .vsr-display 页签 HTML 并套用共享页签默认，
+//       stripViewPayload 加剥 data-gp-whereuse-hits；LITE 无 __view__，函数名/签名对齐。
+//       资源戳 lite-view-tabs-20261230；APP_VERSION/manifest 1.10.281→1.10.282。
+const CACHE_NAME = 'md-editor-lite-v470';
 const ASSETS = [
   './',
   './index.html',
-  './style.css?v=lite-view-sticky-20261230',
+  './style.css?v=lite-view-tabs-20261230',
   './lunar.js',
   './almanac-s2t.js',
   './app.js',
   './md-renderer.js?v=lite-table-perf-20261226',
   './md-table-grid.js',
-  './calendar-editor.js?v=lite-view-sticky-20261230',
-  '/vsr.js?v=lite-view-sticky-20261230',
+  './calendar-editor.js?v=lite-view-tabs-20261230',
+  '/vsr.js?v=lite-view-tabs-20261230',
   './marker-quick-insert-lite.js?v=lite-locate-quick-20261227',
   './sticky-settings.js',
   './sticky-notes.js',
-  '/marker-quick-insert-main.js?v=lite-view-sticky-20261230',
-  '/gp-directive-schema.js?v=lite-view-sticky-20261230',
+  '/marker-quick-insert-main.js?v=lite-view-tabs-20261230',
+  '/gp-directive-schema.js?v=lite-view-tabs-20261230',
   './manifest.json',
   './icon.svg',
   './icon-180.png',
