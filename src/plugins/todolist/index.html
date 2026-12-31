@@ -2536,6 +2536,7 @@
     /* 🆕 2026-12-31：围栏小事件群显示宽度倍率（与 MD 表格同档位、同胶囊口径；--gp-fence-max-w 纯内存写入） */
     .gp-width-shell { display: flex; flex-direction: column; margin: 0 0 .45em 0; }
     .gp-width-btn {
+      position: relative; z-index: 12;
       align-self: flex-end; margin: 0 0 .1em; padding: .05em .45em;
       font: inherit; font-size: .78em; line-height: 1.25;
       cursor: pointer; user-select: none; -webkit-app-region: no-drag;
@@ -2547,7 +2548,7 @@
     .gp-width-shell > .gp-width-scroll > .md-unit.is-gp:has(.gp-badges) { margin-top: .3em; }
     .gp-width-shell:not([data-gp-fence-width="note"]) .gp-width-scroll {
       overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch;
-      padding: 6px; margin: -6px;
+      padding: 1.6em 6px 6px; margin: -1.6em -6px -6px;
     }
     .gp-width-shell:not([data-gp-fence-width="note"]) .gp-width-scroll > .md-unit.is-gp {
       width: max-content; min-width: 100%; max-width: var(--gp-fence-max-w, 100%);
