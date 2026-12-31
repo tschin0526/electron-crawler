@@ -1527,7 +1527,11 @@ function calParseIncludeToken(token) {
     return v === 'true' || v === 'on' || v === '1' || v === 'yes';
   };
   const truthy = (key) => boolTri(key) === true;
-  return { name, kind, lookupKey, date: dtVal, headWord: scMatch ? String(scMatch[1] || '').toUpperCase() : '', showLabel: truthy('showLabel'), showDirective: truthy('showDirective'), folded: boolTri('folded') };
+  // ★ 2026-12-31：sort 选择参数（orig|asc|desc；省略/非法值归一为 orig）。
+  const sortRaw = s.match(/(?:^|\s)sort\s*=\s*(?:"([^"\n]*)"|'([^'\n]*)'|“([^”\n]*)”|‘([^’\n]*)’|([^\s}]+))/i);
+  const sortVal = sortRaw ? readVal(sortRaw).toLowerCase() : '';
+  const sort = (sortVal === 'asc' || sortVal === 'desc') ? sortVal : 'orig';
+  return { name, kind, lookupKey, date: dtVal, headWord: scMatch ? String(scMatch[1] || '').toUpperCase() : '', showLabel: truthy('showLabel'), showDirective: truthy('showDirective'), folded: boolTri('folded'), onlyUndone: truthy('onlyUndone'), sort: sort };
 }
 // ★ 2026-12-26：与桌面 tlFindScheduleEventForInclude 同口径（标题清洗、DATE 可选、多条取首条）。
 function calCleanScheduleTitle(s) {
@@ -1991,13 +1995,20 @@ function calGpDrawerBuildDirectiveBase(box) {
   const dateCtrl = kind === 'schedule' ? calGpDrawerCtrl(box, 'scheduleDate') : null;
   const date = dateCtrl ? String(dateCtrl.value == null ? '' : dateCtrl.value).trim()
     : (pickParts[1] || String(box.getAttribute('data-gp-schedule-date') || ''));
+  // ★ 2026-12-31：onlyUndone=true 与 sort=asc|desc 只在非默认时写出（默认分别为 false／orig）。
+  const sortCtrl = calGpDrawerCtrl(box, 'sort');
+  const sortValRaw = sortCtrl ? String(sortCtrl.value == null ? '' : sortCtrl.value).trim().toLowerCase() : '';
+  const sortVal = (sortValRaw === 'asc' || sortValRaw === 'desc') ? sortValRaw : 'orig';
   return ['{include', key + '=' + q(name)]
     .concat(kind === 'schedule' && date ? ['DATE=' + q(date)] : [])
     .concat([
       'showLabel=' + (b('showLabel') ? 'true' : 'false'),
       'showDirective=' + (b('showDirective') ? 'true' : 'false'),
       'folded=' + (b('folded') ? 'true' : 'false')
-    ]).join(' ') + '}';
+    ])
+    .concat(b('onlyUndone') ? ['onlyUndone=true'] : [])
+    .concat(sortVal !== 'orig' ? ['sort=' + sortVal] : [])
+    .join(' ') + '}';
 }
 // 🆕 2026-11-30：从「原文指令」重置临时控件并立即生效（与桌面 tlGpDrawerInitFromSource 同口径）。
 //   写回 change 复用委托链：syncDirective 组字 / ApplyGpParams 过滤。
@@ -2120,6 +2131,8 @@ function calGpDrawerInitFromSource(box) {
     setCtrl('showLabel', p.showLabel, true);
     setCtrl('showDirective', p.showDirective === true, true);
     setCtrl('folded', p.folded === true, true);
+    setCtrl('onlyUndone', p.onlyUndone === true, true);
+    setCtrl('sort', p.sort || 'orig', false);
   }
   if (isEnum) calGpEnumRerender(box, enumParsed || calParseEnumToken(directive));
   else if (isBreakdown) calGpBreakdownRerender(box, whereQ || '');
@@ -2924,6 +2937,16 @@ function calApplyGpParams(box, params) {
     const foldCb = box.querySelector ? box.querySelector('.gp-include-fold-cb') : null;
     if (foldCb) foldCb.checked = p.folded === true;
   }
+  // ★ 2026-12-31：include 的 onlyUndone（CSS 作用域 class）与 sort（即时重排 .vsr-seg）临时参数。
+  if (box.classList && box.classList.contains('gp-include-box')) {
+    if ('onlyUndone' in p) box.classList.toggle('gp-only-undone', p.onlyUndone === true);
+    if ('sort' in p) {
+      const S = window.GpDirectiveSchema || null;
+      if (S && typeof S.applyIncludeSortDom === 'function') S.applyIncludeSortDom(box.querySelector ? box.querySelector('.gp-include-body') : box, p.sort);
+      const sv = String(p.sort == null ? '' : p.sort).toLowerCase();
+      if (sv === 'asc' || sv === 'desc') box.setAttribute('data-gp-sort', sv); else box.removeAttribute('data-gp-sort');
+    }
+  }
   if ('includeName' in p && box.classList && box.classList.contains('gp-include-box')) {
     const nameCtrl = calGpDrawerCtrl(box, 'includeName');
     const chosenRaw = String(p.includeName == null ? '' : p.includeName);
@@ -3048,10 +3071,10 @@ function calGpRenderLayerText(text) {
   const html = renderMarkdown(calRenderNameRefs(calRenderTermDefs(calRenderNoteMarkersLines(prot.text))));
   return calRestoreMacroDefLines(calRestoreSourceDirectivesInBody(html, prot.payloads), macroDefProtect.payloads);
 }
-function calGpIncludeTextBodyHtml(raw, indexArg) {
+function calGpIncludeTextBodyHtml(raw, indexArg, opts) {
   const S = window.GpDirectiveSchema || {};
   const _vh = (typeof S.takeViewHtml === 'function') ? S.takeViewHtml(raw) : '';
-  if (_vh) return (typeof S.viewDisplayHtml === 'function') ? S.viewDisplayHtml(_vh) : _vh;
+  if (_vh) return (typeof S.viewDisplayHtml === 'function') ? S.viewDisplayHtml(_vh, opts) : _vh;
   const prepared = calGpIncludeBodyProtectSetext(calGpIncludeBodyCheckboxLines(raw));
   // ★ 2026-12-24：1～4 层交回完整展开链；仅进入前 _d>=3（即第 5 层内容）先保护源码指令只作文本。
   if (typeof calRenderWithIncludes === 'function' && _calIncludeBodyDepth < 5) {
@@ -3078,7 +3101,11 @@ function calGpIncludeMissingHtml(name, directive, date) {
 function calGpIncludeBoxHtml(raw, name, showLabel, directive, showDirective, folded, indexArg, missing, kind, date, headWord) {
   const nameChoices = indexArg && indexArg.nameChoices ? indexArg.nameChoices : indexArg;
   if (indexArg && typeof indexArg.get === 'function') window.calGpDrawerIndex = indexArg;
-  const html = missing ? calGpIncludeMissingHtml(name, directive, date) : calGpIncludeTextBodyHtml(raw, indexArg);
+  // ★ 2026-12-31：onlyUndone／sort 直接从原始指令 token 再解析（不改 render 回调签名）。
+  const incOpts = calParseIncludeToken(directive || '');
+  const onlyUndone = incOpts.onlyUndone === true;
+  const sortMode = incOpts.sort || 'orig';
+  const html = missing ? calGpIncludeMissingHtml(name, directive, date) : calGpIncludeTextBodyHtml(raw, indexArg, incOpts);
   // <fieldset> 的 <legend> 骑在虚线边框顶部左上角。徽标常显（与 showLabel 无关，供视觉区分）：
   //   TERM → 📖；SCHEDULE/STICKY → 📅；NAME → { } 标签牌徽标。showLabel=true 时徽标后附名称。
   //   directive 即原始 {include …} token，据此判来源（不改传递链）。
@@ -3101,12 +3128,13 @@ function calGpIncludeBoxHtml(raw, name, showLabel, directive, showDirective, fol
     : /\{\s*include\s+picture\b/i.test(directive || '') ? 'picture' : 'name';
   const paramBar = calGpTempBar([
     incKind === 'picture' ? '' : (isSchedule ? calGpScheduleNameSelectHtml(name, date) : calGpNameSelect(incKind === 'term' ? 'TERM' : 'NAME', name, nameChoices)),
-    calGpSchemaToggles('include', { showLabel: !!showLabel, showDirective: !!showDirective, folded: !!folded })
+    calGpSchemaToggles('include', { showLabel: !!showLabel, showDirective: !!showDirective, folded: !!folded, onlyUndone: onlyUndone, sort: sortMode })
   ]);
   const schedAttrs = isSchedule
     ? ' data-gp-schedule-date="' + escapeHtml(date || '') + '" data-gp-schedule-head="' + escapeHtml(headWord || 'SCHEDULE') + '"'
     : '';
-  return '<fieldset class="gp-include-box" data-gp-include="' + escapeHtml(name) + '" data-gp-include-kind="' + incKind + '"' + schedAttrs + '>' + legend + dirHtml + calGpDrawerHtml(paramBar, directive) +
+  const optAttrs = (onlyUndone ? ' gp-only-undone' : '') + (sortMode !== 'orig' ? ' data-gp-sort="' + escapeHtml(sortMode) + '"' : '');
+  return '<fieldset class="gp-include-box' + optAttrs + '" data-gp-include="' + escapeHtml(name) + '" data-gp-include-kind="' + incKind + '"' + schedAttrs + '>' + legend + dirHtml + calGpDrawerHtml(paramBar, directive) +
     '<div class="gp-include-body">' + html + '</div></fieldset>';
 }
 function calGpScheduleNameSelectHtml(current, date) {

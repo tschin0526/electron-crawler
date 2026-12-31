@@ -407,6 +407,22 @@
       clip: rect(0 0 0 0) !important; clip-path: inset(50%) !important;
       visibility: hidden !important; pointer-events: none !important;
     }
+    /* ★ 2026-12-31：{include ... onlyUndone=true}「只看未完成」只作用于该结果框内（纯 CSS :has 判定，
+       与 #body.only-undone-checks 同口径：done 行裁切隐藏、无 checkbox 或全部完成的 .md-unit 裁切隐藏）。 */
+    .gp-include-box.gp-only-undone .ev-md-check.done {
+      position: absolute !important; left: 0; top: 0; width: 1px; height: 1px;
+      margin: 0 !important; padding: 0 !important; overflow: hidden !important;
+      clip: rect(0 0 0 0) !important; clip-path: inset(50%) !important;
+      visibility: hidden !important; pointer-events: none !important;
+    }
+    .gp-include-box.gp-only-undone .md-unit:not(:has(.ev-md-check)),
+    .gp-include-box.gp-only-undone .md-unit:has(.ev-md-check.done):not(:has(.ev-md-check:not(.done))) {
+      position: absolute !important; left: 0; top: 0; width: 1px; height: 1px;
+      margin: 0 !important; padding: 0 !important; overflow: hidden !important;
+      clip: rect(0 0 0 0) !important; clip-path: inset(50%) !important;
+      visibility: hidden !important; pointer-events: none !important;
+    }
+    .gp-temp-select select { margin: 0; padding: 0 .2em; font-size: inherit; }
     #body .ev-md-check + br,
     #body br:has(+ .ev-md-check) { display: none !important; }
     .ev-md-check { display: block; cursor: default; font-size: inherit; }

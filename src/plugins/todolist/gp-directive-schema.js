@@ -15,11 +15,20 @@
     showCount:     { key: 'showCount',     label: '显示数量',     def: 'false', tip: '临时切换 showCount' },
     toMenu:        { key: 'toMenu',        label: '转成 menu',    def: 'false', tip: '勾选后用 {menu} 选单展示命中项（默认否）' },
     showDirective: { key: 'showDirective', label: '显示指令',     def: 'true',  tip: '临时切换 showDirective' },
-    folded:        { key: 'folded',        label: '折叠',         def: 'false', tip: '临时切换 folded（与折叠箭头同步）' }
+    folded:        { key: 'folded',        label: '折叠',         def: 'false', tip: '临时切换 folded（与折叠箭头同步）' },
+    onlyUndone:    { key: 'onlyUndone',    label: '只看未完成',   def: 'false', tip: '只显示未完成的 checkbox（与 VIEW 便利贴同口径）' }
+  };
+  // ★ 2026-12-31：选择型参数（非布尔）。省略参数＝默认值（sort=orig），组字时默认值不写出。
+  const SELECT_PARAMS = {
+    sort: {
+      key: 'sort', label: '排序', def: 'orig',
+      options: [['orig', '原序'], ['asc', '升幂'], ['desc', '降幂']],
+      tip: 'include 结果框内 VIEW 小事件排序（省略＝原序）'
+    }
   };
   // 键顺序＝属性调整框显示顺序＝快捷插字表单栏位顺序＝组字顺序
   const KINDS = {
-    'include':       ['showLabel', 'showDirective', 'folded'],
+    'include':       ['showLabel', 'showDirective', 'folded', 'onlyUndone', 'sort'],
     'list:NAME':     ['showCount', 'toMenu', 'showDirective', 'folded'],
     'list:TERM':     ['onlyFenced', 'showCount', 'toMenu', 'showDirective', 'folded'],
     'list:SCHEDULE': ['onlySticky', 'showCount', 'toMenu', 'showDirective', 'folded'],
@@ -38,10 +47,14 @@
   ];
   function keysOf(kind) { return (KINDS[kind] || []).slice(); }
   function boolsOf(kind) { return keysOf(kind).map((k) => BOOL_PARAMS[k]).filter(Boolean); }
+  function selectsOf(kind) { return keysOf(kind).map((k) => SELECT_PARAMS[k]).filter(Boolean); }
   function buildBools(kind, v) {
     return keysOf(kind).map((k) => {
       const val = v ? v[k] : '';
-      return (val === '' || val == null) ? '' : ' ' + k + '=' + val;
+      if (val === '' || val == null) return '';
+      const sel = SELECT_PARAMS[k];
+      if (sel && String(val) === sel.def) return '';   // 选择参数省略＝默认值
+      return ' ' + k + '=' + val;
     }).join('');
   }
   function presetBools(kind, attrs) {
@@ -53,10 +66,24 @@
     return out;
   }
   // toggleFn(key, label, on, title) → 一段开关 HTML；按 schema 顺序拼接
+  // 选择型参数由本函数直接产出 <select data-gp-temp-param="key">（各端 document change/input 委托同一口径）
+  function escSelAttr(s) {
+    return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+  }
+  function selectToggleHtml(param, cur) {
+    const value = (cur == null || cur === '') ? param.def : String(cur);
+    const opts = param.options.map((o) => '<option value="' + escSelAttr(o[0]) + '"' +
+      (o[0] === value ? ' selected' : '') + '>' + escSelAttr(o[1]) + '</option>').join('');
+    return '<label class="gp-temp-toggle gp-temp-select" title="' + escSelAttr(param.tip || ('临时切换 ' + param.key)) + '">' +
+      escSelAttr(param.label) + '<select data-gp-temp-param="' + escSelAttr(param.key) + '">' + opts + '</select></label>';
+  }
   function toggleHtml(toggleFn, kind, values) {
     return keysOf(kind).map((k) => {
       const m = BOOL_PARAMS[k];
-      return toggleFn(k, m.label, !!(values && values[k]), m.tip || ('临时切换 ' + k));
+      if (m) return toggleFn(k, m.label, !!(values && values[k]), m.tip || ('临时切换 ' + k));
+      const sp = SELECT_PARAMS[k];
+      if (sp) return selectToggleHtml(sp, values ? values[k] : '');
+      return '';
     }).join('');
   }
   // ===== 🆕 2026-12-29：属性调整框／三下 Shift 过滤栏共用「输入框＋▼ 候选清单」 =====
@@ -415,11 +442,194 @@
     viewHtmlStash.delete(tok);
     return html;
   }
-  // 统一入口：把 VIEW 已渲染的 .vsr-display HTML 套上 include 页签默认（单一来源在 view-sticky-rules.js）。
-  function viewDisplayHtml(html) {
+  // ===== 🆕 2026-12-31：{include} 参数 onlyUndone / sort 的共享实现（四端同一口径）=====
+  //   sort=orig（省略）| asc | desc：对 include 结果框内 VIEW 页签 HTML 的每个 .vsr-seg 排序。
+  //   算法与 desktop-note.js 的 viewSortContainer / viewGroupSortDate / unitDateFromUnit 同口径：
+  //     · 组头 .vsr-group-head 开组，其后连续 .vsr-sort-unit 为组内小事件；
+  //     · 单元日期＝🆕/✅（[[cr:]]/[[cp:]]）较晚者，无标记才退回事件日期 data-sort-date / data-group-date；
+  //     · 组内按单元日期排、组间按组内最大单元日期排，同值稳定保原序。
+  //   onlyUndone=true 不在此处裁切：仅给 .gp-include-box 加 class，由 CSS（.gp-only-undone 作用域）裁切隐藏。
+  function normalizeIncludeSort(v) {
+    const s = String(v == null ? '' : v).trim().toLowerCase();
+    return (s === 'asc' || s === 'desc') ? s : 'orig';
+  }
+  function viewSortKey(s) {
+    const m = String(s == null ? '' : s).trim().match(/^(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}))?/);
+    return m ? m[1] + ' ' + (m[2] || '00:00') : '';
+  }
+  function viewLatestMarkerDate(s) {
+    let best = '', bestKey = '';
+    const re = /\[\[(?:cr|cp):(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}))?\]\]/g;
+    let m;
+    const src = String(s || '');
+    while ((m = re.exec(src))) {
+      const raw = m[1] + (m[2] ? ' ' + m[2] : '');
+      const key = viewSortKey(raw);
+      if (!bestKey || key > bestKey) { bestKey = key; best = raw; }
+    }
+    return best;
+  }
+  function viewLatestVisibleDate(s) {
+    let best = '', bestKey = '';
+    const re = /(?:\u{1F195}|\u2705)\s*(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}))?/gu;
+    let m;
+    const src = String(s || '');
+    while ((m = re.exec(src))) {
+      const raw = m[1] + (m[2] ? ' ' + m[2] : '');
+      const key = viewSortKey(raw);
+      if (!bestKey || key > bestKey) { bestKey = key; best = raw; }
+    }
+    return best;
+  }
+  // 与 desktop-note.js unitDateFromUnit 同序：编辑圆点 data-text → 日期徽标 data-date → 可见文字 → HTML 标记 → 属性回退。
+  function unitDateOfElement(el) {
+    if (!el) return '';
+    const dot = el.querySelector && el.querySelector('.ev-md-edit[data-text]');
+    if (dot) {
+      const d = viewLatestMarkerDate(dot.getAttribute('data-text'));
+      if (d) return d;
+    }
+    const marks = el.querySelectorAll && el.querySelectorAll('.ev-date-mark[data-date]');
+    if (marks && marks.length) {
+      let best = '', bestKey = '';
+      Array.prototype.forEach.call(marks, (mk) => {
+        if (mk.classList && mk.classList.contains('ev-date-dl')) return;
+        const raw = mk.getAttribute('data-date') || '';
+        if (!raw) return;
+        const k = viewSortKey(raw);
+        if (!bestKey || k > bestKey) { bestKey = k; best = raw; }
+      });
+      if (best) return best;
+    }
+    const v = viewLatestVisibleDate(el.textContent);
+    if (v) return v;
+    const r = viewLatestMarkerDate(el.innerHTML);
+    if (r) return r;
+    return String(el.getAttribute('data-unit-date') || el.getAttribute('data-cr-date') || '');
+  }
+  function cmpIncludeSortDate(a, b, dir) {
+    const av = viewSortKey(a), bv = viewSortKey(b);
+    if (av === bv) return 0;
+    if (av === '') return dir === 'asc' ? -1 : 1;
+    if (bv === '') return dir === 'asc' ? 1 : -1;
+    return dir === 'asc' ? (av < bv ? -1 : 1) : (av > bv ? -1 : 1);
+  }
+  function includeSegGroupDate(head) {
+    if (!head) return '';
+    const d = head.getAttribute && head.getAttribute('data-group-date');
+    if (d) return d;
+    const m = String((head.textContent) || '').match(/(\d{4}-\d{2}-\d{2})/);
+    return m ? m[1] : '';
+  }
+  // 依 origList（渲染时原序快照）为基准重排 seg 子元素：dir 排序；orig 还原原序。
+  function sortIncludeSegByOrig(seg, origList, dir) {
+    if (!seg || !origList) return;
+    if (dir === 'orig') {
+      origList.forEach((el) => { if (el) seg.appendChild(el); });
+      return;
+    }
+    const tokens = [];
+    let cur = null;
+    origList.forEach((el) => {
+      const cl = el && el.classList;
+      if (cl && cl.contains('vsr-group-head')) {
+        if (cur) tokens.push(cur);
+        cur = { type: 'group', head: el, items: [], gi: tokens.length };
+      } else if (cl && (cl.contains('vsr-sort-unit') || cl.contains('md-unit') || cl.contains('ev-md-check'))) {
+        if (cur) cur.items.push({ el: el });
+        else tokens.push({ type: 'unit', el: el });
+      } else {
+        tokens.push({ type: 'other', el: el });
+      }
+    });
+    if (cur) tokens.push(cur);
+    const groups = [];
+    tokens.forEach((t) => {
+      if (t.type !== 'group') return;
+      const gd = includeSegGroupDate(t.head);
+      t.items.forEach((u, i) => {
+        u.ui2 = i;
+        u.ud = unitDateOfElement(u.el);
+        u.sd = u.ud || gd || (u.el.getAttribute && u.el.getAttribute('data-sort-date')) || '';
+      });
+      t.items.sort((a, b) => {
+        const r = cmpIncludeSortDate(a.sd, b.sd, dir);
+        return r === 0 ? a.ui2 - b.ui2 : r;
+      });
+      let maxD = '', maxK = '', has = false;
+      t.items.forEach((u) => {
+        if (!u.ud) return;
+        has = true;
+        const k = viewSortKey(u.ud);
+        if (!maxK || k > maxK) { maxK = k; maxD = u.ud; }
+      });
+      t.sortDate = has ? maxD : gd;
+      groups.push(t);
+    });
+    groups.sort((a, b) => {
+      const r = cmpIncludeSortDate(a.sortDate, b.sortDate, dir);
+      return r === 0 ? a.gi - b.gi : r;
+    });
+    let gk = 0;
+    const ordered = tokens.map((t) => (t.type === 'group' ? groups[gk++] : t));
+    ordered.forEach((t) => {
+      if (t.type === 'group') {
+        seg.appendChild(t.head);
+        t.items.forEach((u) => seg.appendChild(u.el));
+      } else {
+        seg.appendChild(t.el);
+      }
+    });
+  }
+  // HTML 字符串口径：渲染阶段对 include 正文内的 VIEW 页签 HTML 排序；同时给子元素打 data-gp-orig-idx，
+  //   供属性调整框运行时切换 sort 时还原原序（⛔不依赖已排序的 DOM 当原序）。
+  function applyIncludeViewOptsHtml(html, opts) {
+    const dir = normalizeIncludeSort(opts && opts.sort);
+    const s = String(html == null ? '' : html);
+    if (dir === 'orig') return s;
+    if (typeof document === 'undefined' || !document.createElement) return s;
+    if (s.indexOf('vsr-seg') < 0) return s;
+    const wrap = document.createElement('div');
+    wrap.innerHTML = s;
+    Array.prototype.forEach.call(wrap.querySelectorAll('.vsr-seg'), (seg) => {
+      const kids = Array.prototype.slice.call(seg.children || []);
+      kids.forEach((el, i) => {
+        try { el.setAttribute('data-gp-orig-idx', String(i)); } catch (_) {}
+      });
+      sortIncludeSegByOrig(seg, kids, dir);
+    });
+    return wrap.innerHTML;
+  }
+  // DOM 口径：属性调整框切换 sort（asc/desc/orig）时即时重排结果框内的每个 .vsr-seg。
+  function applyIncludeSortDom(root, sort) {
+    if (!root || !root.querySelectorAll) return;
+    const dir = normalizeIncludeSort(sort);
+    Array.prototype.forEach.call(root.querySelectorAll('.vsr-seg'), (seg) => {
+      const kids = Array.prototype.slice.call(seg.children || []);
+      let orig;
+      const tagged = kids.some((el) => el.getAttribute && el.getAttribute('data-gp-orig-idx') != null);
+      if (tagged) {
+        orig = kids.slice().sort((a, b) => {
+          const ai = parseInt(a.getAttribute('data-gp-orig-idx'), 10);
+          const bi = parseInt(b.getAttribute('data-gp-orig-idx'), 10);
+          return (isFinite(ai) ? ai : 1e9) - (isFinite(bi) ? bi : 1e9);
+        });
+      } else {
+        orig = kids.slice();
+        orig.forEach((el, i) => {
+          try { el.setAttribute('data-gp-orig-idx', String(i)); } catch (_) {}
+        });
+      }
+      sortIncludeSegByOrig(seg, orig, dir);
+    });
+  }
+  // 统一入口：把 VIEW 已渲染的 .vsr-display HTML 套上 include 页签默认（单一来源在 view-sticky-rules.js），
+  //   再套 include 的 sort（onlyUndone 由结果框 class＋CSS 完成）。
+  function viewDisplayHtml(html, opts) {
     const V = (typeof window !== 'undefined' && window.ViewStickyRules) || null;
-    return (V && typeof V.gpApplyIncludeViewDisplayHtml === 'function')
+    const s = (V && typeof V.gpApplyIncludeViewDisplayHtml === 'function')
       ? V.gpApplyIncludeViewDisplayHtml(html) : String(html == null ? '' : html);
+    return applyIncludeViewOptsHtml(s, opts);
   }
   // 判断名称是否为当前会话中的 VIEW 投影贴（供 {enum}/{locate} 表单放宽空日期校验）。
   function isViewScheduleName(name) {
@@ -439,8 +649,8 @@
       (r.isView ? !d : (!d || String(r.date || '') === d))) || null;
   }
   window.GpDirectiveSchema = {
-    BOOL_PARAMS: BOOL_PARAMS, KINDS: KINDS, UNIVERSAL: UNIVERSAL,
-    keysOf: keysOf, boolsOf: boolsOf, buildBools: buildBools,
+    BOOL_PARAMS: BOOL_PARAMS, SELECT_PARAMS: SELECT_PARAMS, KINDS: KINDS, UNIVERSAL: UNIVERSAL,
+    keysOf: keysOf, boolsOf: boolsOf, selectsOf: selectsOf, buildBools: buildBools,
     presetBools: presetBools, toggleHtml: toggleHtml,
     filterPickNames: filterPickNames, openFilterPick: openFilterPick,
     DIRECTIVE_SKELETONS: DIRECTIVE_SKELETONS, openDirectivePick: openDirectivePick,
@@ -456,7 +666,10 @@
     stripViewPayload: stripViewPayload,
     stashViewHtml: stashViewHtml,
     takeViewHtml: takeViewHtml,
-    viewDisplayHtml: viewDisplayHtml
+    viewDisplayHtml: viewDisplayHtml,
+    normalizeIncludeSort: normalizeIncludeSort,
+    applyIncludeViewOptsHtml: applyIncludeViewOptsHtml,
+    applyIncludeSortDom: applyIncludeSortDom,
   };
   installFilterPickDelegation();
   installDirectivePickDelegation();

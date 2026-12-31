@@ -1106,6 +1106,9 @@ const TL_MK_DEFS = [
         placeholder: '要插入的围栏名称、术语、日程标题或图片档名' },
       { key: 'date', label: '日期（仅 SCHEDULE）', type: 'text', placeholder: 'YYYY-MM-DD，可留空' },
       ...tlMkSchemaBoolFields('include'),
+      // ★ 2026-12-31：include 的 sort（仅 VIEW 内容有意义；orig 为默认、组字时省略）。
+      { key: 'sort', label: '排序（仅 VIEW 内容）', type: 'select', def: 'orig',
+        options: [['orig', '原序'], ['asc', '升幂'], ['desc', '降幂']] },
     ],
     // ⛔ 旧版对 picture 的 showLabel 加了错误的校验拦截，2026-11-24 移除：
     //   徽标 🖼️ 常显与 showLabel 无关，但 showLabel 控制 legend 里的名称文字（见 tlGpIncludeBoxHtml），

@@ -1344,7 +1344,11 @@
         return v === 'true' || v === 'on' || v === '1' || v === 'yes';
       };
       const truthy = (key) => boolTri(key) === true;
-    return { name, kind, lookupKey, date: dtVal, headWord: scMatch ? String(scMatch[1] || '').toUpperCase() : '', showLabel: truthy('showLabel'), showDirective: truthy('showDirective'), folded: boolTri('folded') };
+    // ★ 2026-12-31：sort 选择参数（orig|asc|desc；省略/非法值一律归一为 orig）。
+    const sortRaw = (s.match(/(?:^|\s)sort\s*=\s*(?:"([^"\n]*)"|'([^'\n]*)'|“([^”\n]*)”|‘([^’\n]*)’|([^\s}]+))/i) || null);
+    const sortVal = sortRaw ? readVal(sortRaw).toLowerCase() : '';
+    const sort = (sortVal === 'asc' || sortVal === 'desc') ? sortVal : 'orig';
+    return { name, kind, lookupKey, date: dtVal, headWord: scMatch ? String(scMatch[1] || '').toUpperCase() : '', showLabel: truthy('showLabel'), showDirective: truthy('showDirective'), folded: boolTri('folded'), onlyUndone: truthy('onlyUndone'), sort: sort };
   }
   // ★ 2026-12-26：与桌面 tl / LITE cal 同口径（标题清洗、DATE 可选、多条取首条）。
   function gpCleanScheduleTitle(s) {
@@ -1802,13 +1806,20 @@
     const dateCtrl = kind === 'schedule' ? gpGpDrawerCtrl(box, 'scheduleDate') : null;
     const date = dateCtrl ? String(dateCtrl.value == null ? '' : dateCtrl.value).trim()
       : (pickParts[1] || String(box.getAttribute('data-gp-schedule-date') || ''));
+    // ★ 2026-12-31：onlyUndone=true 与 sort=asc|desc 只在非默认时写出（默认分别为 false／orig，省略等价）。
+    const sortCtrl = gpGpDrawerCtrl(box, 'sort');
+    const sortValRaw = sortCtrl ? String(sortCtrl.value == null ? '' : sortCtrl.value).trim().toLowerCase() : '';
+    const sortVal = (sortValRaw === 'asc' || sortValRaw === 'desc') ? sortValRaw : 'orig';
     return ['{include', key + '=' + q(name)]
       .concat(kind === 'schedule' && date ? ['DATE=' + q(date)] : [])
       .concat([
         'showLabel=' + (b('showLabel') ? 'true' : 'false'),
         'showDirective=' + (b('showDirective') ? 'true' : 'false'),
         'folded=' + (b('folded') ? 'true' : 'false')
-      ]).join(' ') + '}';
+      ])
+      .concat(b('onlyUndone') ? ['onlyUndone=true'] : [])
+      .concat(sortVal !== 'orig' ? ['sort=' + sortVal] : [])
+      .join(' ') + '}';
   }
   // 🆕 2026-11-30：从「原文指令」重置临时控件并立即生效（与桌面 tlGpDrawerInitFromSource 同口径）。
   //   写回 change 复用委托链：syncDirective 组字 / ApplyGpParams 过滤 / 便利贴写回缓存。
@@ -1937,6 +1948,8 @@
       setCtrl('showLabel', p.showLabel, true);
       setCtrl('showDirective', p.showDirective === true, true);
       setCtrl('folded', p.folded === true, true);
+      setCtrl('onlyUndone', p.onlyUndone === true, true);
+      setCtrl('sort', p.sort || 'orig', false);
     }
     if (isEnum) gpEnumRerenderAdapt(box, enumParsed || gpParseEnumToken(directive));
     else if (isBreakdown) gpGpBreakdownRerender(box, whereQ || '', D);
@@ -2704,6 +2717,16 @@
     // ★ 2026-12-10：menu 框是容器，不是 include/list/pmenu 之一；通用参数只到这里为止。
     //   ⛔否则 includeName / pattern 会落进外层，把 .gp-menu-chips 整排覆写掉（翻页后菜单项消失真因）。
     if (box.classList && box.classList.contains('gp-menu-box') && box.getAttribute('data-gp-list-as-menu') !== '1') return;
+    // ★ 2026-12-31：include 的 onlyUndone（CSS 作用域 class）与 sort（即时重排 .vsr-seg）临时参数。
+    if (box.classList && box.classList.contains('gp-include-box')) {
+      if ('onlyUndone' in p) box.classList.toggle('gp-only-undone', p.onlyUndone === true);
+      if ('sort' in p) {
+        const S = (typeof window !== 'undefined' && window.GpDirectiveSchema) || null;
+        if (S && typeof S.applyIncludeSortDom === 'function') S.applyIncludeSortDom(box.querySelector ? box.querySelector('.gp-include-body') : box, p.sort);
+        const sv = String(p.sort == null ? '' : p.sort).toLowerCase();
+        if (sv === 'asc' || sv === 'desc') box.setAttribute('data-gp-sort', sv); else box.removeAttribute('data-gp-sort');
+      }
+    }
     if ('includeName' in p && box.classList && box.classList.contains('gp-include-box')) {
       const nameCtrl = gpGpDrawerCtrl(box, 'includeName');
       const chosenRaw = String(p.includeName == null ? '' : p.includeName);
@@ -2841,11 +2864,11 @@
     const html = renderText(prot.text);
     return gpRestoreMacroDefLines(gpRestoreSourceDirectivesInBody(html, prot.payloads), macroDefProtect.payloads, D);
   }
-  function gpIncludeTextBodyHtml(raw, D) {
+  function gpIncludeTextBodyHtml(raw, D, opts) {
     // ★ 2026-12-30：VIEW 页签 HTML 已渲染完毕，直接透传。
     const S = (typeof window !== 'undefined' && window.GpDirectiveSchema) || {};
     const _vh = (typeof S.takeViewHtml === 'function') ? S.takeViewHtml(raw) : '';
-    if (_vh) return (typeof S.viewDisplayHtml === 'function') ? S.viewDisplayHtml(_vh) : _vh;
+    if (_vh) return (typeof S.viewDisplayHtml === 'function') ? S.viewDisplayHtml(_vh, opts) : _vh;
     const prepared = gpIncludeBodyProtectSetext(gpIncludeBodyCheckboxLines(raw, D));
     // ★ 2026-12-24：1～4 层交回完整展开链；仅进入前 _d>=3（即第 5 层内容）先保护源码指令只作文本。
     if (_gpIncludeBodyDepth < 5) {
@@ -2871,6 +2894,10 @@
     }
     const isPicture = kind === 'picture' || /\{include\s+picture\s*=/i.test(directive || '');
     const isSchedule = !isPicture && (kind === 'schedule' || /\{include\s+(?:SCHEDULE|STICKY)\s*=/i.test(directive || ''));
+    // ★ 2026-12-31：onlyUndone／sort 直接从原始指令 token 再解析（不改 render 回调签名，调用链零变动）。
+    const incOpts = gpParseIncludeToken(directive || '');
+    const onlyUndone = incOpts.onlyUndone === true;
+    const sortMode = incOpts.sort || 'orig';
     let html;
     if (missing) {
       html = gpGpIncludeMissingHtml(name, kind, D, date);
@@ -2878,7 +2905,7 @@
       const pic = D.esc(name || '');
       html = '<img class="gp-include-picture" data-gp-pic="' + pic + '" alt="' + pic + '">';
     } else {
-      html = gpIncludeTextBodyHtml(raw, D);
+      html = gpIncludeTextBodyHtml(raw, D, incOpts);
     }
     // <fieldset> 的 <legend> 骑在虚线边框顶部左上角。徽标常显（与 showLabel 无关，供视觉区分）：
     //   TERM → 📖；SCHEDULE/STICKY → 📅；NAME → { } 标签牌徽标。showLabel=true 时徽标后附名称。
@@ -2901,12 +2928,13 @@
     const incKind = String(kind || 'name').toLowerCase();
     const paramBar = gpTempBar([
       incKind === 'picture' ? '' : (isSchedule ? gpGpScheduleNameSelectHtml(D, name, date) : gpTempNameSelect(incKind === 'term' ? 'TERM' : 'NAME', name, nameChoices)),
-      gpSchemaToggles(D, 'include', { showLabel: !!showLabel, showDirective: !!showDirective, folded: !!folded })
+      gpSchemaToggles(D, 'include', { showLabel: !!showLabel, showDirective: !!showDirective, folded: !!folded, onlyUndone: onlyUndone, sort: sortMode })
     ]);
     const schedAttrs = isSchedule
       ? ' data-gp-schedule-date="' + D.esc(date || '') + '" data-gp-schedule-head="' + D.esc(headWord || 'SCHEDULE') + '"'
       : '';
-    return '<fieldset class="gp-include-box" data-gp-include="' + D.esc(name) + '" data-gp-include-kind="' + D.esc(kind || 'name') + '"' + schedAttrs + '>' + legend + dirHtml + gpGpDrawerHtml(paramBar) +
+    const optAttrs = (onlyUndone ? ' gp-only-undone' : '') + (sortMode !== 'orig' ? ' data-gp-sort="' + D.esc(sortMode) + '"' : '');
+    return '<fieldset class="gp-include-box' + optAttrs + '" data-gp-include="' + D.esc(name) + '" data-gp-include-kind="' + D.esc(kind || 'name') + '"' + schedAttrs + '>' + legend + dirHtml + gpGpDrawerHtml(paramBar) +
       '<div class="gp-include-body">' + html + '</div></fieldset>';
   }
   function gpGpScheduleNameSelectHtml(D, current, date) {

@@ -2736,10 +2736,12 @@
       // ★ 2026-12-28：① 定位关键路径（__tlScrollLocateUntil）；② 信标落定后 260/700ms 补画窗口
       //   （__tlBeaconSettledAt + 1000ms）都不跑 ~8.2s 的规则计算，否则信标纠偏被冻住；
       //   超 30s 兜底不再等，避免投影贴永久缺席。
+      // ★ 2026-12-31：`__tlBeaconSettledAt` 三态语义——undefined＝本页从未定位（⛔不挡，否则启动期
+      //   自订投影贴会白等 30s 才出现）；0＝定位已开始但信标未落定（挡）；>0＝落定时间戳（挡至 +1000ms）。
       const guarded = () => (Date.now() - armAt < 30000) &&
         (Date.now() < (window.__tlScrollLocateUntil || 0) ||
-         !window.__tlBeaconSettledAt ||
-         Date.now() < (window.__tlBeaconSettledAt + 1000));
+         window.__tlBeaconSettledAt === 0 ||
+         (window.__tlBeaconSettledAt > 0 && Date.now() < (window.__tlBeaconSettledAt + 1000)));
       const run = () => {
         if (!tlDeferredRulesArmed || !tlPendingCustomViewRules) return;
         if (guarded()) { setTimeout(run, 150); return; }
@@ -2764,13 +2766,12 @@
       if (tlDeferredRulesArmed) return;
       tlDeferredRulesArmed = true;
       tlDeferredRulesFired = false;
-      // --sticky 启动且主窗尚未显示：等 tlOnMainWindowShown 补渲染完再触发，另设 30s 兜底
-      // （即便使用者一直没点「滚动」，自订投影贴最终仍会补进翻页清单）。
-      if (window.__todoOpenSticky && !window.__todoMainShown) {
-        setTimeout(tlFireDeferredCustomViewRules, 30000);
-      } else {
-        tlFireDeferredCustomViewRules();
-      }
+      // ★ 2026-12-31：启动即触发（不再等「主窗显示」或 30s 兜底），否则 --sticky 启动后
+      //   翻页清单只会有内置「🔔 提醒」，自订投影贴（如「# 分页签显示」）要等用户滚动唤出主窗才出现。
+      //   安全性由 tlFireDeferredCustomViewRules 自带三层门保证：① 延迟 300ms 不挡 open-sticky-notes 首屏；
+      //   ② guarded() 在定位关键路径（__tlScrollLocateUntil）与信标落定+1000ms 内不重算（含空闲回调二次核）；
+      //   ③ requestIdleCallback + armAt<30000ms 硬兜底。主窗隐藏时提前在空闲时段算完，滚动显示时反而更快。
+      tlFireDeferredCustomViewRules();
     }
     // 启动时拉一次；维护窗存档后主进程会推 view-sticky-rules-changed 过来（不必轮询）。
     //   opts.defer=true：仅读档排队，不立即套用/重算（供 init() 在 open-sticky-notes 前调用）。
@@ -4695,7 +4696,11 @@
         return v === 'true' || v === 'on' || v === '1' || v === 'yes';
       };
       const truthy = (key) => boolTri(key) === true;
-      return { name, kind, lookupKey, date: dtVal, headWord: scMatch ? String(scMatch[1] || '').toUpperCase() : '', showLabel: truthy('showLabel'), showDirective: truthy('showDirective'), folded: boolTri('folded') };
+      // ★ 2026-12-31：sort 选择参数（orig|asc|desc；省略/非法值归一为 orig）。
+      const sortRaw = s.match(/(?:^|\s)sort\s*=\s*(?:"([^"\n]*)"|'([^'\n]*)'|“([^”\n]*)”|‘([^’\n]*)’|([^\s}]+))/i);
+      const sortVal = sortRaw ? readVal(sortRaw).toLowerCase() : '';
+      const sort = (sortVal === 'asc' || sortVal === 'desc') ? sortVal : 'orig';
+      return { name, kind, lookupKey, date: dtVal, headWord: scMatch ? String(scMatch[1] || '').toUpperCase() : '', showLabel: truthy('showLabel'), showDirective: truthy('showDirective'), folded: boolTri('folded'), onlyUndone: truthy('onlyUndone'), sort: sort };
     }
     // ★ 2026-12-26：{include SCHEDULE="标题" DATE="YYYY-MM-DD"} 按「标题＋可选日期」查日程事件取 ev.notes。
     //   与 tlCollectGpScheduleList / tlGpScheduleMenuItems 完全同口径（清洗标题、DATE 可选、多条取首条）。
@@ -5211,13 +5216,20 @@
       const dateCtrl = kind === 'schedule' ? tlGpDrawerCtrl(box, 'scheduleDate') : null;
       const date = dateCtrl ? String(dateCtrl.value == null ? '' : dateCtrl.value).trim()
         : (pickParts[1] || String(box.getAttribute('data-gp-schedule-date') || ''));
+      // ★ 2026-12-31：onlyUndone=true 与 sort=asc|desc 只在非默认时写出（默认分别为 false／orig）。
+      const sortCtrl = tlGpDrawerCtrl(box, 'sort');
+      const sortValRaw = sortCtrl ? String(sortCtrl.value == null ? '' : sortCtrl.value).trim().toLowerCase() : '';
+      const sortVal = (sortValRaw === 'asc' || sortValRaw === 'desc') ? sortValRaw : 'orig';
       return ['{include', key + '=' + q(name)]
         .concat(kind === 'schedule' && date ? ['DATE=' + q(date)] : [])
         .concat([
           'showLabel=' + (b('showLabel') ? 'true' : 'false'),
           'showDirective=' + (b('showDirective') ? 'true' : 'false'),
           'folded=' + (b('folded') ? 'true' : 'false')
-        ]).join(' ') + '}';
+        ])
+        .concat(b('onlyUndone') ? ['onlyUndone=true'] : [])
+        .concat(sortVal !== 'orig' ? ['sort=' + sortVal] : [])
+        .join(' ') + '}';
     }
     // 🆕 2026-11-30：从「原文指令」(.gp-include-directive) 重置全部临时控件，
     //   让文本里改过的指令立即成为当前执行条件（⛔不写 .md，只重置临时参数并即时生效）。
@@ -5348,6 +5360,8 @@
         setCtrl('showLabel', p.showLabel, true);
         setCtrl('showDirective', p.showDirective === true, true);
         setCtrl('folded', p.folded === true, true);
+        setCtrl('onlyUndone', p.onlyUndone === true, true);
+        setCtrl('sort', p.sort || 'orig', false);
       }
       // 立即生效：whereuse 用重渲染（重搜＋payload 更新，内部含 GpDrawerSync）；
       //   其余走 ApplyGpParams（include 改名 / list / pmenu 过滤）＋ 组字同步。
@@ -6085,6 +6099,16 @@
       // ★ 2026-12-10：menu 框是容器，不是 include/list/pmenu 之一；通用参数只到这里为止。
       //   ⛔否则 includeName / pattern 会落进外层，把 .gp-menu-chips 整排覆写掉（翻页后菜单项消失真因）。
       if (box.classList && box.classList.contains('gp-menu-box') && box.getAttribute('data-gp-list-as-menu') !== '1') return;
+      // ★ 2026-12-31：include 的 onlyUndone（CSS 作用域 class）与 sort（即时重排 .vsr-seg）临时参数。
+      if (box.classList && box.classList.contains('gp-include-box')) {
+        if ('onlyUndone' in p) box.classList.toggle('gp-only-undone', p.onlyUndone === true);
+        if ('sort' in p) {
+          const S = window.GpDirectiveSchema || null;
+          if (S && typeof S.applyIncludeSortDom === 'function') S.applyIncludeSortDom(box.querySelector ? box.querySelector('.gp-include-body') : box, p.sort);
+          const sv = String(p.sort == null ? '' : p.sort).toLowerCase();
+          if (sv === 'asc' || sv === 'desc') box.setAttribute('data-gp-sort', sv); else box.removeAttribute('data-gp-sort');
+        }
+      }
       if ('includeName' in p && box.classList && box.classList.contains('gp-include-box')) {
         const nameCtrl = tlGpDrawerCtrl(box, 'includeName');
         const chosenRaw = String(p.includeName == null ? '' : p.includeName);
@@ -6220,11 +6244,11 @@
       const html = renderMarkdown(tlRenderNameRefs(tlRenderTermDefs(tlRenderNoteMarkersLines(prot.text))));
       return tlRestoreMacroDefLines(tlRestoreSourceDirectivesInBody(html, prot.payloads), macroDefProtect.payloads);
     }
-    function tlGpIncludeTextBodyHtml(raw, indexArg) {
+    function tlGpIncludeTextBodyHtml(raw, indexArg, opts) {
       // ★ 2026-12-30：VIEW 页签 HTML 已渲染完毕，直接透传，⛔不经 markdown 二次解析。
       const S = window.GpDirectiveSchema || {};
       const _vh = (typeof S.takeViewHtml === 'function') ? S.takeViewHtml(raw) : '';
-      if (_vh) return (typeof S.viewDisplayHtml === 'function') ? S.viewDisplayHtml(_vh) : _vh;
+      if (_vh) return (typeof S.viewDisplayHtml === 'function') ? S.viewDisplayHtml(_vh, opts) : _vh;
       const prepared = tlGpIncludeBodyProtectSetext(tlGpIncludeBodyCheckboxLines(raw));
       // ★ 2026-12-24：1～4 层交回完整展开链；仅进入前 _d>=3（即第 5 层内容）先保护源码指令只作文本。
       if (typeof tlRenderWithIncludes === 'function' && _tlIncludeBodyDepth < 5) {
@@ -6254,6 +6278,10 @@
       //   <img> 只带 data-gp-pic 文件名，真实 src 由各端「同目录路径解析」注入（见 noteResolveIncludePictures / tlHydrateIncludePictures）。
       const isPicture = kind === 'picture' || /\{include\s+picture\s*=/i.test(directive || '');
       const isSchedule = !isPicture && (kind === 'schedule' || /\{include\s+(?:SCHEDULE|STICKY)\s*=/i.test(directive || ''));
+      // ★ 2026-12-31：onlyUndone／sort 直接从原始指令 token 再解析（不改 render 回调签名）。
+      const incOpts = tlParseIncludeToken(directive || '');
+      const onlyUndone = incOpts.onlyUndone === true;
+      const sortMode = incOpts.sort || 'orig';
       let html;
       if (missing) {
         html = tlGpIncludeMissingHtml(name, kind, date);
@@ -6261,7 +6289,7 @@
         const pic = tlEscapeHtml(name || '');
         html = '<img class="gp-include-picture" data-gp-pic="' + pic + '" alt="' + pic + '">';
       } else {
-        html = tlGpIncludeTextBodyHtml(raw, indexArg);
+        html = tlGpIncludeTextBodyHtml(raw, indexArg, incOpts);
       }
       // <fieldset> 的 <legend> 天然骑在虚线边框顶部左上角。
       //   用 div 时 legend 无效，故整包改用 fieldset（display:block，能合法包 <p>/<ul>）。
@@ -6288,12 +6316,13 @@
       const incKind = String(kind || 'name').toLowerCase();
       const paramBar = tlGpTempBar([
         incKind === 'picture' ? '' : (isSchedule ? tlGpScheduleNameSelectHtml(name, date) : tlGpNameSelectHtml(incKind === 'term' ? 'TERM' : 'NAME', name, nameChoices)),
-        tlGpSchemaToggles('include', { showLabel: !!showLabel, showDirective: !!showDirective, folded: !!folded })
+        tlGpSchemaToggles('include', { showLabel: !!showLabel, showDirective: !!showDirective, folded: !!folded, onlyUndone: onlyUndone, sort: sortMode })
       ]);
       const schedAttrs = isSchedule
         ? ' data-gp-schedule-date="' + tlEscapeHtml(date || '') + '" data-gp-schedule-head="' + tlEscapeHtml(headWord || 'SCHEDULE') + '"'
         : '';
-      return '<fieldset class="gp-include-box" data-gp-include="' + tlEscapeHtml(name) + '" data-gp-include-kind="' + tlEscapeHtml(kind || 'name') + '"' + schedAttrs + '>' + legend + dirHtml + tlGpDrawerHtml(paramBar, directive) +
+      const optAttrs = (onlyUndone ? ' gp-only-undone' : '') + (sortMode !== 'orig' ? ' data-gp-sort="' + tlEscapeHtml(sortMode) + '"' : '');
+      return '<fieldset class="gp-include-box' + optAttrs + '" data-gp-include="' + tlEscapeHtml(name) + '" data-gp-include-kind="' + tlEscapeHtml(kind || 'name') + '"' + schedAttrs + '>' + legend + dirHtml + tlGpDrawerHtml(paramBar, directive) +
         '<div class="gp-include-body">' + html + '</div></fieldset>';
     }
     function tlGpScheduleNameSelectHtml(current, date) {

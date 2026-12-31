@@ -2543,6 +2543,21 @@ body.dark .cal-sticky-src-badge.is-view { color: #c4b5fd; }
   clip: rect(0 0 0 0) !important; clip-path: inset(50%) !important;
   visibility: hidden !important; pointer-events: none !important;
 }
+/* ★ 2026-12-31：{include ... onlyUndone=true}「只看未完成」只作用于该结果框内（纯 CSS :has 判定，同口径） */
+.gp-include-box.gp-only-undone .ev-md-check.done {
+  position: absolute !important; left: 0; top: 0; width: 1px; height: 1px;
+  margin: 0 !important; padding: 0 !important; overflow: hidden !important;
+  clip: rect(0 0 0 0) !important; clip-path: inset(50%) !important;
+  visibility: hidden !important; pointer-events: none !important;
+}
+.gp-include-box.gp-only-undone .md-unit:not(:has(.ev-md-check)),
+.gp-include-box.gp-only-undone .md-unit:has(.ev-md-check.done):not(:has(.ev-md-check:not(.done))) {
+  position: absolute !important; left: 0; top: 0; width: 1px; height: 1px;
+  margin: 0 !important; padding: 0 !important; overflow: hidden !important;
+  clip: rect(0 0 0 0) !important; clip-path: inset(50%) !important;
+  visibility: hidden !important; pointer-events: none !important;
+}
+.gp-temp-select select { margin: 0; padding: 0 .2em; font-size: inherit; }
 /* 🆕 便利貼內 checkbox：内框＝字體色、外框＝金色；兩者最細線緊密嵌套無縫隙；框＝字體大小（em 相對單位）
    （僅作用於便利貼正文 .cal-sticky-body，不動主畫面 .ev-notes 的 checkbox） */
 .cal-sticky-body .ev-cb {
