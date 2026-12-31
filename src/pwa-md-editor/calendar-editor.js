@@ -6061,6 +6061,14 @@ function calMacroRestoreErrors(html, errors) {
   return out;
 }
 // ── 從 block.fg / block.bg 生成 .md-unit.is-gp 的 inline style（2026-11-09，與桌面 tlGpInlineStyle 同口徑） ──
+function calGpFenceKey(uid, b) {
+  // 🆕 2026-12-31：每个围栏各自的稳定 key（同一便利贴内多个围栏互不影响）
+  return 'cal|' + String(uid == null ? '' : uid) + '|' + (b ? (b.start + '-' + b.end + '|' + (b.name || b.termName || '')) : '');
+}
+function calGpWidthShell(html, key) {
+  // 🆕 2026-12-31：围栏小事件群显示宽度倍率壳（胶囊/档位/滚动壳由共享 /vsr.js 产出，⛔不另造）
+  return (typeof window !== 'undefined' && typeof window.gpFenceWidthShellHtml === 'function') ? window.gpFenceWidthShellHtml(html, key) : html;
+}
 function calGpInlineStyle(b) {
   const parts = [];
   if (b.fg) parts.push('--gp-fg:' + b.fg);
@@ -6372,12 +6380,13 @@ function calRenderNotesCore(notes, uid, forceEditable) {
       const chunkHtml = isGp && roDot
         ? chunkRaw.replace(/<button\b[^>]*\bclass="ev-md-edit"[^>]*>✎<\/button>/g, '')
         : chunkRaw;
-      out += '<div class="md-unit' + (isGp ? ' is-gp' : '') + '"' +
+      const unitHtml = '<div class="md-unit' + (isGp ? ' is-gp' : '') + '"' +
         (isGp && b.anim ? ' data-gp-anim="' + b.anim + '"' : '') +
         (isGp && b.railStyle ? ' data-gp-rail="' + b.railStyle + '"' : '') +
         (isGp && b.name ? ' data-gp-name="' + escapeHtml(b.name) + '"' : '') +
         (isGp && b.termName ? ' data-gp-term="' + escapeHtml(b.termName) + '"' : '') +
         (isGp ? calGpInlineStyle(b) : '') + '>' + roBtn + renderChunk(chunkHtml, b.start) + '</div>';
+      out += isGp ? calGpWidthShell(unitHtml, calGpFenceKey(uid, b)) : unitHtml;
       cursor = b.end + 1;
     });
     if (cursor < dLines.length) out += renderChunk(dLines.slice(cursor).join('\n'), cursor);
@@ -6412,7 +6421,7 @@ function calRenderNotesCore(notes, uid, forceEditable) {
     const gpBadges = (b.type === 'gp') ? calGpBadgesHtml(b) : '';
     const seq = editSeqByLine.get(b.start) || 0;
     const seqText = seq ? '<span class="gp-edit-seq-text">' + seq + '</span>' : '';
-    out += '<div class="md-unit' + gpCls + '"' +
+    const unitHtml = '<div class="md-unit' + gpCls + '"' +
       (b.type === 'gp' && b.anim ? ' data-gp-anim="' + b.anim + '"' : '') +
       (b.type === 'gp' && b.railStyle ? ' data-gp-rail="' + b.railStyle + '"' : '') +
       // ★ 与桌面 tlRenderNotes canEdit 分支同口径：便利贴是 forceEditable=true，若这里不输出
@@ -6427,6 +6436,7 @@ function calRenderNotesCore(notes, uid, forceEditable) {
       ' title="編輯' + calMdUnitTypeName(b.type) + '" onclick="calOpenEditBlockDialog(event,\'' + escapeHtml(uid) +
       '\',' + b.start + ',' + b.end + ',\'' + b.type + '\')">' + seqText + '✎</button>' +
       calRenderWithIncludes(prepared, gpIncludeIndex, b.start) + '</div>';
+    out += b.type === 'gp' ? calGpWidthShell(unitHtml, calGpFenceKey(uid, b)) : unitHtml;
   });
   return injectMenus(out);
 }

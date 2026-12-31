@@ -917,6 +917,32 @@ body {
 .md-table-scroll::-webkit-scrollbar-track { background: transparent; }
 .md-table-scroll::-webkit-scrollbar-thumb { background: rgba(120,120,120,.5); border-radius: 999px; border: .17em solid transparent; background-clip: content-box; }
 .md-table-scroll::-webkit-scrollbar-thumb:hover { background: rgba(120,120,120,.8); background-clip: content-box; }
+/* 🆕 2026-12-31：围栏小事件群显示宽度倍率（与 MD 表格同档位、同胶囊口径；--gp-fence-max-w 纯内存写入） */
+.gp-width-shell { display: flex; flex-direction: column; margin: 0 0 .45em 0; }
+.gp-width-btn {
+  align-self: flex-end; margin: 0 0 .1em; padding: .05em .45em;
+  font: inherit; font-size: .78em; line-height: 1.25;
+  cursor: pointer; user-select: none;
+  border: 1px solid var(--gp-border, rgba(127,127,127,.45)); border-radius: 999px;
+  background-color: rgba(127,127,127,.08); color: var(--ev-muted, #888);
+}
+.gp-width-btn:hover { color: var(--ev-text, #333); }
+.gp-width-scroll > .md-unit.is-gp { margin-bottom: 0; }
+.gp-width-shell > .gp-width-scroll > .md-unit.is-gp:has(.gp-badges) { margin-top: .3em; }
+.gp-width-shell:not([data-gp-fence-width="note"]) .gp-width-scroll {
+  overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch;
+  padding: 6px; margin: -6px;
+}
+.gp-width-shell:not([data-gp-fence-width="note"]) .gp-width-scroll > .md-unit.is-gp {
+  width: max-content; min-width: 100%; max-width: var(--gp-fence-max-w, 100%);
+}
+.gp-width-scroll::-webkit-scrollbar { height: .6em; }
+.gp-width-scroll::-webkit-scrollbar-track { background: transparent; }
+.gp-width-scroll::-webkit-scrollbar-thumb { background: rgba(120,120,120,.5); border-radius: 999px; border: .17em solid transparent; background-clip: content-box; }
+.gp-width-scroll::-webkit-scrollbar-thumb:hover { background: rgba(120,120,120,.8); background-clip: content-box; }
+.cal-sticky-body > .gp-width-shell:last-child,
+.ev-notes > .gp-width-shell:last-child,
+.ev-tip-notes > .gp-width-shell:last-child { margin-bottom: 0; }
 .gp-enum-chip {
   font: inherit; font-size: .85em; padding: .3em .65em; white-space: nowrap;
   border: 1px solid rgba(212,175,55,.55); border-radius: 999px;

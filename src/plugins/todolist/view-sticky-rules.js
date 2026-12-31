@@ -5818,7 +5818,7 @@
       if (gpAlert) badges.push('<span class="gp-badge gp-badge-alert" title="ALERT 闹铃">\u{1F514}</span>');
       if (badges.length) gpBadges = '<span class="gp-badges">' + badges.join('') + '</span>';
     }
-    return '<div class="vsr-sort-unit" data-sort-date="' + D.esc(sd) + '" data-cr-date="' + D.esc(cr) + '"><div class="md-unit' + (isGp ? ' is-gp' : '') + '"' +
+    const unitHtml = '<div class="md-unit' + (isGp ? ' is-gp' : '') + '"' +
       (isGp && /^(pulse|scan|data|aurora|orbit|arc|holo|signal|glitch)$/.test(gpAnim || '') ? ' data-gp-anim="' + gpAnim + '"' : '') +
       (isGp && gpRailStyle ? ' data-gp-rail="' + gpRailStyle + '"' : '') +
       (isGp && gpName ? ' data-gp-name="' + D.esc(gpName) + '"' : '') +
@@ -5828,7 +5828,11 @@
       gpBadges + dot + gpRenderWithIncludes(renderChunk, (t) => {
         const p = isGp ? gpCheckboxLines(t, deps) : t;
         return D.markdown(D.nameRefs(D.termDefs(noteMarkersLines(p, D))));
-      }, D) + '</div></div>';
+      }, D) + '</div>';
+    // 🆕 2026-12-31：围栏小事件群外包宽度倍率壳（与 MD 表格同档位胶囊；非 gp 单元不动）
+    const vkey = isGp ? ('vsr|' + String(selfKey == null ? '' : selfKey) + '|' + (first.line != null ? first.line : '') + '-' + (last.line != null ? last.line : '') + '|' + (gpName || gpTermName || '')) : '';
+    const bodyHtml = isGp ? gpFenceWidthShellHtml(unitHtml, vkey) : unitHtml;
+    return '<div class="vsr-sort-unit" data-sort-date="' + D.esc(sd) + '" data-cr-date="' + D.esc(cr) + '">' + bodyHtml + '</div>';
   }
   // ===== 2026-12-28：投影贴逐事件渲染缓存 =====
   // 编辑单个行程时，其余行程的命中块 HTML 完全不变；按「本事件指纹 + 其余事件指纹 + 规则/段落」
@@ -5950,7 +5954,8 @@
     if (!r.segments.some(segmentHasCondition)) return null;   // 全部段落都没条件＝还没填好
     const key = viewKeyOf(r.id);
     const cacheCtx = vsrGroupCacheContext(events, vsrFnvHash(JSON.stringify([
-      r.id, r.title, r.enabled, r.emptyBehavior, r.notify, r.notifySeconds, r.segments
+      r.id, r.title, r.enabled, r.emptyBehavior, r.notify, r.notifySeconds, r.segments,
+      gpFenceWidthVersion()   // 🆕 2026-12-31：围栏宽度胶囊文案/内联宽度随各围栏档位变化，必须进缓存 key
     ])));
     const base = {
       key, idx: 0, view: true, customView: true, ruleId: r.id,
@@ -6131,6 +6136,8 @@
       _gpTableMaxW = next;
       document.documentElement.style.setProperty('--gp-table-max-w', next);
     }
+    _gpFenceWidthVersion++;
+    gpRefreshFenceWidthShells();
     return w;
   }
   function gpTableWidthStep() { return GP_TABLE_WIDTH_STEPS[_gpTableWidthIdx]; }
@@ -6159,6 +6166,75 @@
     if (e.preventDefault) e.preventDefault();
     gpCycleTableWidth();
   }
+
+  // ══ 🆕 2026-12-31：围栏小事件群显示宽度倍率（纯内存、不存值、每个围栏各自独立） ══
+  //   档位与 MD 表格共用同一组 GP_TABLE_WIDTH_STEPS（倍率完全一致），状态按围栏 key 独立存放、默认「便利贴同宽」。
+  //   默认 note 档：围栏维持原自动宽度（文字照常换行，零回归）；
+  //   其余档位：围栏内容最大宽＝显示器宽度×倍率（shell 内联 --gp-fence-max-w），超宽在 .gp-width-scroll 内横向滚动。
+  var GP_FENCE_WIDTH_STEPS = GP_TABLE_WIDTH_STEPS;
+  var _gpFenceWidthMap = new Map();
+  var _gpFenceWidthVersion = 1;
+  function gpFenceEscAttr(s) {
+    return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+  function gpFenceWidthIdxOf(key) {
+    var v = _gpFenceWidthMap.get(String(key == null ? '' : key));
+    return (typeof v === 'number' && isFinite(v)) ? v : 0;
+  }
+  function gpFenceWidthStepOf(key) { return GP_FENCE_WIDTH_STEPS[gpFenceWidthIdxOf(key)]; }
+  function gpFenceWidthLabel() { return GP_FENCE_WIDTH_STEPS[0].label; }
+  function gpFenceWidthVersion() { return _gpFenceWidthVersion; }
+  function gpFenceWidthMaxOf(key) {
+    return gpTableMaxFor(gpFenceWidthStepOf(key), _gpScreenWidthPx || gpScreenWidthPx() || 1512);
+  }
+  function gpFenceWidthShellHtml(inner, key) {
+    var k = String(key == null ? '' : key);
+    var step = gpFenceWidthStepOf(k);
+    var max = gpFenceWidthMaxOf(k);
+    return '<div class="gp-width-shell" data-gp-fence-width="' + step.key + '" data-gp-fence-key="' + gpFenceEscAttr(k) +
+      '" style="--gp-fence-max-w:' + max + '"><button type="button" class="gp-width-btn" data-gp-fence-width-btn data-gp-fence-width="' + step.key +
+      '" title="点击切换本围栏显示宽度（便利贴同宽→0.6→0.8→1→1.2→1.5）">' + step.label +
+      '</button><div class="gp-width-scroll">' + inner + '</div></div>';
+  }
+  function gpFenceWidthSyncShell(shell, key) {
+    if (!shell || !shell.style) return;
+    var step = gpFenceWidthStepOf(key);
+    var max = gpFenceWidthMaxOf(key);
+    shell.style.setProperty('--gp-fence-max-w', max);
+    shell.setAttribute('data-gp-fence-width', step.key);
+    var b = shell.querySelector ? shell.querySelector('[data-gp-fence-width-btn]') : null;
+    if (b) { b.textContent = step.label; b.setAttribute('data-gp-fence-width', step.key); }
+  }
+  function gpRefreshFenceWidthShells() {
+    if (typeof document === 'undefined' || !document.querySelectorAll) return;
+    var shells = document.querySelectorAll('.gp-width-shell[data-gp-fence-key]');
+    for (var i = 0; i < shells.length; i++) {
+      var sh = shells[i];
+      gpFenceWidthSyncShell(sh, String(sh.getAttribute('data-gp-fence-key') || ''));
+    }
+  }
+  function gpApplyFenceWidth(idx, key) {
+    var k = String(key == null ? '' : key);
+    var n = GP_FENCE_WIDTH_STEPS.length;
+    var next = ((idx % n) + n) % n;
+    _gpFenceWidthMap.set(k, next);
+    if (_gpFenceWidthMap.size > 4000) _gpFenceWidthMap.delete(_gpFenceWidthMap.keys().next().value);
+    _gpFenceWidthVersion++;
+    return GP_FENCE_WIDTH_STEPS[next];
+  }
+  function gpCycleFenceWidth(key) { return gpApplyFenceWidth(gpFenceWidthIdxOf(key) + 1, key); }
+  function gpOnFenceWidthClick(e) {
+    var target = e && e.target;
+    if (!target || !target.closest) return;
+    var btn = target.closest('[data-gp-fence-width-btn]');
+    if (!btn) return;
+    if (e.stopPropagation) e.stopPropagation();
+    if (e.preventDefault) e.preventDefault();
+    var shell = btn.closest ? btn.closest('.gp-width-shell') : null;
+    var key = shell ? String(shell.getAttribute('data-gp-fence-key') || '') : '';
+    gpCycleFenceWidth(key);
+    gpFenceWidthSyncShell(shell, key);
+  }
   if (typeof window !== 'undefined') {
     gpSyncScreenWidth();
     gpApplyTableWidth(_gpTableWidthIdx);
@@ -6168,10 +6244,17 @@
     window.gpTableWidthLabel = gpTableWidthLabel;
     window.gpApplyTableWidth = gpApplyTableWidth;
     window.gpCycleTableWidth = gpCycleTableWidth;
+    window.gpFenceWidthLabel = gpFenceWidthLabel;
+    window.gpFenceWidthVersion = gpFenceWidthVersion;
+    window.gpFenceWidthShellHtml = gpFenceWidthShellHtml;
+    window.gpFenceWidthIdxOf = gpFenceWidthIdxOf;
+    window.gpApplyFenceWidth = gpApplyFenceWidth;
+    window.gpCycleFenceWidth = gpCycleFenceWidth;
   }
   if (typeof document !== 'undefined') {
     // 捕获阶段拦截：避免胶囊点击冒泡到便利贴/主窗的正文点击委托
     document.addEventListener('click', gpOnTableWidthClick, true);
+    document.addEventListener('click', gpOnFenceWidthClick, true);
   }
 
   global.ViewStickyRules = {
@@ -6206,6 +6289,13 @@
     gpCycleTableWidth: gpCycleTableWidth,
     gpApplyIncludeViewDisplay: gpApplyIncludeViewDisplay,
     gpApplyIncludeViewDisplayHtml: gpApplyIncludeViewDisplayHtml,
-    gpToggleIncludeViewDisplay: gpToggleIncludeViewDisplay
+    gpToggleIncludeViewDisplay: gpToggleIncludeViewDisplay,
+    // ★ 2026-12-31：围栏小事件群显示宽度倍率（与 MD 表格同档位、每个围栏各自独立）
+    gpFenceWidthLabel: gpFenceWidthLabel,
+    gpFenceWidthVersion: gpFenceWidthVersion,
+    gpFenceWidthShellHtml: gpFenceWidthShellHtml,
+    gpFenceWidthIdxOf: gpFenceWidthIdxOf,
+    gpApplyFenceWidth: gpApplyFenceWidth,
+    gpCycleFenceWidth: gpCycleFenceWidth
   };
 })(typeof window !== 'undefined' ? window : globalThis);

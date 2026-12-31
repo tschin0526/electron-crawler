@@ -1089,6 +1089,12 @@
 //       所有接受 STICKY/SCHEDULE 的指令（list/toMenu/enum/include/locate）同口径；
 //       LITE 无 __view__ 投影贴，函数名/签名对齐返回空。资源戳 lite-view-sticky-20261230；
 //       APP_VERSION/manifest 1.10.280→1.10.281。
+// v474（2026-12-31）：宽度胶囊再下移贴紧 TERM/名称徽标（任意徽标围栏 margin-top .3em）；资源戳 lite-fence-tight-20261231；1.10.285→1.10.286。
+// v473（2026-12-31）：宽度胶囊下移贴紧名称/TERM 胶囊；资源戳 lite-fence-gap-20261231；1.10.284→1.10.285。
+// v472（2026-12-31）：围栏小事件群支持显示宽度倍率（与 MD 表格共用 GP_TABLE_WIDTH_STEPS 六档，独立状态默认「便利贴同宽」）；
+//       /vsr.js 新增 gpFenceWidthShellHtml / gpApplyFenceWidth / gpCycleFenceWidth 与捕获点击委托，
+//       style.css / calendar-editor.js / /vsr.js 改动；资源查询戳刷为 lite-fence-width-20261231；
+//       APP_VERSION/manifest 1.10.283→1.10.284。
 // v471（2026-12-31）：{include} 新增 onlyUndone（只看未完成，CSS :has 作用域）与 sort=orig|asc|desc（VIEW 小事件排序，
 //       与便利贴 viewSortContainer 同口径）；共享 /gp-directive-schema.js 新增 SELECT_PARAMS 与视图排序工具，
 //       calendar-editor.js / /vsr.js / marker-quick-insert-main.js 与 style.css 改动；
@@ -1096,23 +1102,23 @@
 // v470（2026-12-30）：include 结果框/独立窗体透传 VIEW .vsr-display 页签 HTML 并套用共享页签默认，
 //       stripViewPayload 加剥 data-gp-whereuse-hits；LITE 无 __view__，函数名/签名对齐。
 //       资源戳 lite-view-tabs-20261230；APP_VERSION/manifest 1.10.281→1.10.282。
-const CACHE_NAME = 'md-editor-lite-v471';
+const CACHE_NAME = 'md-editor-lite-v474';
 const ASSETS = [
   './',
   './index.html',
-  './style.css?v=lite-include-params-20261231',
+  './style.css?v=lite-fence-tight-20261231',
   './lunar.js',
   './almanac-s2t.js',
   './app.js',
   './md-renderer.js?v=lite-table-perf-20261226',
   './md-table-grid.js',
-  './calendar-editor.js?v=lite-include-params-20261231',
-  '/vsr.js?v=lite-include-params-20261231',
+  './calendar-editor.js?v=lite-fence-tight-20261231',
+  '/vsr.js?v=lite-fence-tight-20261231',
   './marker-quick-insert-lite.js?v=lite-locate-quick-20261227',
   './sticky-settings.js',
   './sticky-notes.js',
-  '/marker-quick-insert-main.js?v=lite-include-params-20261231',
-  '/gp-directive-schema.js?v=lite-include-params-20261231',
+  '/marker-quick-insert-main.js?v=lite-fence-tight-20261231',
+  '/gp-directive-schema.js?v=lite-fence-tight-20261231',
   './manifest.json',
   './icon.svg',
   './icon-180.png',

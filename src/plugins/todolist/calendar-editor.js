@@ -3925,6 +3925,14 @@
     }
     // ── 從 block.fg / block.bg 生成 .md-unit.is-gp 的 inline style（2026-11-09） ──
     //   未設定的屬性 → 回傳空字串，CSS 靠 var 兜底。
+    function tlGpFenceKey(uid, b) {
+      // 🆕 2026-12-31：每个围栏各自的稳定 key（同一便利贴内多个围栏互不影响）
+      return 'tl|' + String(uid == null ? '' : uid) + '|' + (b ? (b.start + '-' + b.end + '|' + (b.name || b.termName || '')) : '');
+    }
+    function tlGpWidthShell(html, key) {
+      // 🆕 2026-12-31：围栏小事件群显示宽度倍率壳（胶囊/档位/滚动壳由共享 view-sticky-rules.js 产出，⛔不另造）
+      return (typeof window !== 'undefined' && typeof window.gpFenceWidthShellHtml === 'function') ? window.gpFenceWidthShellHtml(html, key) : html;
+    }
     function tlGpInlineStyle(b) {
       const parts = [];
       if (b.fg) parts.push('--gp-fg:' + b.fg);
@@ -4166,7 +4174,7 @@
           const chunkHtml = isGp && roDot
             ? chunkRaw.replace(/<button\b[^>]*\bclass="ev-md-edit"[^>]*>✎<\/button>/g, '')
             : chunkRaw;
-          out += '<div class="md-unit' + (isGp ? ' is-gp' : '') + '"' +
+          const unitHtml = '<div class="md-unit' + (isGp ? ' is-gp' : '') + '"' +
             (isGp && b.anim ? ' data-gp-anim="' + b.anim + '"' : '') +
             (isGp && b.railStyle ? ' data-gp-rail="' + b.railStyle + '"' : '') +
             (isGp && b.name ? ' data-gp-name="' + tlEscapeHtml(b.name) + '"' : '') +
@@ -4174,6 +4182,7 @@
             (isGp ? tlGpInlineStyle(b) : '') + '>' +
             (isGp ? tlGpBadgesHtml(b) : '') + roBtn +
             renderChunk(isGp ? tlSeparateGpHorizontalRules(chunkHtml) : chunkHtml) + '</div>';
+          out += isGp ? tlGpWidthShell(unitHtml, tlGpFenceKey(uid, b)) : unitHtml;
           cursor = b.end + 1;
         });
         if (cursor < dLines.length) out += renderChunk(dLines.slice(cursor).join('\n'));
@@ -4220,7 +4229,7 @@
         const mkOne = (b.start === b.end && /^\s*(?:[-*>]\s+)?\[\[[^\]\n]+\]\]\s*$/.test(chunk)) ? ' data-mk="1"' : '';
         const seq = seqByLine.get(b.start) || 0;
         const seqText = seq ? '<span class="gp-edit-seq-text">' + seq + '</span>' : '';
-        out += '<div class="md-unit' + gpCls + '"' +
+        const unitHtml = '<div class="md-unit' + gpCls + '"' +
           (b.type === 'gp' && b.anim ? ' data-gp-anim="' + b.anim + '"' : '') +
           (b.type === 'gp' && b.railStyle ? ' data-gp-rail="' + b.railStyle + '"' : '') +
           (b.type === 'gp' && b.name ? ' data-gp-name="' + tlEscapeHtml(b.name) + '"' : '') +
@@ -4231,6 +4240,7 @@
           ' data-uid="' + uidAttr + '" data-start="' + b.start + '" data-end="' + b.end + '" data-type="' + b.type + '"' + mkOne +
           ' onclick="tlOpenEditBlockDialog(event,\'' + uidAttr + '\',' + b.start + ',' + b.end + ',\'' + b.type + '\')">' + seqText + '\u270e</button>' +
           inner + '</div>';
+        out += b.type === 'gp' ? tlGpWidthShell(unitHtml, tlGpFenceKey(uid, b)) : unitHtml;
       });
       // ★ 统一还原隐藏 payload：此时 termDefs/nameRefs/renderMarkdown 都已结束，
       //   payload JSON 里的 [[…]] 不会再被当 Markdown 渲染，data 属性引号保持完整。

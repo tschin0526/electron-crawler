@@ -187,6 +187,31 @@
     .md-table-scroll::-webkit-scrollbar-track { background: transparent; }
     .md-table-scroll::-webkit-scrollbar-thumb { background: rgba(120,120,120,.5); border-radius: 999px; border: .17em solid transparent; background-clip: content-box; }
     .md-table-scroll::-webkit-scrollbar-thumb:hover { background: rgba(120,120,120,.8); background-clip: content-box; }
+    /* 🆕 2026-12-31：围栏小事件群显示宽度倍率（与 MD 表格同档位、同胶囊口径；--gp-fence-max-w 纯内存写入） */
+    .gp-width-shell { display: flex; flex-direction: column; margin: 0 0 .45em 0; }
+    .gp-width-btn {
+      align-self: flex-end; margin: 0 0 .1em; padding: .05em .45em;
+      font: inherit; font-size: .78em; line-height: 1.25;
+      cursor: pointer; user-select: none; -webkit-app-region: no-drag;
+      border: 1px solid var(--gp-border, rgba(127,127,127,.45)); border-radius: 999px;
+      background-color: rgba(127,127,127,.08); color: var(--ev-muted, #888);
+    }
+    .gp-width-btn:hover { color: var(--ev-text, #333); }
+    .gp-width-scroll > .md-unit.is-gp { margin-bottom: 0; }
+    /* 有名称徽标的围栏：宽度胶囊尽量下移贴紧 TERM/名称胶囊（原 margin-top 1.2em 是给无胶囊上文的场景） */
+    #body .gp-width-shell > .gp-width-scroll > .md-unit.is-gp:has(.gp-badges) { margin-top: .3em; }
+    /* 默认 note 档（便利贴同宽）：围栏维持原自动宽度、不裁切；其余档位才启用内容宽度上限 + 横向滚动 */
+    .gp-width-shell:not([data-gp-fence-width="note"]) .gp-width-scroll {
+      overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch;
+      padding: 6px; margin: -6px;
+    }
+    .gp-width-shell:not([data-gp-fence-width="note"]) .gp-width-scroll > .md-unit.is-gp {
+      width: max-content; min-width: 100%; max-width: var(--gp-fence-max-w, 100%);
+    }
+    .gp-width-scroll::-webkit-scrollbar { height: .6em; }
+    .gp-width-scroll::-webkit-scrollbar-track { background: transparent; }
+    .gp-width-scroll::-webkit-scrollbar-thumb { background: rgba(120,120,120,.5); border-radius: 999px; border: .17em solid transparent; background-clip: content-box; }
+    .gp-width-scroll::-webkit-scrollbar-thumb:hover { background: rgba(120,120,120,.8); background-clip: content-box; }
     .gp-enum-chip {
       font: inherit; font-size: .85em; padding: .3em .65em; white-space: nowrap;
       border: 1px solid rgba(212,175,55,.55); border-radius: 999px;
@@ -438,8 +463,10 @@
        ③ 旧版 VIEW：.md-unit 直接挂在 .vsr-seg 下（normalizeViewSortUnits 会补 class）。
        间距数值仍只由上一行的 .45em 单一来源决定。 */
     #body > .md-unit:last-child,
+    #body > .gp-width-shell:last-child,
     #body .vsr-seg > .md-unit:last-child,
-    #body .vsr-seg > .vsr-sort-unit:last-child > .md-unit { margin-bottom: 0; }
+    #body .vsr-seg > .vsr-sort-unit:last-child > .md-unit,
+    #body .vsr-seg > .vsr-sort-unit:last-child > .gp-width-shell { margin-bottom: 0; }
     #body .md-unit > *:first-child { margin-top: 0; }
     #body .md-unit > *:last-child { margin-bottom: 0; }
     /* 🆕 小事件群（{gp} 连续同组行＝一个编辑小圆点区块）：最细外框，
