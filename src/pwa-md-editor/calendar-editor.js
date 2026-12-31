@@ -1540,7 +1540,11 @@ function calCleanScheduleTitle(s) {
 function calFindScheduleEventForInclude(title, date) {
   const S = window.GpDirectiveSchema || {};
   if (typeof S.findScheduleRow !== 'function') return null;
-  return S.findScheduleRow(calCollectGpScheduleList(), title, date, calCleanScheduleTitle);
+  const hit = S.findScheduleRow(calCollectGpScheduleList(), title, date, calCleanScheduleTitle);
+  if (!hit) return null;
+  // ★ 2026-12-31：清单行不含 notes → 按 uid 回查完整事件；VIEW 行自带 notes/html。
+  if (hit.isView) return hit;
+  return (state.calEvents || []).find((x) => x && String(x.uid || '') === String(hit.uid || '')) || hit;
 }
 // ★ 2026-12-24：与桌面 tl 同口径——{include} 递归展开时整颗保护 {menu ...} token，
 //   避免 menu 选项内的 {include} 被外层 include 递归提前吃掉（串内容／开标签断裂／双 observer 死循环）。
@@ -2208,28 +2212,33 @@ function calGpDirectiveMatchList(text) {
   while ((m = re.exec(source))) out.push({ text: m[0], index: m.index });
   // ★ {menu} 内层含完整花刮号指令，必须按配对扫描整颗 token（⛔[^\}]* 会截断）。
   //   这里内联扫描（⛔不直接调 calScanMenuTokens）：写回验证脚本会单独抽取本函数实跑。
+  // ★ 2026-12-31：递归扫描所有 {menu ...}（含嵌套在另一颗 {menu} 内的内层指令）。
   const headRe = /\{\s*menu\b/i;
-  let from = 0;
-  for (;;) {
-    const hm = headRe.exec(source.slice(from));
-    if (!hm) break;
-    const start = from + hm.index;
-    let depth = 0, i = start, quote = '';
-    for (; i < source.length; i++) {
-      const c = source[i];
-      if (quote) { if (c === quote) quote = ''; continue; }
-      if (c === '"' || c === "'" || c === '\u201C' || c === '\u2018') {
-        quote = (c === '\u201C') ? '\u201D' : (c === '\u2018') ? '\u2019' : c;
-        continue;
+  function scanMenu(from, limit) {
+    let pos = from;
+    for (;;) {
+      const hm = headRe.exec(source.slice(pos, limit));
+      if (!hm) break;
+      const start = pos + hm.index;
+      let depth = 0, i = start, quote = '';
+      for (; i < limit; i++) {
+        const c = source[i];
+        if (quote) { if (c === quote) quote = ''; continue; }
+        if (c === '"' || c === "'" || c === '\u201C' || c === '\u2018') {
+          quote = (c === '\u201C') ? '\u201D' : (c === '\u2018') ? '\u2019' : c;
+          continue;
+        }
+        if (c === '{') depth++;
+        else if (c === '}') { depth--; if (depth === 0) { i++; break; } }
       }
-      if (c === '{') depth++;
-      else if (c === '}') { depth--; if (depth === 0) { i++; break; } }
+      if (i <= start) break;
+      out.push({ text: source.slice(start, i), index: start });
+      scanMenu(start + 1, i - 1);
+      pos = i;
     }
-    if (i <= start) break;
-    out.push({ text: source.slice(start, i), index: start });
-    from = i;
   }
-  out.sort((a, b) => a.index - b.index);
+  scanMenu(0, source.length);
+  out.sort((a, b) => a.index - b.index || b.text.length - a.text.length);
   return out;
 }
 function calGpDirectiveReplaceInNotes(text, oldDir, newDir, ordinals) {
@@ -3086,7 +3095,19 @@ function calGpIncludeTextBodyHtml(raw, indexArg, opts) {
     const prot = (_calIncludeBodyDepth >= 3) ? calProtectSourceDirectivesInBody(prepared) : { text: prepared, payloads: [] };
     _calIncludeBodyDepth++;
     try {
-      const html = calRenderWithIncludes(prot.text, idx, 0);
+      // ★ 2026-12-31：include 正文块级围栏感知渲染（与桌面 VIEW 共用 /vsr.js 单一来源）
+      const V = (typeof window !== 'undefined' && window.ViewStickyRules) || {};
+      const html = (_calIncludeBodyDepth < 4 && typeof V.gpIncludeFenceRender === 'function')
+        ? V.gpIncludeFenceRender(prot.text, (s) => calRenderWithIncludes(s, idx, 0), {
+            esc: escapeHtml,
+            termDefs: (s) => calRenderTermDefs(s),
+            inlineStyle: calGpInlineStyle,
+            badges: calGpBadgesHtml,
+            stripMarkers: calStripGpMarkers,
+            widthShell: calGpWidthShell,
+            keyPrefix: 'cal'
+          })
+        : calRenderWithIncludes(prot.text, idx, 0);
       return prot.payloads.length ? calRestoreSourceDirectivesInBody(html, prot.payloads) : html;
     } finally { _calIncludeBodyDepth--; }
   }
@@ -3164,9 +3185,26 @@ function calGpScheduleNameSelectHtml(current, date) {
 // ★ 2026-12-23：与桌面 tl / VIEW 同口径——全局隐藏 payload 按「单次渲染文档」只附加一次，
 //   嵌套 include/menu 递归与同一 notes 内的多个块共享 whereuse 命中收集器。
 let _calGpPass = null;
+// ★ 2026-12-31：懒渲染缓存按文档版本精准失效——单次顶层 pass 起算一次 state.calEvents 指纹
+//   （数组引用未变即复用，避免每次渲染重复哈希）。
+let _calDocRevEvents = null;
+function calGpDocRevSync() {
+  const V = window.ViewStickyRules || {};
+  if (typeof V.gpLazyDocRevFingerprint !== 'function' || typeof V.gpLazyDocRevSet !== 'function') return;
+  const evs = Array.isArray(state.calEvents) ? state.calEvents : [];
+  if (evs === _calDocRevEvents) return;
+  _calDocRevEvents = evs;
+  let s = '';
+  for (let i = 0; i < evs.length; i++) {
+    const e = evs[i] || {};
+    s += '\u0001' + String(e.uid || '') + '\u0001' + String(e.title || '') + '\u0001' + String(e.notes || '');
+  }
+  V.gpLazyDocRevSet(V.gpLazyDocRevFingerprint(s));
+}
 function calGpPassEnter() {
   if (!_calGpPass) _calGpPass = { hits: {}, index: null, depth: 0 };
   _calGpPass.depth++;
+  if (_calGpPass.depth === 1) calGpDocRevSync();
   return _calGpPass.depth === 1;
 }
 function calGpPassLeave() {

@@ -547,6 +547,42 @@ function applyIncludeFoldToHtml(id, html) {
 let stickyNoteOrder = [];          // 翻页顺序 [{key, idx}]（与 split 模式并行存在）
 let stickyNoteCatalog = [];        // 本次 Calendar 会话中全部已设定的便利贴（含已关闭项）
 let stickyNoteAllEvents = [];      // 🆕 本次会话全部行程（含未设便利贴的普通行程），随 sticky-note-sync 带来；供便利贴窗 find-same 找回来源
+// ★ 2026-12-31：文档版本（FNV-1a，与 view-sticky-rules.js 的 vsrFnvHash 同口径）——
+//   便利贴窗懒渲染缓存 key 带此版本；内容一变自动重算，翻页/选中态等纯 UI 刷新不误清。
+let stickyDocRev = '0';
+function stickyDocRevFingerprint(events) {
+  let s = '';
+  (Array.isArray(events) ? events : []).forEach((ev) => {
+    if (!ev) return;
+    s += String(ev.uid == null ? '' : ev.uid) + '\u0001' +
+      String(ev.title == null ? '' : ev.title) + '\u0001' +
+      String(ev.date == null ? '' : ev.date) + '\u0001' +
+      String(ev.src == null ? '' : ev.src) + '\u0001' +
+      String(ev.notes == null ? '' : ev.notes) + '\u0002';
+  });
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return (h >>> 0).toString(36);
+}
+function stickyDocRevRefresh(events) { stickyDocRev = stickyDocRevFingerprint(events); return stickyDocRev; }
+function stickyDocRevApplyRefresh(arg) {
+  if (!arg || typeof arg !== 'object') return stickyDocRev;
+  const list = Array.isArray(stickyNoteAllEvents) ? stickyNoteAllEvents : (stickyNoteAllEvents = []);
+  const key = typeof arg.key === 'string' ? arg.key : '';
+  const title = String(arg.title || '');
+  const date = String(arg.date || '');
+  let hit = key ? list.find((x) => x && String(x.uid || x.key || '') === key) : null;
+  if (!hit && title) hit = list.find((x) => x && String(x.title || '') === title && (!date || String(x.date || '') === date));
+  if (hit) {
+    if (arg.notes !== undefined && arg.notes !== null) hit.notes = String(arg.notes);
+    if (arg.title !== undefined && arg.title !== null) hit.title = String(arg.title);
+    if (arg.date !== undefined && arg.date !== null) hit.date = String(arg.date);
+    if (arg.src !== undefined && arg.src !== null) hit.src = String(arg.src);
+  } else if (arg.notes !== undefined && arg.notes !== null) {
+    list.push({ uid: key, key: key, title: title, date: date, src: String(arg.src || ''), notes: String(arg.notes) });
+  }
+  return stickyDocRevRefresh(list);
+}
 let lastStickyCatalogSync = 0;     // 🆕 方案B：最近一次 sticky-note-sync 刷新目录的时间戳
 let stickyOrderRefreshSeq = 0;     // 🆕 方案B：触发重算的请求序号
 const STICKY_ORDER_REFRESH_TTL = 1200; // 🆕 方案B：目录近期已刷新则复用，避免频繁重算
@@ -1265,6 +1301,10 @@ ipcMain.handle('open-sticky-notes', (e, arg) => {
       notifySeconds: (typeof n.notifySeconds === 'number' && isFinite(n.notifySeconds)) ? n.notifySeconds : 15
     }));
     stickyNoteCatalog = stickyNoteOrder.slice();
+    stickyDocRevRefresh(notes.map(n => ({
+      uid: n && n.key, title: n && n.title, date: n && n.date,
+      src: n && n.src, notes: n && n.notes
+    })));
     adoptStickyState(stickyNoteOrder);
     const mode = (arg && arg.mode === 'flip') ? 'flip' : 'split';
     stickyNoteMode = mode;
@@ -1734,6 +1774,7 @@ ipcMain.handle('sticky-note-html', (e, arg) => {
   const meta = stickyNoteMeta.get(id) || null;
   return {
     html: applyNoteStateToHtml(id, stickyNoteHtml.get(id) || ''),
+    docRev: stickyDocRev,
     titleHtml: stickyNoteTitleHtml.get(id) || '',
     notes: (meta && typeof meta.notes === 'string') ? meta.notes : null,
     src: (meta && typeof meta.src === 'string') ? meta.src : '',
@@ -1797,6 +1838,7 @@ ipcMain.on('sticky-note-refresh', (e, arg) => {
     arg.html = applyNoteStateToHtml(id, arg.html);   // 🆕 只改下发副本，渲染端 innerHTML 即自带折叠态＋pmenu 选中态
   }
   if (typeof arg.titleHtml === 'string') stickyNoteTitleHtml.set(id, arg.titleHtml);
+  arg.docRev = stickyDocRevApplyRefresh(arg);
   // 翻页模式：唯一窗口即翻页窗（注册在 '__flip__#0'），与该刷新针对哪张便利贴无关
   const win = (stickyNoteMode === 'flip') ? stickyNoteFlipWindow : stickyNoteWindows.get(id);
   if (win && !win.isDestroyed()) win.webContents.send('sticky-note-refresh', arg);
@@ -1805,6 +1847,7 @@ ipcMain.on('sticky-note-sync', (e, arg) => {
   const refs = arg && Array.isArray(arg.notes) ? arg.notes : [];
   // 🆕 全部行程（含普通行程）随 sync 带来；只有带 events 字段的新版才刷新（旧版不覆盖，避免回退成空）
   if (arg && Array.isArray(arg.events)) stickyNoteAllEvents = arg.events;
+  stickyDocRevRefresh(stickyNoteAllEvents);
   const previousCatalog = new Map(stickyNoteCatalog.map(note => [noteWinId(note.key, note.idx), note]));
   const previousOrder = new Map(stickyNoteOrder.map((note, index) => [noteWinId(note.key, note.idx), index]));
   const nextCatalog = [];
@@ -1829,6 +1872,7 @@ ipcMain.on('sticky-note-sync', (e, arg) => {
       pruneGpParamTempByHtml(id, note.html);
     }
     if (typeof note.titleHtml === 'string') stickyNoteTitleHtml.set(id, note.titleHtml);
+    normalized.docRev = stickyDocRev;
 
     if (stickyNoteMode === 'flip') {
       // 本会话见过的沿用当前开关；新出现的看持久化名单，关掉的不会被同步又打开
@@ -2661,6 +2705,9 @@ ipcMain.handle('wake-main-from-note', (e, arg) => {
     if (channel === 'gp-schedule-jump') {
       win.webContents.send(channel, {
         targetUid: String((arg && (arg.targetUid || arg.uid)) || ''),
+        // ★ 2026-12-31：{include SCHEDULE="标题" [DATE=...]} 右键跳转没有 uid → 由主窗按标题回查日程/VIEW
+        targetTitle: String((arg && arg.targetTitle) || ''),
+        targetDate: String((arg && arg.targetDate) || ''),
         fromKey: (arg && typeof arg.key === 'string') ? arg.key : '',
         fromIdx: +((arg && arg.idx) || 0) || 0,
         fromScrollTop: (arg && typeof arg.scrollTop === 'number' && isFinite(arg.scrollTop)) ? Math.max(0, arg.scrollTop) : 0,

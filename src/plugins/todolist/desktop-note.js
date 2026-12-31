@@ -642,6 +642,7 @@ async function init() {
   let html = '', titleHtml = '';
   try {
     const res = (await ipcRenderer.invoke('sticky-note-html', { key: KEY, idx: IDX })) || {};
+    noteSetBodyDocRev(res.docRev);
     html = (typeof res.html === 'string') ? res.html : '';
     titleHtml = (typeof res.titleHtml === 'string') ? res.titleHtml : '';
     rememberRefMeta(Object.assign({ key: KEY }, res));
@@ -1124,6 +1125,16 @@ function setupControls() {
   if (foldChip) {
     foldChip.addEventListener('mousedown', (e) => e.preventDefault());
     foldChip.addEventListener('click', (e) => { e.stopPropagation(); toggleDoneFold(); });
+  }
+  // 🆕 2027-01-01：花刮号配对高亮开关（编辑框 chip ＋ 区块浮层按钮共用 noteSetBracketMatch）
+  const bracketChip = document.getElementById('editBracketChip');
+  if (bracketChip) {
+    bracketChip.addEventListener('mousedown', (e) => e.preventDefault());   // 不抢编辑框焦点（与 foldChip 同口径）
+    bracketChip.addEventListener('click', (e) => { e.stopPropagation(); noteSetBracketMatch(!noteBracketMatchOn); });
+  }
+  const bracketBtn = document.getElementById('bracketMatchButton');
+  if (bracketBtn) {
+    bracketBtn.addEventListener('click', (e) => { e.stopPropagation(); noteSetBracketMatch(!noteBracketMatchOn); });
   }
   // ⌘S / Ctrl+S 手动保存（编辑模式）；＋☐ 浮层打开时＝确认加入（焦点在 textarea 时由其自身 keydown 处理，这里兜底焦点在浮层外的情况）；本窗口无应用菜单，不会被系统抢走
   window.addEventListener('keydown', (e) => {
@@ -4093,6 +4104,42 @@ function noteMenuIncludeOpen(e) {
     popupMenuAt();
     return;
   }
+  // ★ 2026-12-31：指令的「展开结果」框（fieldset.gp-include-box，仅纯 include 指令）右键也弹同一选单，
+  //   与「{menu} 选项胶囊右键」完全同口径：复用 #noteMenuIncludeMenu + 同一跳转/独立窗体链。
+  //   ⛔ 复合结果框（{menu}/{list}/{whereuse}/{enum}/{BREAKDOWN}/pmenu 等共用 .gp-include-box）不拦截；
+  //   点在 ⚙ 属性抽屉或折叠把手上也不拦截（交给各自控件）。
+  //   放在本守卫前：胶囊右键优先，框内其他区域才落到这里。
+  const box = !chip && e.target && e.target.closest && e.target.closest('.gp-include-box');
+  if (box && box.getAttribute('data-gp-include') &&
+      !box.matches('.gp-menu-box, .gp-enum-box, .gp-whereuse-box, .gp-breakdown-box, .gp-name-list-box, .gp-pmenu-box') &&
+      !(e.target.closest('.gp-gp-drawer, .gp-gp-drawer-handle, .gp-include-fold-btn'))) {
+    const dirEl = box.querySelector(':scope > .gp-include-directive');
+    const directive = String((dirEl && dirEl.textContent) || '').trim();
+    const parseDir = (typeof window !== 'undefined' && window.ViewStickyRules && window.ViewStickyRules.parseIncludeToken)
+      ? window.ViewStickyRules.parseIncludeToken : null;
+    if (parseDir && /^\{\s*include\s/i.test(directive)) {
+      const bp = parseDir(directive);
+      const bName = String((bp && bp.name) || '').trim();
+      const bKind = String((bp && bp.kind) || '').toLowerCase();
+      if (bName && (bKind === 'name' || bKind === 'term' || bKind === 'schedule')) {
+        e.preventDefault();
+        e.stopPropagation();
+        noteFindSameClose();
+        noteBlockMenuClose();
+        vsrGotoMenuClose();
+        noteTermMenuClose();
+        noteMenuIncludeTarget = {
+          name: bName, kind: bKind, date: String((bp && bp.date) || ''),
+          chip: box, fromBox: true
+        };
+        if (info) info.textContent = 'ℹ️ include 目标：' + bName;
+        if (jumpBtn) { jumpBtn.textContent = '📍 跳转到 include 内容的定位点'; jumpBtn.title = '跳转到该 include 所引用具名围栏的定义位置'; }
+        if (winBtn) winBtn.title = '在独立窗体中显示该 include 选项已展开的内容';
+        popupMenuAt();
+        return;
+      }
+    }
+  }
   if (!chip) return;
   const dir = String(chip.getAttribute('data-menu-directive') || '').trim();
   // ★ 2026-12-25：{list STICKY/SCHEDULE ... toMenu=true} 的菜单项也以同一右键选单弹出
@@ -4156,6 +4203,7 @@ function noteMenuIncludeOpen(e) {
   noteMenuIncludeTarget = {
     name: name,
     kind: kind,
+    date: String((p && p.date) || ''),
     chip: chip
   };
   if (!menu) return;
@@ -5413,9 +5461,17 @@ function noteResolveIncludePictures(root) {
 }
 // 正文写入统一入口：innerHTML 重建后立刻补回图片 src；折叠态已随主进程注入的 checked 自带。
 //   ★ 所有正文写入点都必须走这里，否则新增的渲染分支会漏掉图片解析（折叠委托曾因同类遗漏失效两版）。
+// ★ 2026-12-31：文档版本（主进程随 sticky-note-refresh / sticky-note-html 下发），在正文重建前
+//   写入 document.body，供懒渲染缓存 key 使用；内容一变旧 HTML 自动不命中。
+let noteDocRev = '0';
+function noteSetBodyDocRev(rev) {
+  if (rev !== undefined && rev !== null && String(rev) !== '') noteDocRev = String(rev);
+}
 function noteSetBodyHtml(html) {
   const body = document.getElementById('body');
   if (!body) return;
+  const V0 = window.ViewStickyRules;
+  if (V0 && typeof V0.gpLazyDocRevSet === 'function') V0.gpLazyDocRevSet(noteDocRev);
   // ★ 2026-12-29：正文重建前暂存尚未「↓ 保存设定」的 {menu} 项目编辑
   //   （点「✎ 指令」取名称候选会触发 sticky-note-order → sticky-note-refresh → 此处重建）。
   const V = window.ViewStickyRules;
@@ -6511,6 +6567,7 @@ function applyNoteContent(arg) {
       String(arg.notes) !== String(_localMeta.notes || '')) {
     return;
   }
+  noteSetBodyDocRev(arg && arg.docRev);
   if (editMode) {
     const editArea = document.getElementById('editArea');
     const latestNotes = getEventNotes();
@@ -8487,6 +8544,7 @@ async function renderNoteContent() {
   let html = '', titleHtml = '';
   try {
     const res = (await ipcRenderer.invoke('sticky-note-html', { key: KEY, idx: IDX })) || {};
+    noteSetBodyDocRev(res.docRev);
     html = (typeof res.html === 'string') ? res.html : '';
     titleHtml = (typeof res.titleHtml === 'string') ? res.titleHtml : '';
     rememberRefMeta(Object.assign({ key: KEY }, res));
@@ -9090,11 +9148,207 @@ function createLineGutter(cfg) {
     raf = requestAnimationFrame(tick);
   }
 
-  return {
+    // ── 🆕 2027-01-01：花刮号配对高亮（matching delimiters，可选 cfg.bracket）────────────
+  //  · 光标落在一个 { [ ( 上（或紧贴其另一半右侧）→ 同时高亮它与配对的另一半；支持嵌套；
+  //    「"…" 同行成对」的引号段整段跳过，避免引号里的花刮号干扰配对；配不上时当前符号标红。
+  //  · 复用行号条同款「离屏 mirror」量测口径：独立 mirror 逐行 div（与 textarea 完全同排版），
+  //    Range 字符矩形得到 (x,y)，画进盖在 textarea 上的 .gp-bracket-overlay（pointer-events:none，
+  //    与行号条 wrap 同锚定位）；层随 ta.scrollTop 平移，与 syncScroll 同口径。
+  //  · 自持 rAF 轮询（签名＝版签+内容+光标+滚动），未传 cfg.bracket 时整套零开销（主窗/LITE 实例不传）。
+  function gpQuoteOpensSameLine(text, i) {
+    const nl = text.indexOf('\n', i + 1);
+    const end = (nl === -1) ? text.length : nl;
+    const q = text.indexOf('"', i + 1);
+    return q !== -1 && q < end;
+  }
+  function gpFindBracketMatch(text, caret) {
+    const OPEN = { '{': '}', '[': ']', '(': ')' };
+    const CLOSE = {'}': '{', ']': '[', ')': '(' };
+    const n = text.length;
+    let idx = -1;
+    const right = caret < n ? text.charAt(caret) : '';
+    const left = caret > 0 ? text.charAt(caret - 1) : '';
+    if (OPEN[right] || CLOSE[right]) idx = caret;
+    else if (OPEN[left] || CLOSE[left]) idx = caret - 1;
+    if (idx < 0) return null;
+    const ch = text.charAt(idx);
+    if (OPEN[ch]) {
+      let depth = 0;
+      for (let i = idx; i < n; i++) {
+        const c = text.charAt(i);
+        if (c === '"' && gpQuoteOpensSameLine(text, i)) { i = text.indexOf('"', i + 1); continue; }
+        if (c === ch) depth++;
+        else if (c === OPEN[ch]) { depth--; if (depth === 0) return { a: idx, b: i }; }
+      }
+      return { a: idx, b: -1 };
+    }
+    let depth = 0;
+    for (let i = idx; i >= 0; i--) {
+      const c = text.charAt(i);
+      if (c === '"') {
+        const ls = text.lastIndexOf('\n', i - 1) + 1;
+        const prev = text.lastIndexOf('"', i - 1);
+        if (prev !== -1 && prev >= ls) { i = prev; continue; }
+      }
+      if (c === ch) depth++;
+      else if (c === CLOSE[ch]) { depth--; if (depth === 0) return { a: i, b: idx }; }
+    }
+    return { a: idx, b: -1 };
+  }
+  // 配对高亮子系统：自持 mirror / overlay / rAF，与行号条 tick 互不干扰
+  let bMirror = null, bLineEls = [], bLineTexts = [], bLayoutKey = '';
+  let bOverlay = null, bLayer = null, bMarks = [];
+  let bRaf = null, bSig = null;
+  function bEnsureMirror() {
+    if (bMirror) return bMirror;
+    const m = document.createElement('div');
+    m.setAttribute('aria-hidden', 'true');
+    m.style.cssText = 'position:absolute;left:-99999px;top:0;visibility:hidden;pointer-events:none;height:0;overflow:hidden';
+    document.body.appendChild(m);
+    bMirror = m;
+    return m;
+  }
+  function bMirrorCss(cs, cw) {
+    const m = bEnsureMirror();
+    m.style.cssText = 'position:absolute;left:-99999px;top:0;visibility:hidden;pointer-events:none;' +
+      'height:0;overflow:hidden;box-sizing:border-box;margin:0;border:0;' +
+      'white-space:pre-wrap;word-break:break-word;overflow-wrap:break-word;' +
+      'width:' + cw + 'px;' +
+      'padding-top:' + cs.paddingTop + ';padding-right:' + cs.paddingRight +
+      ';padding-bottom:' + cs.paddingBottom + ';padding-left:' + cs.paddingLeft + ';' +
+      'font-family:' + cs.fontFamily + ';font-size:' + cs.fontSize + ';font-weight:' + cs.fontWeight +
+      ';letter-spacing:' + cs.letterSpacing + ';line-height:' + cs.lineHeight +
+      ';tab-size:' + (cs.tabSize || '8');
+    // ★ 2027-01-01 修复：版式变化（改宽/改字号）重建 mirror 时，必须把旧的行节点真的从 DOM 清掉，
+    // 否则旧行残留会让后续所有 offset/rect 整体下移（池化数组清空 ≠ DOM 清空）
+    while (m.firstChild) m.removeChild(m.firstChild);
+    bLineEls = []; bLineTexts = [];
+  }
+  function bEnsureOverlay(ta) {
+    if (bOverlay && bOverlay._ta === ta) return bOverlay;
+    if (bOverlay && bOverlay.parentNode) bOverlay.parentNode.removeChild(bOverlay);
+    bMarks = [];
+    const ov = document.createElement('div');
+    ov.className = 'gp-bracket-overlay';
+    ov.setAttribute('aria-hidden', 'true');
+    const layer = document.createElement('div');
+    layer.className = 'gp-bracket-layer';
+    ov.appendChild(layer);
+    ov._ta = ta; ov._layer = layer;
+    ta.parentNode.appendChild(ov);   // .tl-text-gutter-wrap 是 position:relative → 与 textarea 同锚
+    bOverlay = ov; bLayer = layer;
+    return ov;
+  }
+  function bClearMarks() {
+    for (let i = 0; i < bMarks.length; i++) {
+      const m = bMarks[i];
+      if (m && m.parentNode) m.parentNode.removeChild(m);
+    }
+    bMarks = [];
+  }
+  function bTickLoop() {
+    const e = els();
+    const ta = e.ta;
+    const B = cfg.bracket;
+    const active = !!(B && typeof B.enabled === 'function' && B.enabled() && ta && ta.offsetParent);
+    if (!active) {
+      if (bMarks.length || (bOverlay && bOverlay.style.display !== 'none')) {
+        bClearMarks();
+        if (bOverlay) bOverlay.style.display = 'none';
+      }
+      bSig = null;
+      bRaf = null;
+      return;
+    }
+    const cs = getComputedStyle(ta);
+    const cw = Math.max(1, ta.clientWidth);
+    const key = [cw, cs.fontFamily, cs.fontSize, cs.fontWeight, cs.letterSpacing, cs.lineHeight,
+      cs.paddingTop, cs.paddingRight, cs.paddingBottom, cs.paddingLeft, cs.tabSize || '8'].join('|');
+    const sig = key + '\0' + ta.value + '\0' + ta.selectionStart + '-' + ta.selectionEnd + '\0' + ta.scrollTop;
+    if (sig === bSig) { bRaf = requestAnimationFrame(bTickLoop); return; }
+    bSig = sig;
+    const ov = bEnsureOverlay(ta);
+    ov.style.display = '';
+    ov.style.left = ta.offsetLeft + 'px';
+    ov.style.top = ta.offsetTop + 'px';
+    ov.style.width = cw + 'px';
+    ov.style.height = Math.max(1, ta.clientHeight) + 'px';
+    if (key !== bLayoutKey) { bLayoutKey = key; bMirrorCss(cs, cw); }
+    // ★ 2027-01-01 修复：层固定在 (0,0)，mark 直接用「字符 rect − mirror 盒」定位（含 padding），
+    // 折行后的视觉行 y 由 rect.top 决定，不再用 lineEl.offsetTop（那是逻辑行顶 → 折行必错位）
+    bLayer.style.left = '0px';
+    bLayer.style.top = '0px';
+    bLayer.style.transform = 'translateY(' + (-ta.scrollTop) + 'px)';
+    // mirror 行同步（池化，只重写内容变了的行——与行号条 mirror 同口径）
+    const lines = ta.value.replace(/\r/g, '').split('\n');
+    while (bLineEls.length > lines.length) { bLineTexts.pop(); bMirror.removeChild(bLineEls.pop()); }
+    while (bLineEls.length < lines.length) {
+      const d = document.createElement('div');
+      bMirror.appendChild(d);
+      bLineEls.push(d); bLineTexts.push(null);
+    }
+    for (let i = 0; i < lines.length; i++) {
+      if (bLineTexts[i] !== lines[i]) {
+        bLineTexts[i] = lines[i];
+        bLineEls[i].textContent = (lines[i] === '') ? '\n' : lines[i];
+      }
+    }
+    bClearMarks();
+    const m = gpFindBracketMatch(ta.value, ta.selectionStart);
+    if (m) {
+      const starts = new Array(lines.length);
+      let acc = 0;
+      for (let i = 0; i < lines.length; i++) { starts[i] = acc; acc += lines[i].length + 1; }
+      // 字符 rect 是视口坐标：以 mirror 盒 rect 为基准直接相减（含 padding，且自动跟随折行后的视觉行）
+      const mr = bMirror.getBoundingClientRect();
+      function markAt(idx, missing) {
+        let lo = 0, hi = lines.length - 1;
+        while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (starts[mid] <= idx) lo = mid; else hi = mid - 1; }
+        const li = lo, col = idx - starts[lo];
+        const lineEl = bLineEls[li];
+        if (!lineEl || !lineEl.firstChild) return;
+        if (col < 0 || col + 1 > lineEl.firstChild.length) return;
+        let rect = null;
+        try {
+          const r = document.createRange();
+          r.setStart(lineEl.firstChild, col); r.setEnd(lineEl.firstChild, col + 1);
+          rect = r.getBoundingClientRect();
+        } catch (err) { return; }
+        if (!rect || !rect.width) return;
+        const sp = document.createElement('span');
+        sp.className = 'gp-bracket-mark' + (missing ? ' is-missing' : '');
+        sp.style.left = (rect.left - mr.left) + 'px';
+        sp.style.top = (rect.top - mr.top) + 'px';
+        sp.style.width = rect.width + 'px';
+        sp.style.height = rect.height + 'px';
+        bLayer.appendChild(sp);
+        bMarks.push(sp);
+      }
+      markAt(m.a, m.b < 0);
+      if (m.b >= 0) markAt(m.b, false);
+    }
+    // ★ 2027-01-01 修复：bClearMarks 不再藏 overlay；这里按是否有 mark 决定显隐
+    //（此前 bClearMarks 把刚设的 display:'' 又盖成 none → 整层 display:none，完全看不到效果）
+    ov.style.display = bMarks.length ? '' : 'none';
+    bRaf = requestAnimationFrame(bTickLoop);
+  }
+  function bracketStart() {
+    if (!cfg.bracket) return;   // 未启用 bracket 的实例（主窗/LITE）零开销
+    if (bRaf == null) { bSig = null; bRaf = requestAnimationFrame(bTickLoop); }
+  }
+  if (cfg.bracket) {
+    const bTa0 = els().ta;
+    if (bTa0) ['input', 'click', 'keyup', 'focus', 'scroll', 'select'].forEach(function (ev) {
+      bTa0.addEventListener(ev, bracketStart);
+    });
+  }
+
+return {
     refresh: refresh,
     // ★ v354：返回原文行的真实像素顶端（已计入折行），⛔不要用 行号×行高 估算。
     lineTop: function (i) { return lastTops && Number.isFinite(lastTops[i]) ? lastTops[i] : -1; },
     start: function () {
+      bracketStart();
       if (raf == null) {
         lastSig = null;
         lastScrollTop = null;
@@ -9102,14 +9356,39 @@ function createLineGutter(cfg) {
       }
     },
     invalidate: function () { lastSig = null; },
+    bracketRefresh: bracketStart,
   };
 }
+
+// ── 🆕 2027-01-01：花刮号配对高亮开关（matching delimiters）────────────────────
+//  · 两枚编辑框（#editArea / #addCheckInput）共用同一开关；状态存 localStorage
+//    （vsr-bracket-match，便利贴窗独立 origin 不串台），默认开启；
+//    UI＝#editBracketChip（编辑框右上 chip）＋ #bracketMatchButton（区块浮层操作行按钮）。
+let noteBracketMatchOn = true;
+try { noteBracketMatchOn = localStorage.getItem('vsr-bracket-match') !== '0'; } catch (e) { /* 隐私模式等：按默认开 */ }
+function noteSyncBracketUi() {
+  const pressed = noteBracketMatchOn ? 'true' : 'false';
+  ['editBracketChip', 'bracketMatchButton'].forEach(function (id) {
+    const el = document.getElementById(id);
+    if (el) el.setAttribute('aria-pressed', pressed);
+  });
+}
+function noteSetBracketMatch(on) {
+  noteBracketMatchOn = !!on;
+  try { localStorage.setItem('vsr-bracket-match', on ? '1' : '0'); } catch (e) { /* 写失败只影响记忆，不改本次状态 */ }
+  noteSyncBracketUi();
+  if (typeof editAreaGutter !== 'undefined' && editAreaGutter && editAreaGutter.bracketRefresh) editAreaGutter.bracketRefresh();
+  if (typeof addCheckGutter !== 'undefined' && addCheckGutter && addCheckGutter.bracketRefresh) addCheckGutter.bracketRefresh();
+}
+noteSyncBracketUi();
 const editAreaGutter = createLineGutter({
   taId: 'editArea',
   gutterId: 'editAreaGutter',
   innerId: 'editAreaGutterInner',
   chrome: 10,
   visible: function () { return isEditAreaVisible(); },
+  // 🆕 2027-01-01：花刮号配对高亮（matching delimiters）——工厂内子系统，见 createLineGutter cfg.bracket
+  bracket: { enabled: function () { return noteBracketMatchOn; } },
   // 折叠时行号沿用原文编号（可见行显示 1,2,5…），并在折叠缝隙上渲染可点开该块的标记
   count: function () { return doneFoldState ? doneFoldState.orig.length : 0; },
   label: function (i) { return doneFoldLabel(i); },
@@ -9130,6 +9409,8 @@ const addCheckGutter = createLineGutter({
     return !!e.ta && !!e.ta.offsetParent && !!noteBlockEditTarget &&
       noteBlockEditTarget.type === 'gp' && !noteCheckEditTarget;
   },
+  // 🆕 2027-01-01：配对高亮不依赖行号条 visible()——普通「编辑子事件」模式也生效
+  bracket: { enabled: function () { return noteBracketMatchOn; } },
 });
 // ★ v365：用 CSS class 明确控制模式，⛔不只靠轮询 visible()（切换时机不可靠，会残留上一次行号）。
 function noteSetBlockGutter(show) {
@@ -10269,6 +10550,7 @@ async function renderFlipPage(i) {
   let html = '', titleHtml = '';
   try {
     const res = (await ipcRenderer.invoke('sticky-note-html', { key: KEY, idx: IDX })) || {};
+    noteSetBodyDocRev(res.docRev);
     html = (typeof res.html === 'string') ? res.html : '';
     titleHtml = (typeof res.titleHtml === 'string') ? res.titleHtml : '';
   } catch (e) { html = ''; titleHtml = ''; }
@@ -10610,7 +10892,11 @@ document.addEventListener('keydown', (e) => {
         const opener = window.ViewStickyRules && window.ViewStickyRules.openContentWindow;
         if (typeof opener !== 'function') { window.alert('当前环境不支持打开独立窗体'); return; }
         const resolve = typeof window.gpLazyResolve === 'function' ? window.gpLazyResolve : null;
-        Promise.resolve(resolve ? resolve(t.chip) : (t.html || ''))
+        // 展开结果框右键：直接取已渲染的 .gp-include-body（它不是懒加载 chip，⛔不走 gpLazyResolve）。
+        const htmlPromise = t.fromBox
+          ? String(((t.chip && t.chip.querySelector('.gp-include-body')) || {}).innerHTML || t.html || '')
+          : (resolve ? resolve(t.chip) : (t.html || ''));
+        Promise.resolve(htmlPromise)
           .then((html) => opener({
             id: 'include:' + t.name,
             title: t.name,
@@ -10642,9 +10928,10 @@ document.addEventListener('keydown', (e) => {
       //   与 chip 预览里 ⏎ 按钮同一链路（gp-schedule-jump），⛔不当 include 跳围栏定义。
       if (t.kind === 'schedule') {
         const titleText = (document.getElementById('title') || {}).textContent || '';
-        if (!t.viewKey) noteRecordJumpHistory({ action: 'gp-schedule-jump', fields: { title: t.title, date: t.date, line: 1 } });
+        if (!t.viewKey) noteRecordJumpHistory({ action: 'gp-schedule-jump', fields: { title: t.title || t.name || '', date: String(t.date || ''), line: 1 } });
         ipcRenderer.invoke('wake-main-from-note', {
           key: KEY, idx: IDX, action: 'gp-schedule-jump', targetUid: t.viewKey || t.uid,
+          targetTitle: t.name || '', targetDate: String(t.date || ''),
           scrollTop: currentScrollTop(),
           locate: noteLocateFromRef(t.chip),
           label: '便利贴「' + String(titleText).trim().slice(0, 24) + '」'

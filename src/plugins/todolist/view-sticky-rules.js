@@ -1357,7 +1357,12 @@
   function gpFindScheduleEventForInclude(title, date, D) {
     const S = (typeof window !== 'undefined' && window.GpDirectiveSchema) || {};
     if (typeof S.findScheduleRow !== 'function') return null;
-    return S.findScheduleRow(gpCollectScheduleList(D), title, date, gpCleanScheduleTitle);
+    const hit = S.findScheduleRow(gpCollectScheduleList(D), title, date, gpCleanScheduleTitle);
+    if (!hit) return null;
+    // ★ 2026-12-31：清单行不含 notes → 按 uid 回查完整事件；VIEW 行自带 notes/html。
+    if (hit.isView) return hit;
+    const evs = (D && Array.isArray(D.gpEvents)) ? D.gpEvents : [];
+    return evs.find((x) => x && String(x.uid || '') === String(hit.uid || '')) || hit;
   }
   // 就地展开：同名全部按原顺序插入到 {include} 语法所在位置（不在段尾追加），递归防环（深度 8），代码围栏内不解析。
   //   renderInsert(raw,name)：可选回调，把展开后的内容预渲染成 HTML（如 .gp-include-box）；无回调则返回纯文本。
@@ -1989,18 +1994,17 @@
     const want = gpGpDirectiveNorm(oldDir);
     const src = String(notes == null ? '' : notes);
     if (/^\{\s*menu\b/i.test(String(oldDir).trim())) {
-      const tokens = gpScanMenuTokens(src);
-      let seen = -1, replaced = false, out = '', pos = 0;
-      tokens.forEach((t) => {
-        out += src.slice(pos, t.index);
-        const hit = gpGpDirectiveNorm(t.token) === want;
-        if (hit) seen++;
-        if (hit && seen === ordinal) { out += newDir; replaced = true; }
-        else out += t.token;
-        pos = t.end;
-      });
-      out += src.slice(pos);
-      return replaced ? out : null;
+      // ★ {menu} 可嵌套：递归扫描所有 menu token（含内层），按绝对偏移替换。
+      const tokens = gpScanMenuTokensNested(src);
+      let seen = -1;
+      for (let k = 0; k < tokens.length; k++) {
+        if (gpGpDirectiveNorm(tokens[k].token) !== want) continue;
+        seen++;
+        if (seen === ordinal) {
+          return src.slice(0, tokens[k].index) + newDir + src.slice(tokens[k].end);
+        }
+      }
+      return null;
     }
     const re = /\{(?:include|whereuse|list|pmenu|enum|breakdown)\b[^\}]*\}/gi;
     let seen = -1;
@@ -2226,6 +2230,25 @@
     const parts = key.slice(6).split(':');
     return { type: 'fence', kind: parts[0], name: parts[1] || '', date: parts[2] || '', line: parts[3] || '' };
   }
+  // ★ 2026-12-31：按文档版本精准失效懒缓存——文档内容一变，缓存 key 即变，旧 HTML 自动不命中；
+  //   翻页／折叠态／选中态等不改变文档内容的刷新不改版本，缓存照旧命中。
+  //   主进程（gpDocRev）、桌面主窗（taskText 指纹）、LITE（calEvents 指纹）各自写入同一属性。
+  function gpLazyDocRev() {
+    return (typeof document !== 'undefined' && document.body)
+      ? String(document.body.getAttribute('data-gp-doc-rev') || '0') : '0';
+  }
+  function gpLazyDocRevSet(rev) {
+    if (typeof document !== 'undefined' && document.body) {
+      document.body.setAttribute('data-gp-doc-rev', String(rev == null ? '0' : rev));
+    }
+  }
+  function gpLazyDocRevFingerprint(text) {
+    return vsrFnvHash(String(text == null ? '' : text));
+  }
+  function gpLazyCacheKeyOf(ref) {
+    const key = gpLazyKeyOf(ref);
+    return key ? key + '@r' + gpLazyDocRev() : '';
+  }
   function gpLazyCacheSet(key, html) {
     if (!key) return html;
     if (gpLazyCache.has(key)) gpLazyCache.delete(key);
@@ -2234,7 +2257,7 @@
     return html;
   }
   function gpLazyResolve(ref) {
-    const key = gpLazyKeyOf(ref);
+    const key = gpLazyCacheKeyOf(ref);
     if (!key) return Promise.resolve('');
     if (gpLazyCache.has(key)) return Promise.resolve(gpLazyCache.get(key));
     const descriptor = gpLazyDescriptorOf(ref);
@@ -2272,7 +2295,7 @@
     if (!out) return Promise.resolve();
     const seq = (out.__gpLazySeq || 0) + 1;
     out.__gpLazySeq = seq;
-    const key = gpLazyKeyOf(ref);
+    const key = gpLazyCacheKeyOf(ref);
     if (key && gpLazyCache.has(key)) {
       out.innerHTML = gpLazyCache.get(key);
       gpApplyIncludeViewDisplay(out);
@@ -2291,6 +2314,9 @@
     window.gpLazyResolve = gpLazyResolve;
     window.gpLazyFill = gpLazyFill;
     window.gpLazyDescriptorOf = gpLazyDescriptorOf;
+    window.gpLazyDocRev = gpLazyDocRev;
+    window.gpLazyDocRevSet = gpLazyDocRevSet;
+    window.gpLazyDocRevFingerprint = gpLazyDocRevFingerprint;
   }
   // ★ 2026-12-25：{list STICKY/SCHEDULE ... toMenu=true} 的日程菜单项（仅元数据＋跳转按钮，内容点选后现算）。
   function gpScheduleMenuItems(rows, pattern, onlySticky, D) {
@@ -2875,11 +2901,62 @@
       const prot = (_gpIncludeBodyDepth >= 3) ? gpProtectSourceDirectivesInBody(prepared) : { text: prepared, payloads: [] };
       _gpIncludeBodyDepth++;
       try {
-        const html = gpRenderWithIncludes(prot.text, (s) => gpIncludeTextBodyPlainHtml(s, D), D);
+        const renderInner = (s) => gpRenderWithIncludes(s, (t) => gpIncludeTextBodyPlainHtml(t, D), D);
+        const html = (_gpIncludeBodyDepth < 4)
+          ? gpIncludeFenceRender(prot.text, renderInner, {
+              esc: (v) => D.esc(v),
+              termDefs: (s) => D.termDefs(s),
+              inlineStyle: gpGpInlineStyle,
+              badges: (b) => gpGpBadgesHtml(b, D),
+              separateRules: (t) => separateGpHorizontalRules(t),
+              keyPrefix: 'vsr'
+            })
+          : renderInner(prot.text);
         return prot.payloads.length ? gpRestoreSourceDirectivesInBody(html, prot.payloads) : html;
       } finally { _gpIncludeBodyDepth--; }
     }
     return gpIncludeTextBodyPlainHtml(prepared, D);
+  }
+  // ★ 2026-12-31：include 展开正文的块级围栏感知渲染（三端单一来源）。
+  //   正式便利贴走 SplitMdBlocks/FenceScan 才有 .md-unit.is-gp 与 fg/bg/anim/rail；
+  //   include 正文链原本只做花刮号指令展开 + markdown，{gpA|…}…{/gpA} 会漏成纯文本。
+  //   这里复用同口径 gpFenceScan + extractGpAttrsLocal（中文色名已转 hex/渐变），
+  //   围栏内正文交回该端 renderInner 后包成同参数 .md-unit.is-gp + 宽度倍率壳。
+  //   只读：⛔不挂编辑小圆点、⛔不挂行号、⛔不写回原文；4 层上限由调用方深度守卫保持。
+  function gpIncludeFenceRender(rawText, renderInner, opts) {
+    const s = String(rawText == null ? '' : rawText).replace(/\r\n/g, '\n');
+    if (typeof renderInner !== 'function') return s;
+    const lines = s.split('\n');
+    const scan = gpFenceScan(lines);
+    const ranges = (scan && Array.isArray(scan.ranges)) ? scan.ranges : [];
+    if (!ranges.length) return renderInner(s);
+    const O = opts || {};
+    const esc = (typeof O.esc === 'function') ? O.esc : ((v) => String(v == null ? '' : v));
+    let out = '', cursor = 0;
+    ranges.forEach((r, n) => {
+      if (cursor < r.start) out += renderInner(lines.slice(cursor, r.start).join('\n'));
+      const attrs = Object.assign({}, r, extractGpAttrsLocal(lines[r.start] || ''));
+      let innerRaw = lines.slice(r.start + 1, r.end).join('\n');
+      if (typeof O.stripMarkers === 'function') innerRaw = String(O.stripMarkers(innerRaw));
+      if (typeof O.separateRules === 'function') innerRaw = String(O.separateRules(innerRaw));
+      const innerHtml = renderInner(innerRaw);
+      const anim = /^(pulse|scan|data|aurora|orbit|arc|holo|signal|glitch)$/.test(attrs.anim || '') ? attrs.anim : '';
+      const style = (typeof O.inlineStyle === 'function') ? O.inlineStyle(attrs) : '';
+      const badges = (typeof O.badges === 'function') ? O.badges(attrs) : '';
+      const unitHtml = '<div class="md-unit is-gp"' +
+        (anim ? ' data-gp-anim="' + anim + '"' : '') +
+        (attrs.railStyle ? ' data-gp-rail="' + esc(attrs.railStyle) + '"' : '') +
+        (attrs.name ? ' data-gp-name="' + esc(attrs.name) + '"' : '') +
+        (attrs.termName ? ' data-gp-term="' + esc(attrs.termName) + '"' : '') +
+        style + '>' + badges + innerHtml + '</div>';
+      const key = (typeof O.fenceKey === 'function')
+        ? O.fenceKey(attrs, n)
+        : ('inc|' + (O.keyPrefix || '') + '|' + r.start + '-' + r.end + '|' + (attrs.name || attrs.termName || ''));
+      out += (typeof O.widthShell === 'function') ? O.widthShell(unitHtml, key) : gpFenceWidthShellHtml(unitHtml, key);
+      cursor = r.end + 1;
+    });
+    if (cursor < lines.length) out += renderInner(lines.slice(cursor).join('\n'));
+    return out;
   }
   function gpGpIncludeMissingHtml(name, kind, D, date) {
     const label = kind === 'schedule' ? ('日程事件' + (date ? '（' + date + '）' : ''))
@@ -4612,6 +4689,37 @@
     }
     return out;
   }
+  // ★ 2026-12-31：递归扫描所有 {menu ...}（含嵌套内层），供属性调整写回定位内层 token。
+  function gpScanMenuTokensNested(text) {
+    const s = String(text == null ? '' : text);
+    function scan(from, limit) {
+      const out = [];
+      let pos = from;
+      for (;;) {
+        const m = GP_MENU_HEAD_RE.exec(s.slice(pos, limit));
+        if (!m) break;
+        const start = pos + m.index;
+        let depth = 0, i = start, quote = '';
+        for (; i < limit; i++) {
+          const c = s[i];
+          if (quote) { if (c === quote) quote = ''; continue; }
+          if (c === '"' || c === "'" || c === '\u201C' || c === '\u2018') {
+            quote = (c === '\u201C') ? '\u201D' : (c === '\u2018') ? '\u2019' : c;
+            continue;
+          }
+          if (c === '{') depth++;
+          else if (c === '}') { depth--; if (depth === 0) { i++; break; } }
+        }
+        if (i <= start) break;
+        out.push({ token: s.slice(start, i), index: start, end: i });
+        const inner = scan(start + 1, i - 1);
+        for (let k = 0; k < inner.length; k++) out.push(inner[k]);
+        pos = i;
+      }
+      return out;
+    }
+    return scan(0, s.length).sort((a, b) => a.index - b.index || b.end - a.end);
+  }
   function gpParseMenuToken(token) {
     const s = String(token == null ? '' : token).trim();
     const open = s.indexOf('{');
@@ -5769,6 +5877,27 @@
     }).join('\n');
   }
   // 一个非 task 编辑单元（可能含 1..n 条连续同类行）：整块渲染成 1 个 .md-unit ＋ 1 颗只读圆点。
+  // ★ 2026-12-31：从 nonTaskUnitHtml 抽出 gp 内联样式/徽标构造，供投影贴与 include 展开正文共用单一来源。
+  function gpGpInlineStyle(b) {
+    const fg = b.fg || '', bg = b.bg || '', railStyle = b.railStyle || '';
+    if (!fg && !bg && !railStyle) return '';
+    const parts = [];
+    if (fg) parts.push('--gp-fg:' + fg);
+    if (bg) { parts.push('--gp-bg:' + bg); if (fg) parts.push('--gp-border:' + fg); }
+    if (railStyle) {
+      parts.push('--gp-rail-style:' + railStyle);
+      if (b.railA) parts.push('--gp-rail-a:' + b.railA);
+      if (b.railB) parts.push('--gp-rail-b:' + b.railB);
+    }
+    return ' style="' + parts.join(';') + '"';
+  }
+  function gpGpBadgesHtml(b, D) {
+    const badges = [];
+    if (b.name) badges.push('<span class="gp-badge gp-badge-name" title="围栏名称：' + D.esc(b.name) + '"><span class="gp-brace-mark">{ }</span> ' + D.esc(b.name) + '</span>');
+    if (b.termName) badges.push(D.termDefs('[[' + b.termName + ']]'));
+    if (b.alert) badges.push('<span class="gp-badge gp-badge-alert" title="ALERT 闹铃">\u{1F514}</span>');
+    return badges.length ? '<span class="gp-badges">' + badges.join('') + '</span>' : '';
+  }
   function nonTaskUnitHtml(hits, ev, selfKey, deps, isGp, gpFg, gpBg, gpAnim, gpAlert, gpTermName, gpRailStyle, gpRailA, gpRailB, gpName) {
     const D = makeDeps(deps);
     const list = (hits && hits.length) ? hits : [];
@@ -5789,35 +5918,13 @@
     // 🆕 2026-11-09：对齐源便利贴 tlSplitMdBlocks 渲染顺序 ——
     //    源便利贴 = renderMarkdown(tlRenderTermDefs(tlRenderNoteMarkersLines(prepared)))
     //    即「先 checkbox HTML 转换 → noteMarkersLines → termDefs → renderMarkdown」，termDefs 只做一次！
-    //    🆕 昨天改坏了：把 termDefs 提到 body 变量里一次 + 外面又做一次 → 双重 termDefs！
     // 🆕 2026-11-16：非 checkbox 单元的 {include name="…"} 用占位符法就地展开（只读），
     //   与桌面同口径 —— 插入的 .gp-include-box HTML 不被 checkbox/marker/termDefs/markdown 二次处理。
     // 🆕 gp attrs 直接从参数取（由 groupHitsIntoUnits 的 unit 传入），不再从 chunk 猜
-    let gpStyle = '';
-    if (isGp) {
-      const fg = gpFg || '', bg = gpBg || '';
-      if (fg || bg || gpRailStyle) {
-        const parts = [];
-        if (fg) parts.push('--gp-fg:' + fg);
-        if (bg) { parts.push('--gp-bg:' + bg); if (fg) parts.push('--gp-border:' + fg); }
-        if (gpRailStyle) {
-          parts.push('--gp-rail-style:' + gpRailStyle);
-          if (gpRailA) parts.push('--gp-rail-a:' + gpRailA);
-          if (gpRailB) parts.push('--gp-rail-b:' + gpRailB);
-        }
-        gpStyle = ' style="' + parts.join(';') + '"';
-      }
-    }
+    const gpAttrs = { fg: gpFg, bg: gpBg, anim: gpAnim, alert: gpAlert, termName: gpTermName, name: gpName, railStyle: gpRailStyle, railA: gpRailA, railB: gpRailB };
+    const gpStyle = isGp ? gpGpInlineStyle(gpAttrs) : '';
     // 🆕 2026-11-14：gp 围栏属性徽标 HTML — TERM + ALERT（🔔），与 tlGpBadgesHtml 同口径
-    // 🆕 2026-11-15：TERM 那颗＝正文同款术语胶囊本体（喂 D.termDefs），尺寸由 CSS 压到徽标同高
-    let gpBadges = '';
-    if (isGp) {
-      const badges = [];
-      if (gpName) badges.push('<span class="gp-badge gp-badge-name" title="围栏名称：' + D.esc(gpName) + '"><span class="gp-brace-mark">{ }</span> ' + D.esc(gpName) + '</span>');
-      if (gpTermName) badges.push(D.termDefs('[[' + gpTermName + ']]'));
-      if (gpAlert) badges.push('<span class="gp-badge gp-badge-alert" title="ALERT 闹铃">\u{1F514}</span>');
-      if (badges.length) gpBadges = '<span class="gp-badges">' + badges.join('') + '</span>';
-    }
+    const gpBadges = isGp ? gpGpBadgesHtml(gpAttrs, D) : '';
     const unitHtml = '<div class="md-unit' + (isGp ? ' is-gp' : '') + '"' +
       (isGp && /^(pulse|scan|data|aurora|orbit|arc|holo|signal|glitch)$/.test(gpAnim || '') ? ' data-gp-anim="' + gpAnim + '"' : '') +
       (isGp && gpRailStyle ? ' data-gp-rail="' + gpRailStyle + '"' : '') +
@@ -6296,6 +6403,12 @@
     gpFenceWidthShellHtml: gpFenceWidthShellHtml,
     gpFenceWidthIdxOf: gpFenceWidthIdxOf,
     gpApplyFenceWidth: gpApplyFenceWidth,
-    gpCycleFenceWidth: gpCycleFenceWidth
+    gpCycleFenceWidth: gpCycleFenceWidth,
+    // ★ 2026-12-31：include 展开正文块级围栏感知渲染（三端单一来源）
+    gpIncludeFenceRender: gpIncludeFenceRender,
+    // ★ 2026-12-31：懒缓存按文档版本精准失效（三端单一来源）
+    gpLazyDocRev: gpLazyDocRev,
+    gpLazyDocRevSet: gpLazyDocRevSet,
+    gpLazyDocRevFingerprint: gpLazyDocRevFingerprint
   };
 })(typeof window !== 'undefined' ? window : globalThis);

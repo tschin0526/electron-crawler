@@ -4735,7 +4735,13 @@
       const S = window.GpDirectiveSchema || {};
       if (typeof S.findScheduleRow !== 'function') return null;
       const hit = S.findScheduleRow(tlCollectGpScheduleList(), title, date, tlCleanScheduleTitle);
-      if (hit) return hit;
+      if (hit) {
+        // ★ 2026-12-31：清单行只含 uid/title/date/src，不含 notes → 必须按 uid 回查完整事件取 ev.notes，
+        //   否则 {include SCHEDULE="..."} 永远误报「没有备注内容」。VIEW 行本身已带 notes/html。
+        if (hit.isView) return hit;
+        const events = (typeof tlLiveCalEvents === 'function') ? tlLiveCalEvents() : (tlCalEvents || []);
+        return (events || []).find((x) => x && String(x.uid || '') === String(hit.uid || '')) || hit;
+      }
       if (_tlViewRuleFallbackDepth > 0 || (date && String(date).trim())) return null;
       const rule = tlFindViewRuleForInclude(title);
       if (!rule || !window.ViewStickyRules || typeof window.ViewStickyRules.buildRef !== 'function') return null;
@@ -5414,18 +5420,17 @@
       const src = String(notes == null ? '' : notes);
       // ★ {menu} 内层还有完整花刮号指令，⛔不可过 [^\}]* 正则；改用配对扫描整颗 token。
       if (/^\{\s*menu\b/i.test(String(oldDir).trim())) {
-        const tokens = tlScanMenuTokens(src);
-        let seen = -1, replaced = false, out = '', pos = 0;
-        tokens.forEach((t) => {
-          out += src.slice(pos, t.index);
-          const hit = tlGpDirectiveNorm(t.token) === want;
-          if (hit) seen++;
-          if (hit && seen === ordinal) { out += newDir; replaced = true; }
-          else out += t.token;
-          pos = t.end;
-        });
-        out += src.slice(pos);
-        return replaced ? out : null;
+        // ★ {menu} 可嵌套在另一颗 {menu} 内：必须递归扫描所有 menu token（含内层），按绝对偏移替换。
+        const tokens = tlScanMenuTokensNested(src);
+        let seen = -1;
+        for (let k = 0; k < tokens.length; k++) {
+          if (tlGpDirectiveNorm(tokens[k].token) !== want) continue;
+          seen++;
+          if (seen === ordinal) {
+            return src.slice(0, tokens[k].index) + newDir + src.slice(tokens[k].end);
+          }
+        }
+        return null;
       }
       const re = /\{(?:include|whereuse|list|pmenu|enum|breakdown)\b[^\}]*\}/gi;
       let seen = -1;
@@ -6270,7 +6275,21 @@
         const prot = (_tlIncludeBodyDepth >= 3) ? tlProtectSourceDirectivesInBody(prepared) : { text: prepared, payloads: [] };
         _tlIncludeBodyDepth++;
         try {
-          const html = tlRenderWithIncludes(prot.text, idx);
+          // ★ 2026-12-31：include 正文也可能含块级 {gpX|…}…{/gpX}，复用三端单一来源的围栏感知渲染，
+          //   否则围栏标记会漏成纯文本、丢失 fg/bg/anim/rail 与 .md-unit.is-gp 外壳。
+          const V = (typeof window !== 'undefined' && window.ViewStickyRules) || {};
+          const html = (_tlIncludeBodyDepth < 4 && typeof V.gpIncludeFenceRender === 'function')
+            ? V.gpIncludeFenceRender(prot.text, (s) => tlRenderWithIncludes(s, idx), {
+                esc: tlEscapeHtml,
+                termDefs: (s) => tlRenderTermDefs(s),
+                inlineStyle: tlGpInlineStyle,
+                badges: tlGpBadgesHtml,
+                stripMarkers: tlStripGpMarkers,
+                separateRules: tlSeparateGpHorizontalRules,
+                widthShell: tlGpWidthShell,
+                keyPrefix: 'tl'
+              })
+            : tlRenderWithIncludes(prot.text, idx);
           return prot.payloads.length ? tlRestoreSourceDirectivesInBody(html, prot.payloads) : html;
         } finally { _tlIncludeBodyDepth--; }
       }
@@ -6611,11 +6630,30 @@
     // ★ 2026-12-23：全局隐藏 payload（抽屉正文表 + whereuse 语料/命中）按「单次渲染文档」只附加一次。
     //   嵌套 include/menu 递归与同一 notes 内的多个块共享命中收集器，避免逐层/逐块重复序列化全档语料。
     let _tlGpPass = null;
+    // ★ 2026-12-31：懒渲染缓存按文档版本精准失效——单次顶层 pass 起算一次权威文档指纹
+    //   （主档 taskText 原文 + tlCalEvents 全量事件；引用未变即复用，避免每次渲染重复哈希）。
+    let _tlDocRevTxt = null, _tlDocRevEvents = null;
+    function tlGpDocRevSync() {
+      const V = window.ViewStickyRules || {};
+      if (typeof V.gpLazyDocRevFingerprint !== 'function' || typeof V.gpLazyDocRevSet !== 'function') return;
+      const ta = document.getElementById('taskText');
+      const txt = ta ? ta.value : '';
+      const evs = Array.isArray(tlCalEvents) ? tlCalEvents : [];
+      if (txt === _tlDocRevTxt && evs === _tlDocRevEvents) return;
+      _tlDocRevTxt = txt; _tlDocRevEvents = evs;
+      let s = String(txt || '');
+      for (let i = 0; i < evs.length; i++) {
+        const e = evs[i] || {};
+        s += '\u0001' + String(e.uid || '') + '\u0001' + String(e.title || '') + '\u0001' + String(e.notes || '');
+      }
+      V.gpLazyDocRevSet(V.gpLazyDocRevFingerprint(s));
+    }
     function tlGpPassEnter() {
       // ★ 2026-12-26：单次文档 pass 内复用相同展开结果（菜单选项会被 tlExpandGpMenus
       //   与 tlProtectMenuTokensForNotes 各预渲染一次，嵌套 include 还会指数级重复）。
       if (!_tlGpPass) _tlGpPass = { hits: {}, index: null, depth: 0, renderCache: new Map() };
       _tlGpPass.depth++;
+      if (_tlGpPass.depth === 1) tlGpDocRevSync();
       return _tlGpPass.depth === 1;
     }
     function tlGpPassLeave() {
@@ -7621,6 +7659,38 @@
         from = i;
       }
       return out;
+    }
+    // ★ 2026-12-31：递归扫描所有 {menu ...}（含嵌套在另一颗 {menu} 里的内层指令），
+    //   供属性调整写回精确定位内层 token；tlScanMenuTokens 只给最外层，嵌套写回会误报「原文指令已变动」。
+    function tlScanMenuTokensNested(text) {
+      const s = String(text == null ? '' : text);
+      function scan(from, limit) {
+        const out = [];
+        let pos = from;
+        for (;;) {
+          const m = TL_MENU_HEAD_RE.exec(s.slice(pos, limit));
+          if (!m) break;
+          const start = pos + m.index;
+          let depth = 0, i = start, quote = '';
+          for (; i < limit; i++) {
+            const c = s[i];
+            if (quote) { if (c === quote) quote = ''; continue; }
+            if (c === '"' || c === "'" || c === '\u201C' || c === '\u2018') {
+              quote = (c === '\u201C') ? '\u201D' : (c === '\u2018') ? '\u2019' : c;
+              continue;
+            }
+            if (c === '{') depth++;
+            else if (c === '}') { depth--; if (depth === 0) { i++; break; } }
+          }
+          if (i <= start) break;
+          out.push({ token: s.slice(start, i), index: start, end: i });
+          const inner = scan(start + 1, i - 1);
+          for (let k = 0; k < inner.length; k++) out.push(inner[k]);
+          pos = i;
+        }
+        return out;
+      }
+      return scan(0, s.length).sort((a, b) => a.index - b.index || b.end - a.end);
     }
     // 解析单颗 {menu ...}：items=[{label, quote, directive}] + showDirective/folded
     function tlParseMenuToken(token) {

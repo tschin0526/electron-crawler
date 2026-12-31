@@ -1089,6 +1089,9 @@
 //       所有接受 STICKY/SCHEDULE 的指令（list/toMenu/enum/include/locate）同口径；
 //       LITE 无 __view__ 投影贴，函数名/签名对齐返回空。资源戳 lite-view-sticky-20261230；
 //       APP_VERSION/manifest 1.10.280→1.10.281。
+// v479（2027-01-01）：花刮号配对高亮（matching delimiters）——三份 createLineGutter 同步内置 bracket 子系统（离屏 mirror 量测 + overlay 高亮，{} [] () 嵌套 + 同行引号跳过，配不上标红）；LITE 工厂代码同步但实例不启用（零行为变化）；资源戳 lite-bracket-match-20270101；1.10.290→1.10.291。
+// v477（2026-12-31）：修复嵌套 {menu} 属性调整写回报「原文指令已变动」（三端递归扫描所有 menu token）；资源戳 lite-nested-menu-20261231；1.10.288→1.10.289。
+// v476（2026-12-31）：修复 {include SCHEDULE="标题"} 取清单行不含 notes 导致误报「没有备注内容」（三端按 uid 回查完整事件）；资源戳 lite-include-sched-20261231；1.10.287→1.10.288。
 // v475（2026-12-31）：宽档滚动区上内边距 1.6em，避免名称徽标被 overflow 裁切；资源戳 lite-fence-badge-20261231；1.10.286→1.10.287。
 // v474（2026-12-31）：宽度胶囊再下移贴紧 TERM/名称徽标（任意徽标围栏 margin-top .3em）；资源戳 lite-fence-tight-20261231；1.10.285→1.10.286。
 // v473（2026-12-31）：宽度胶囊下移贴紧名称/TERM 胶囊；资源戳 lite-fence-gap-20261231；1.10.284→1.10.285。
@@ -1103,23 +1106,23 @@
 // v470（2026-12-30）：include 结果框/独立窗体透传 VIEW .vsr-display 页签 HTML 并套用共享页签默认，
 //       stripViewPayload 加剥 data-gp-whereuse-hits；LITE 无 __view__，函数名/签名对齐。
 //       资源戳 lite-view-tabs-20261230；APP_VERSION/manifest 1.10.281→1.10.282。
-const CACHE_NAME = 'md-editor-lite-v475';
+const CACHE_NAME = 'md-editor-lite-v479';
 const ASSETS = [
   './',
   './index.html',
-  './style.css?v=lite-fence-badge-20261231',
+  './style.css?v=lite-bracket-match-20270101',
   './lunar.js',
   './almanac-s2t.js',
   './app.js',
   './md-renderer.js?v=lite-table-perf-20261226',
   './md-table-grid.js',
-  './calendar-editor.js?v=lite-fence-badge-20261231',
-  '/vsr.js?v=lite-fence-badge-20261231',
+  './calendar-editor.js?v=lite-bracket-match-20270101',
+  '/vsr.js?v=lite-bracket-match-20270101',
   './marker-quick-insert-lite.js?v=lite-locate-quick-20261227',
   './sticky-settings.js',
   './sticky-notes.js',
-  '/marker-quick-insert-main.js?v=lite-fence-badge-20261231',
-  '/gp-directive-schema.js?v=lite-fence-badge-20261231',
+  '/marker-quick-insert-main.js?v=lite-bracket-match-20270101',
+  '/gp-directive-schema.js?v=lite-bracket-match-20270101',
   './manifest.json',
   './icon.svg',
   './icon-180.png',

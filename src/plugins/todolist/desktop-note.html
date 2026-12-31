@@ -984,6 +984,19 @@
     }
     .tl-fold-chip:hover { opacity: 1; }
     .tl-fold-chip[aria-pressed="true"] { border-style: dashed; }
+    /* 🆕 2027-01-01：花刮号配对高亮（matching delimiters）——编辑框右上角开关 chip（叠在折叠 chip 下方） */
+    .gp-bracket-chip { top: 28px; display: none; }
+    #note.editing .gp-bracket-chip { display: inline-block; }
+    /* 🆕 配对高亮 overlay：盖在 textarea 文字上（pointer-events:none），与行号条 wrap 同锚 */
+    .gp-bracket-overlay { position: absolute; overflow: hidden; pointer-events: none; z-index: 2; }
+    .gp-bracket-layer { position: absolute; }
+    .gp-bracket-mark {
+      position: absolute; box-sizing: border-box; border-radius: 3px;
+      background: rgba(212,175,55,.32); border: 1px solid rgba(176,141,35,.85);
+    }
+    .gp-bracket-mark.is-missing { background: rgba(214,69,65,.28); border-color: rgba(178,48,44,.85); }
+    /* 🆕 区块浮层操作行的 toggle 按钮（{} 配对高亮）按下态 */
+    .ac-copy[aria-pressed="true"] { border-color: rgba(212,175,55,.9); background: rgba(212,175,55,.16); }
     /* 🆕 折叠块在边条缝隙上的标记（▸N）：点哪块只展开哪块，不做全部展开 */
     .fold-rail { position: absolute; left: 0; right: 0; top: 0; pointer-events: none; }
     .fold-seam {
@@ -1197,6 +1210,8 @@
       <div class="tl-line-gutter" id="editAreaGutter"><div class="tl-line-gutter-inner" id="editAreaGutterInner"></div></div>
       <textarea class="editArea" id="editArea" spellcheck="false" placeholder="在此直接编辑事件内容（Markdown）…"></textarea>
       <button type="button" class="tl-fold-chip" id="editFoldChip" aria-pressed="false"></button>
+      <!-- 🆕 2027-01-01：花刮号配对高亮开关：光标落在 { [ ( 上，同时高亮配对的另一半（支持嵌套） -->
+      <button type="button" class="tl-fold-chip gp-bracket-chip" id="editBracketChip" aria-pressed="true" title="花刮号配对高亮：光标落在 { [ ( 上，同时高亮配对的另一半（支持嵌套）；点击开关">{}</button>
     </div>
     <button type="button" class="note-mode-handle" id="noteModeHandle" aria-label="切换内容模式"></button>
     <button type="button" class="note-min-handle" id="noteMinHandle" aria-label="最小化便利贴"></button>
@@ -1360,6 +1375,8 @@
         <div class="ac-actions">
           <button type="button" class="ac-copy" id="autoTermCheckButton">自动标示术语</button>
           <button type="button" class="ac-copy" id="copyNoteCheckButton">复制</button>
+          <!-- 🆕 2027-01-01：花刮号配对高亮开关（与 #editBracketChip 共用 noteSetBracketMatch） -->
+          <button type="button" class="ac-copy" id="bracketMatchButton" aria-pressed="true" title="花刮号配对高亮：光标落在 { [ ( 上，同时高亮配对的另一半（支持嵌套）；点击开关">{} 配对高亮</button>
           <button type="button" class="ac-copy" id="editFullNoteFromCheckButton" title="切换到全文内容编辑，并卷动＋闪烁定位到当前编辑的子事件／小事件群">编辑全文内容</button>
           <!-- 🆕 只在「编辑子事件（CheckBox）」显示：切到原文模式，编辑框重新载入底稿原文（含 - [ ] 前缀） -->
           <button type="button" class="ac-copy" id="noteCheckToBlockButton" hidden title="切换为原文模式：重新载入原始 Markdown（含 - [ ] 前缀），可直接编辑区块结构">⇄ 原文模式</button>
