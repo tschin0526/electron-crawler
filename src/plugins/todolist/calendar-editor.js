@@ -5557,8 +5557,8 @@
       if (label) label.textContent = String(name);
       if (box.setAttribute) box.setAttribute('data-gp-include', String(name));
     }
-    function tlGpExecDirectiveHtml(show) {
-      return '<div class="gp-exec-directive"' + (show ? '' : ' hidden') + '><span class="gp-exec-directive-label">当前执行：</span><code class="gp-exec-directive-code"></code></div>';
+    function tlGpExecDirectiveHtml() {
+      return '<div class="gp-exec-directive"><span class="gp-exec-directive-label">当前执行：</span><code class="gp-exec-directive-code"></code></div>';
     }
     // ── 🆕 2027-01-01：属性抽屉的指令缩进显示（纯显示层）──────────────────────────────
     //  · 按嵌套把单行花刮号指令排成多行：含嵌套的指令才展开（`{menu` 换行后每个 `"标签"={子指令}` 一行，
@@ -5941,13 +5941,14 @@
     let _tlGpFoldSeq = 0;
     const tlGpFoldMem = new Map();
     const tlGpDirFoldMem = new Map();
-    function tlGpFoldControlHtml(folded) {
+    function tlGpFoldControlHtml(folded, showDir) {
       const id = 'tlGpFold_' + (++_tlGpFoldSeq);
       const foldAttr = folded === true ? ' checked data-gp-fold-default="1"'
         : folded === false ? ' data-gp-fold-default="0"' : '';
+      const dirAttr = showDir === false ? '' : ' checked';
       return '<label class="gp-include-fold" title="折叠/展开内容"><input type="checkbox" id="' + id +
         '" class="gp-include-fold-cb"' + foldAttr + '><span class="gp-include-fold-ico">\u25BE</span></label>' +
-        '<input type="checkbox" id="' + id + '_d" class="gp-include-dirfold-cb">' +
+        '<input type="checkbox" id="' + id + '_d" class="gp-include-dirfold-cb"' + dirAttr + '>' +
         '<label class="gp-include-fold-btn" for="' + id + '" title="展开/折叠结果内容">' +
         '<span class="gp-include-fold-btn-open">\u25B6 结果</span>' +
         '<span class="gp-include-fold-btn-close">\u25BC 结果</span></label>' +
@@ -6200,7 +6201,10 @@
         Array.prototype.forEach.call(nodes, (n) => { n.hidden = !!on; });
       };
       if ('showLabel' in p) hide('.gp-include-label-text', p.showLabel === false);
-      if ('showDirective' in p) hide('.gp-include-directive, .gp-include-directive-pretty, .gp-exec-directive', p.showDirective === false);
+      if ('showDirective' in p) {
+        const dirCb = box.querySelector ? box.querySelector('.gp-include-dirfold-cb') : null;
+        if (dirCb) dirCb.checked = p.showDirective !== false;
+      }
       if ('showCount' in p) {
         hide('.gp-name-list-count', p.showCount === false);
         hide('.gp-name-list-total', p.showCount === false);
@@ -6436,11 +6440,11 @@
       //   folded 三态：true → 指令要求默认折叠（checked + data-gp-fold-default="1"）；
       //                false → 指令要求默认展开（data-gp-fold-default="0"，不 checked）；
       //                null/未指定 → 不带标记，沿用主进程 store 旧行为（保持用户手动折叠态）。
-      const fold = tlGpFoldControlHtml(folded);
+      const fold = tlGpFoldControlHtml(folded, showDirective);
       const legend = '<legend class="gp-include-label">' + fold + badge +
         '<span class="gp-include-label-text"' + (showLabel ? '' : ' hidden') + '>' + tlEscapeHtml(name) + '</span></legend>';
       // showDirective：始终渲染，初始 hidden 由指令决定；临时控件可切换显示。（永不折叠）
-      const dirHtml = '<div class="gp-include-directive"' + (showDirective ? '' : ' hidden') + '>' + tlEscapeHtml(directive || '') + '</div>' + tlGpExecDirectiveHtml(showDirective);
+      const dirHtml = '<div class="gp-include-directive">' + tlEscapeHtml(directive || '') + '</div>' + tlGpExecDirectiveHtml(showDirective);
       const incKind = String(kind || 'name').toLowerCase();
       const paramBar = tlGpTempBar([
         incKind === 'picture' ? '' : (isSchedule ? tlGpScheduleNameSelectHtml(name, date) : tlGpNameSelectHtml(incKind === 'term' ? 'TERM' : 'NAME', name, nameChoices)),
@@ -7256,9 +7260,9 @@
               ' title="跳转到围栏：' + tlEscapeHtml(it.name) + '"><span class="gp-brace-mark">{ }</span> ' + tlEscapeHtml(it.name) + '</span>' + cnt + '</li>';
           }).join('') + '</ul>'
         : tlGpListMissingHtml('name', pattern));
-      const fold = tlGpFoldControlHtml(folded);
+      const fold = tlGpFoldControlHtml(folded, showDir);
       const legend = '<legend class="gp-include-label">' + fold + '<span class="gp-include-badge is-name" title="具名围栏清单"><span class="gp-brace-mark">{ }</span></span>围栏名称清单 <span class="gp-name-list-total"' + (showCount ? '' : ' hidden') + '>' + initCount + '</span></legend>';
-      const dirHtml = '<div class="gp-include-directive"' + (showDir ? '' : ' hidden') + '>' + tlEscapeHtml(directive || '') + '</div>' + tlGpExecDirectiveHtml(showDir);
+      const dirHtml = '<div class="gp-include-directive">' + tlEscapeHtml(directive || '') + '</div>' + tlGpExecDirectiveHtml(showDir);
       return '<fieldset class="gp-include-box gp-name-list-box" data-gp-name-list="1"' +
         ' data-gp-list-pattern="' + tlEscapeHtml(pattern || '') + '">' + legend + dirHtml + tlGpDrawerHtml(filterBar, directive) + '<div class="gp-include-body">' + body + '</div></fieldset>';
     }
@@ -7331,11 +7335,11 @@
           (showCount ? ' ×' + it.sticky : '') + '</span>' : '';
         return '<li' + (hidden ? ' hidden' : '') + ' data-list-item-name="' + tlEscapeHtml(it.title) + '" data-list-item-date="' + tlEscapeHtml(it.date) + '" data-list-item-src="' + tlEscapeHtml(it.src) + '" data-list-filter-text="' + tlEscapeHtml(it.title + ' ' + hitDate + ' ' + it.src) + '" data-gp-has-sticky="' + (it.sticky ? '1' : '0') + '"><span class="gp-schedule-seq">' + seq + '</span>' + ref + count + sticky + '</li>';
       }).join('') + '</ul>' : tlGpListMissingHtml('schedule', pattern));
-      const fold = tlGpFoldControlHtml(folded);
+      const fold = tlGpFoldControlHtml(folded, showDir);
       const legend = '<legend class="gp-include-label">' + fold + '<span class="gp-include-badge is-name"><span class="gp-brace-mark">{ }</span></span>' +
         (toMenu ? '选单指令' : '日程清单') + ' <span class="gp-name-list-total"' + ((toMenu || showCount) ? '' : ' hidden') + '>' +
         (toMenu ? menuItems.length : visibleCount) + '</span></legend>';
-      const dirHtml = '<div class="gp-include-directive"' + (showDir ? '' : ' hidden') + '>' + tlEscapeHtml(directive || '') + '</div>' + tlGpExecDirectiveHtml(showDir);
+      const dirHtml = '<div class="gp-include-directive">' + tlEscapeHtml(directive || '') + '</div>' + tlGpExecDirectiveHtml(showDir);
       const attrs = toMenu
         ? ' gp-pmenu-box gp-menu-box" data-gp-list-as-menu="1" data-gp-menu="1"' +
           ' data-gp-menu-items="' + tlEscapeHtml(JSON.stringify(menuItems.map((it) => ({ label: it.label, quote: it.quote, directive: it.directive })))) + '"' +
@@ -7583,10 +7587,10 @@
           '<button type="button" class="gp-pmenu-win-btn" hidden title="以独立窗体显示该选项内容">独立窗</button></div>' +
           '<div class="gp-pmenu-content">选择上方菜单项目以显示围栏小事件群的内容</div>'
         : tlGpListMissingHtml(useTerm ? 'pmenu-term' : 'name', pattern));
-      const fold = tlGpFoldControlHtml(folded);
+      const fold = tlGpFoldControlHtml(folded, showDir);
       const legend = '<legend class="gp-include-label">' + fold + badge +
         (useTerm ? '术语内容选单' : '围栏内容选单') + ' <span class="gp-name-list-total">' + initCount + '</span></legend>';
-      const dirHtml = '<div class="gp-include-directive"' + (showDir ? '' : ' hidden') + '>' + tlEscapeHtml(directive || '') + '</div>' + tlGpExecDirectiveHtml(showDir);
+      const dirHtml = '<div class="gp-include-directive">' + tlEscapeHtml(directive || '') + '</div>' + tlGpExecDirectiveHtml(showDir);
       // ★ popup menu 与选中结果共用同一个虚线结果框（用户 2026-11-21 更正）。
       return '<fieldset class="gp-include-box gp-pmenu-box" data-gp-pmenu="1"' + (useTerm ? ' data-gp-pmenu-kind="TERM"' : '') +
         ' data-gp-pmenu-pattern="' + tlEscapeHtml(pattern || '') + '" data-gp-pmenu-all="' + (all ? '1' : '0') + '">' + legend + dirHtml + tlGpDrawerHtml(filterBar, directive) +
@@ -7938,9 +7942,9 @@
       const spec = JSON.stringify(arr.map((it) => ({ label: it.name, quote: it.quote, directive: it.directive })))
         .replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
       const badge = '<span class="gp-include-badge is-name" title="选单项再执行指令">{ }</span>';
-      const fold = tlGpFoldControlHtml(folded);
+      const fold = tlGpFoldControlHtml(folded, showDir);
       const legend = '<legend class="gp-include-label">' + fold + badge + '选单指令 <span class="gp-name-list-total">' + arr.length + '</span></legend>';
-      const dirHtml = '<div class="gp-include-directive"' + (showDir ? '' : ' hidden') + '>' + tlEscapeHtml(directive || '') + '</div>' + tlGpExecDirectiveHtml(showDir);
+      const dirHtml = '<div class="gp-include-directive">' + tlEscapeHtml(directive || '') + '</div>' + tlGpExecDirectiveHtml(showDir);
       // ★ 2026-12-24：行首「全部关闭」徽标（⛔不带 gp-menu-chip，避免被 ordinal 计数与选中回填误认）
       const closeChip = '<button type="button" class="gp-menu-close-chip" data-gp-menu-close="1"' +
         ' title="全部关闭（折叠显示结果）" aria-label="全部关闭">✕</button>';
@@ -8247,9 +8251,9 @@
       const action = (parsed && parsed.action) || 'show';
       const spec = JSON.stringify((parsed && parsed.items) || []).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
       const badge = '<span class="gp-include-badge is-name" title="主动列举选单"><span class="gp-brace-mark">{ }</span></span>';
-      const fold = tlGpFoldControlHtml(folded);
+      const fold = tlGpFoldControlHtml(folded, showDir);
       const legend = '<legend class="gp-include-label">' + fold + badge + '枚举选单 <span class="gp-name-list-total">' + ((items || []).length) + '</span></legend>';
-      const dirHtml = '<div class="gp-include-directive"' + (showDir ? '' : ' hidden') + '>' + tlEscapeHtml(directive || '') + '</div>' + tlGpExecDirectiveHtml(showDir);
+      const dirHtml = '<div class="gp-include-directive">' + tlEscapeHtml(directive || '') + '</div>' + tlGpExecDirectiveHtml(showDir);
       const filterBar = '<div class="gp-list-filter-bar">' +
         '<label class="gp-temp-name"><span>排列</span><select data-gp-temp-param="layout"><option value="vertical"' + (layout === 'vertical' ? ' selected' : '') + '>直式</option><option value="horizontal"' + (layout === 'horizontal' ? ' selected' : '') + '>横式</option><option value="menu"' + (layout === 'menu' ? ' selected' : '') + '>滑动菜单</option></select></label>' +
         '<label class="gp-temp-name"><span>点选</span><select data-gp-temp-param="action"><option value="show"' + (action === 'show' ? ' selected' : '') + '>输出结果</option><option value="jump"' + (action === 'jump' ? ' selected' : '') + '>跳转定位</option></select></label>' +
@@ -8869,12 +8873,12 @@
               ' title="术语：' + tlEscapeHtml(it.name) + (it.hasFence ? '（点击定位到围栏）' : '') + '">📖 ' + fenceBrace + tlEscapeHtml(it.name) + '</span>' + cnt + '</li>';
           }).join('') + '</ul>'
         : tlGpListMissingHtml('term', pattern));
-      const fold = tlGpFoldControlHtml(folded);
+      const fold = tlGpFoldControlHtml(folded, showDir);
       const legend = '<legend class="gp-include-label">' + fold +
         '<span class="gp-include-badge is-term" title="术语清单">\u{1F4D6}</span>' + (toMenu ? '选单指令' : '术语清单') +
         ' <span class="gp-name-list-total"' + ((toMenu || showCount) ? '' : ' hidden') + '>' +
         (toMenu ? menuItems.length : initCount) + '</span></legend>';
-      const dirHtml = '<div class="gp-include-directive"' + (showDir ? '' : ' hidden') + '>' + tlEscapeHtml(directive || '') + '</div>' + tlGpExecDirectiveHtml(showDir);
+      const dirHtml = '<div class="gp-include-directive">' + tlEscapeHtml(directive || '') + '</div>' + tlGpExecDirectiveHtml(showDir);
       const attrs = toMenu
         ? ' gp-pmenu-box gp-menu-box" data-gp-list-as-menu="1" data-gp-menu="1"' +
           ' data-gp-menu-items="' + tlEscapeHtml(JSON.stringify(menuItems.map((it) => ({ label: it.label, quote: it.quote, directive: it.directive })))) + '"' +
@@ -9145,12 +9149,12 @@
         tlGpSchemaToggles('whereuse', { showCount: !!showCount, showDirective: showDir, folded: !!folded }) +
         '<span class="gp-list-filter-count">' + initCount + '/' + initCount + '</span></div>';
       const body = tlWhereuseListHtml(term, hits, kind);
-      const fold = tlGpFoldControlHtml(folded);
+      const fold = tlGpFoldControlHtml(folded, showDir);
       const legendTitle = isName ? '围栏小事件群名称清单' : '文字出现位置清单';
       const legend = '<legend class="gp-include-label">' + fold +
         '<span class="gp-include-badge is-whereuse' + (isName ? ' gp-brace-mark' : '') + '" title="' + legendTitle + '">' + (isName ? '{ }' : '\u{1F4CD}') + '</span>' +
         (isName ? '名称清单' : '使用位置') + ' <span class="gp-name-list-total"' + (showCount ? '' : ' hidden') + '>' + initCount + '</span></legend>';
-      const dirHtml = '<div class="gp-include-directive"' + (showDir ? '' : ' hidden') + '>' + tlEscapeHtml(directive || '') + '</div>' + tlGpExecDirectiveHtml(showDir);
+      const dirHtml = '<div class="gp-include-directive">' + tlEscapeHtml(directive || '') + '</div>' + tlGpExecDirectiveHtml(showDir);
       const fieldsetClass = 'gp-include-box gp-name-list-box gp-whereuse-box' + (isName ? ' is-whereuse-name' : '');
       return '<fieldset class="' + fieldsetClass + '" data-gp-whereuse="' + tlEscapeHtml(term) + '" data-gp-whereuse-kind="' + k + '" data-gp-whereuse-box="' + (+boxNo || 0) + '">' +
         legend + dirHtml + tlGpDrawerHtml(filterBar, directive) + '<div class="gp-include-body">' + body + '</div></fieldset>';
@@ -9372,10 +9376,10 @@
       const filterBar = '<div class="gp-list-filter-bar">' + tlGpFilterInputHtml('TERM', 'data-gp-temp-param="term" aria-label="临时更换 TERM 重算关系树（不写入文件）" placeholder="输入 TERM 重算关系树（不写入文件）" value="' + tlEscapeHtml(t.term || '') + '"') +
         tlGpSchemaToggles('breakdown', { showCount: !!showCount, showDirective: showDir, folded: !!folded }) +
         '<span class="gp-list-filter-count">' + total + '/' + total + '</span></div>';
-      const fold = tlGpFoldControlHtml(folded);
+      const fold = tlGpFoldControlHtml(folded, showDir);
       const legend = '<legend class="gp-include-label">' + fold +
         '<span class="gp-include-badge is-term" title="术语关系树（父阶双向递归）">\u{1F4D6}</span>术语关系树 <span class="gp-name-list-total"' + (showCount ? '' : ' hidden') + '>' + total + '</span></legend>';
-      const dirHtml = '<div class="gp-include-directive"' + (showDir ? '' : ' hidden') + '>' + tlEscapeHtml(directive || '') + '</div>' + tlGpExecDirectiveHtml(showDir);
+      const dirHtml = '<div class="gp-include-directive">' + tlEscapeHtml(directive || '') + '</div>' + tlGpExecDirectiveHtml(showDir);
       return '<fieldset class="gp-include-box gp-name-list-box gp-breakdown-box" data-gp-breakdown="' + tlEscapeHtml(t.term || '') + '">' +
         legend + dirHtml + tlGpDrawerHtml(filterBar, directive) + '<div class="gp-include-body">' + tlBreakdownTreeHtml(t, showCount) + '</div></fieldset>';
     }

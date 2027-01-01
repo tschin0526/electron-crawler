@@ -834,9 +834,10 @@ body {
 .gp-include-box:has(> .gp-include-label .gp-include-fold-cb:checked) .gp-include-fold-btn-close { display: inline; }
 /* 🆕 2027-01-01：指令折叠按钮（独立 .gp-include-dirfold-cb）：折叠两段指令（文本中的指令 / 当前执行），与结果折叠互不影响；徽标/名称不折叠。纯 CSS、零 JS。 */
 .gp-include-dirfold-cb { position: absolute; width: 1px; height: 1px; opacity: 0; margin: 0; }
-.gp-include-box:has(> .gp-include-label .gp-include-dirfold-cb:checked) > .gp-include-directive,
-.gp-include-box:has(> .gp-include-label .gp-include-dirfold-cb:checked) > .gp-include-directive-pretty,
-.gp-include-box:has(> .gp-include-label .gp-include-dirfold-cb:checked) > .gp-exec-directive { display: none; }
+/* checked＝展开显示指令；showDirective=false 仅设默认折叠，按钮可随时展开浏览。 */
+.gp-include-box:has(> .gp-include-label .gp-include-dirfold-cb:not(:checked)) > .gp-include-directive,
+.gp-include-box:has(> .gp-include-label .gp-include-dirfold-cb:not(:checked)) > .gp-include-directive-pretty,
+.gp-include-box:has(> .gp-include-label .gp-include-dirfold-cb:not(:checked)) > .gp-exec-directive { display: none; }
 .gp-include-dirfold-btn-open { display: inline; }
 .gp-include-dirfold-btn-close { display: none; }
 .gp-include-box:has(> .gp-include-label .gp-include-dirfold-cb:checked) .gp-include-dirfold-btn-open { display: none; }
@@ -1124,6 +1125,10 @@ body {
 .gp-drawer-scroll { min-width: 0; }
 .gp-drawer-scroll > code.gp-drawer-directive,
 .gp-drawer-scroll > code.gp-drawer-source-directive { display: block; min-width: 0; margin: 0; background: none; border: 0; border-radius: 0; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .82em; line-height: 1.35; white-space: pre-wrap; padding: 0; text-indent: 0; word-break: break-word; overflow-wrap: anywhere; user-select: text; cursor: text; }
+/* 🆕 2027-01-01：指令差异高亮（与桌面 gp-content.css 同口径；抽屉两栏＋结果框上下两段） */
+.gp-drawer-scroll > code .gp-dir-diff,
+.gp-include-box > .gp-include-directive-pretty .gp-dir-diff,
+.gp-include-box > .gp-exec-directive .gp-dir-diff { background-color: rgba(239, 68, 68, .28); color: inherit; font-weight: 700; border-radius: 3px; padding: 0 1px; }
 /* 宽度倍率档（非「原框同宽」）：只改内容（code）宽度，框/面板宽度不变；内容按 --gp-drawer-max-w（屏宽×倍率）折行，
        超出框宽时在 .gp-drawer-scroll 内横向滚动（与围栏 .gp-width-scroll 同口径：max-width 只加在内层内容上） */
 .gp-drawer-directive-wrap:not([data-gp-drawer-width="note"]) .gp-drawer-scroll,

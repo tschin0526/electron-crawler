@@ -1086,26 +1086,30 @@
 //       逐输入栏序号丢弃乱序回包，清空时收起旧清单。资源查询戳 lite-view-sticky-20261230；
 //       APP_VERSION/manifest 1.10.279→1.10.280。
 // v469（2026-12-30）：共享 schema 增加 VIEW 虚拟日程行归一/排序/标签/属性/查找，
-// v493（2027-01-01）：修复 --sticky 便利贴窗画面消失——vsr 的 GP_DRAWER_WIDTH_STEPS 声明晚于 gpSyncScreenWidth 调用（提前声明）＋59 个 vsr 内部函数未导出（marker/desktop-note 复制版调用→ReferenceError 中断整份脚本）；批量导出到 window；资源戳 lite-vsr-exports-20270101；1.10.304→1.10.305。
+// v495（2027-01-01）：两栏差异高亮粒度改词元级 LCS（行内差异段再做词元对齐，相同 folded=/emoji=/空格不高亮，只高亮真正不同的值；相邻差异词元合并一段；修正行内多片段误插换行保 textContent 原样）；资源戳 lite-dirfold2-20270101；1.10.306→1.10.307。
 
-// v492（2027-01-01）：修复 marker/desktop-note 两份顶层脚本崩溃（误从 vsr 复制进 global.gpGpDrawerConfirmTemp 暴露行——浏览器无 global→整份脚本 ReferenceError 中断＝三下 Shift 表单引擎全灭）＋GP_WHEREUSE_TEXT_RE_ANY 正则截断（缺 /i;）；扫描器与缩进函数内联进两份表单文件（window 有 vsr 新导出用之，否则走本地同款兜底＝不再依赖 vsr 版本）；资源戳 lite-vsr-exports-20270101；1.10.303→1.10.304。
+// v494（2027-01-01）：属性调整框两栏「文本中的指令／当前指令」差异高亮——vsr gpGpDrawerSync 用 gpDirDiffHighlight（行级 LCS＋行内公共前后缀裁剪＋词边界吸附，复用 <mark> 先切原文逐段 esc 口径）仅把不同片段包 <mark class="gp-dir-diff">，data-raw 与 textContent 保真；gp-content.css / style.css 同口径红底高亮；资源戳 lite-dirfold2-20270101；1.10.305→1.10.306。
 
-// v491（2027-01-01）：三下 Shift {menu} 表单预览去掉「将插入：」重复前缀（v488 改抽屉同款壳后 bar 已有「将插入」标签，正文再写前缀＝两次重复；tlMk/noteMarker 两处 UpdatePreview 同步）；资源戳 lite-vsr-exports-20270101；1.10.302→1.10.303。
+// v493（2027-01-01）：修复 --sticky 便利贴窗画面消失——vsr 的 GP_DRAWER_WIDTH_STEPS 声明晚于 gpSyncScreenWidth 调用（提前声明）＋59 个 vsr 内部函数未导出（marker/desktop-note 复制版调用→ReferenceError 中断整份脚本）；批量导出到 window；资源戳 lite-dirfold2-20270101；1.10.304→1.10.305。
 
-// v490（2027-01-01）：修复三下 Shift {menu} 表单读不回自己输出的单行指令（build 压单行插入，旧解析只认「一行一项」→ 重新编辑时整条单行只拆出 1 项）；vsr 新增 gpMenuItemsScan 字符扫描器（单行/多行通吃，与 calendar-editor tlParseMenuToken 同口径：引号整段跳过＋{} depth 配平＋{标签}={指令}；尾部 menu 自身参数作 tail 拼回最后一项 directive 保字节序），tlMk/noteMarker 两份 ParseMenuItemsText 扫描优先、扫不出回退旧逐行；LITE 经 /vsr.js 与 /marker-quick-insert-main.js 代理自动同款；资源戳 lite-vsr-exports-20270101；1.10.301→1.10.302。
+// v492（2027-01-01）：修复 marker/desktop-note 两份顶层脚本崩溃（误从 vsr 复制进 global.gpGpDrawerConfirmTemp 暴露行——浏览器无 global→整份脚本 ReferenceError 中断＝三下 Shift 表单引擎全灭）＋GP_WHEREUSE_TEXT_RE_ANY 正则截断（缺 /i;）；扫描器与缩进函数内联进两份表单文件（window 有 vsr 新导出用之，否则走本地同款兜底＝不再依赖 vsr 版本）；资源戳 lite-dirfold2-20270101；1.10.303→1.10.304。
 
-// v489（2027-01-01）：修复三下 Shift 指令选单预览框巨大空隙（nm-preview 复用抽屉壳后被旧规则 white-space:pre-wrap 咬到——markup 内 div 间换行缩进空白文本节点各渲染成空行；三端覆盖规则 .nm-preview.gp-drawer-source-wrap 追加 white-space:normal，code 自带 pre-wrap 不受影响＝pretty 缩进保持；desktop-note.html / index.html / style.css 三处各一行）；资源戳 lite-vsr-exports-20270101；1.10.300→1.10.301。
+// v491（2027-01-01）：三下 Shift {menu} 表单预览去掉「将插入：」重复前缀（v488 改抽屉同款壳后 bar 已有「将插入」标签，正文再写前缀＝两次重复；tlMk/noteMarker 两处 UpdatePreview 同步）；资源戳 lite-dirfold2-20270101；1.10.302→1.10.303。
+
+// v490（2027-01-01）：修复三下 Shift {menu} 表单读不回自己输出的单行指令（build 压单行插入，旧解析只认「一行一项」→ 重新编辑时整条单行只拆出 1 项）；vsr 新增 gpMenuItemsScan 字符扫描器（单行/多行通吃，与 calendar-editor tlParseMenuToken 同口径：引号整段跳过＋{} depth 配平＋{标签}={指令}；尾部 menu 自身参数作 tail 拼回最后一项 directive 保字节序），tlMk/noteMarker 两份 ParseMenuItemsText 扫描优先、扫不出回退旧逐行；LITE 经 /vsr.js 与 /marker-quick-insert-main.js 代理自动同款；资源戳 lite-dirfold2-20270101；1.10.301→1.10.302。
+
+// v489（2027-01-01）：修复三下 Shift 指令选单预览框巨大空隙（nm-preview 复用抽屉壳后被旧规则 white-space:pre-wrap 咬到——markup 内 div 间换行缩进空白文本节点各渲染成空行；三端覆盖规则 .nm-preview.gp-drawer-source-wrap 追加 white-space:normal，code 自带 pre-wrap 不受影响＝pretty 缩进保持；desktop-note.html / index.html / style.css 三处各一行）；资源戳 lite-dirfold2-20270101；1.10.300→1.10.301。
 
 //       所有接受 STICKY/SCHEDULE 的指令（list/toMenu/enum/include/locate）同口径；
 //       LITE 无 __view__ 投影贴，函数名/签名对齐返回空。资源戳 lite-view-sticky-20261230；
 //       APP_VERSION/manifest 1.10.280→1.10.281。
-// v488（2027-01-01）：三下 Shift 指令选单预览框支持宽度倍率切换（markup 改抽屉同款壳：.nm-preview.gp-drawer-source-wrap[data-gp-drawer-box=mk] + .gp-drawer-bar（将插入 + gp-drawer-width-btn）+ .gp-drawer-scroll>code#tlMkPreview，复用 vsr gpCycleDrawerWidth 全局捕获点击与现成 CSS＝JS 零改动；CSS 三处加 wrap 13px / code 错误态 / [hidden] 兜底）；资源戳 lite-vsr-exports-20270101；1.10.299→1.10.300。
-// v487（2027-01-01）：三下 Shift 指令选单「将插入」预览按嵌套缩进显示（vsr 暴露 window.gpGpPrettyDirective 单点复用；marker-quick-insert-main.js tlMkUpdatePreview / desktop-note.js noteMarkerUpdatePreview 两处预览改 pretty——纯显示层，非花刮号指令原样返回，⛔「插入」仍是 build 原文单行；.nm-preview 本就 pre-wrap 无需改 CSS）；资源戳 lite-vsr-exports-20270101；1.10.298→1.10.299。
-// v486（2027-01-01）：游标落在某配对定界符上 → 该对两端按配对深度色加重高亮（gp-indent-pair，底色 .5＋实色描边，与徽标同色系；bOn 关着也生效，仅 {} 配对，[ ( 仍走金色高亮；m 改为 bOn||iOn 时计算）；资源戳 lite-vsr-exports-20270101；1.10.297→1.10.298。
-// v485（2027-01-01）：用户反馈缩进参考线无意义 → 改为花刮号配对数字徽标（每对 { } 右上角各一枚小徽标，两端同号同色，数字＝嵌套深度 6 色循环；badgeAt 钉字符右上角；⛔参考线/底色块已移除，gpIndentScan 保留）；资源戳 lite-vsr-exports-20270101；1.10.296→1.10.297。
-// v484（2027-01-01）：编辑框嵌套缩进参考线（cfg.indent 子系统，与配对高亮共用 mirror/overlay/rAF：每对 { } 一条竖向参考线（x=开括号左缘）+ 按深度着色的括号高亮块；gpIndentScan 与 gpFindBracketMatch 同口径跳引号；三份 createLineGutter 工厂同步，LITE 实例不启用=零行为变化）；资源戳 lite-vsr-exports-20270101；1.10.295→1.10.296。
-// v483（2027-01-01）：展开结果框 legend 新增「指令」折叠按钮（与「结果」按钮并列，文案缩短为 结果/指令；独立 .gp-include-dirfold-cb 折叠两段指令，纯 CSS :has，与结果折叠互不影响；view-sticky-rules.js / calendar-editor.js / style.css 三端同口径）；资源戳 lite-vsr-exports-20270101；1.10.294→1.10.295。
-// v482（2027-01-01）：展开结果框两段指令（文本中的指令／当前执行）按嵌套缩进显示（pretty 镜像元素 + 原节点保留原文由 CSS 隐藏，与属性抽屉两栏同口径；view-sticky-rules.js 统一实现）；资源戳 lite-vsr-exports-20270101；1.10.293→1.10.294。
+// v488（2027-01-01）：三下 Shift 指令选单预览框支持宽度倍率切换（markup 改抽屉同款壳：.nm-preview.gp-drawer-source-wrap[data-gp-drawer-box=mk] + .gp-drawer-bar（将插入 + gp-drawer-width-btn）+ .gp-drawer-scroll>code#tlMkPreview，复用 vsr gpCycleDrawerWidth 全局捕获点击与现成 CSS＝JS 零改动；CSS 三处加 wrap 13px / code 错误态 / [hidden] 兜底）；资源戳 lite-dirfold2-20270101；1.10.299→1.10.300。
+// v487（2027-01-01）：三下 Shift 指令选单「将插入」预览按嵌套缩进显示（vsr 暴露 window.gpGpPrettyDirective 单点复用；marker-quick-insert-main.js tlMkUpdatePreview / desktop-note.js noteMarkerUpdatePreview 两处预览改 pretty——纯显示层，非花刮号指令原样返回，⛔「插入」仍是 build 原文单行；.nm-preview 本就 pre-wrap 无需改 CSS）；资源戳 lite-dirfold2-20270101；1.10.298→1.10.299。
+// v486（2027-01-01）：游标落在某配对定界符上 → 该对两端按配对深度色加重高亮（gp-indent-pair，底色 .5＋实色描边，与徽标同色系；bOn 关着也生效，仅 {} 配对，[ ( 仍走金色高亮；m 改为 bOn||iOn 时计算）；资源戳 lite-dirfold2-20270101；1.10.297→1.10.298。
+// v485（2027-01-01）：用户反馈缩进参考线无意义 → 改为花刮号配对数字徽标（每对 { } 右上角各一枚小徽标，两端同号同色，数字＝嵌套深度 6 色循环；badgeAt 钉字符右上角；⛔参考线/底色块已移除，gpIndentScan 保留）；资源戳 lite-dirfold2-20270101；1.10.296→1.10.297。
+// v484（2027-01-01）：编辑框嵌套缩进参考线（cfg.indent 子系统，与配对高亮共用 mirror/overlay/rAF：每对 { } 一条竖向参考线（x=开括号左缘）+ 按深度着色的括号高亮块；gpIndentScan 与 gpFindBracketMatch 同口径跳引号；三份 createLineGutter 工厂同步，LITE 实例不启用=零行为变化）；资源戳 lite-dirfold2-20270101；1.10.295→1.10.296。
+// v483（2027-01-01）：展开结果框 legend 新增「指令」折叠按钮（与「结果」按钮并列，文案缩短为 结果/指令；独立 .gp-include-dirfold-cb 折叠两段指令，纯 CSS :has，与结果折叠互不影响；view-sticky-rules.js / calendar-editor.js / style.css 三端同口径）；资源戳 lite-dirfold2-20270101；1.10.294→1.10.295。
+// v482（2027-01-01）：展开结果框两段指令（文本中的指令／当前执行）按嵌套缩进显示（pretty 镜像元素 + 原节点保留原文由 CSS 隐藏，与属性抽屉两栏同口径；view-sticky-rules.js 统一实现）；资源戳 lite-dirfold2-20270101；1.10.293→1.10.294。
 // v481（2027-01-01）：属性抽屉两栏标题移到框上方（不再左侧占宽）、每框加宽度倍率胶囊（原框同宽→0.4×→0.6×→1×→1.5×，只改内容宽不改框/面板宽，超宽在框内横向滚动；view-sticky-rules.js 统一实现）；资源戳 lite-drawer-width-20270101；1.10.292→1.10.293。
 // v480（2027-01-01）：属性调整抽屉两栏（文本中的指令／当前指令）按嵌套缩进显示（纯显示层，data-raw 留单行原文供 tooltip）；资源戳 lite-dir-indent-20270101；1.10.291→1.10.292。
 // v479（2027-01-01）：花刮号配对高亮（matching delimiters）——三份 createLineGutter 同步内置 bracket 子系统（离屏 mirror 量测 + overlay 高亮，{} [] () 嵌套 + 同行引号跳过，配不上标红）；LITE 工厂代码同步但实例不启用（零行为变化）；资源戳 lite-bracket-match-20270101；1.10.290→1.10.291。
@@ -1125,23 +1129,25 @@
 // v470（2026-12-30）：include 结果框/独立窗体透传 VIEW .vsr-display 页签 HTML 并套用共享页签默认，
 //       stripViewPayload 加剥 data-gp-whereuse-hits；LITE 无 __view__，函数名/签名对齐。
 //       资源戳 lite-view-tabs-20261230；APP_VERSION/manifest 1.10.281→1.10.282。
-const CACHE_NAME = 'md-editor-lite-v493';
+// v496（2027-01-01）：修复 showDirective=false 时结果框「指令」按钮展开仍看不到指令——两段指令（.gp-include-directive / .gp-exec-directive）⛔不再输出 hidden、常驻 DOM，showDirective 只决定 .gp-include-dirfold-cb 的默认 checked（checked＝展开显示指令，与「▶ 指令/▼ 指令」文案一致），运行时切换仅存会话内内存 Map、不写回 .md；*FoldControlHtml/*ExecDirectiveHtml/*ApplyGpParams 五端同口径，CSS :checked → :not(:checked)；资源戳 lite-dirfold2-20270101；1.10.307→1.10.308。
+// v497（2027-01-01）：结果框展开「指令」后上下两段（文本中的指令／当前执行）差异高亮——三端 gpDirDiffApplyPair 复用 vsr gpDirDiffHighlight＋gpDirDiffKeyOf（FNV-1a 短指纹幂等），只写 pretty 镜像 innerHTML，⛔不动原节点 textContent/data-raw/.md；CSS 三端（gp-content.css／主窗 index.html 补齐／LITE style.css）同口径；资源戳 lite-pairdiff-20270101；1.10.308→1.10.309。
+const CACHE_NAME = 'md-editor-lite-v497';
 const ASSETS = [
   './',
   './index.html',
-  './style.css?v=lite-vsr-exports-20270101',
+  './style.css?v=lite-pairdiff-20270101',
   './lunar.js',
   './almanac-s2t.js',
   './app.js',
   './md-renderer.js?v=lite-table-perf-20261226',
   './md-table-grid.js',
-  './calendar-editor.js?v=lite-vsr-exports-20270101',
-  '/vsr.js?v=lite-vsr-exports-20270101',
+  './calendar-editor.js?v=lite-pairdiff-20270101',
+  '/vsr.js?v=lite-pairdiff-20270101',
   './marker-quick-insert-lite.js?v=lite-locate-quick-20261227',
   './sticky-settings.js',
   './sticky-notes.js',
-  '/marker-quick-insert-main.js?v=lite-vsr-exports-20270101',
-  '/gp-directive-schema.js?v=lite-vsr-exports-20270101',
+  '/marker-quick-insert-main.js?v=lite-pairdiff-20270101',
+  '/gp-directive-schema.js?v=lite-pairdiff-20270101',
   './manifest.json',
   './icon.svg',
   './icon-180.png',

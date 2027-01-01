@@ -940,6 +940,7 @@ function gpPrettySyncExecCode(exec) {
   }
   if (mir.textContent !== pretty) mir.textContent = pretty;
   exec.setAttribute('data-gp-pretty-raw', '1');
+  gpDirDiffApplyPair(exec.parentNode.closest ? exec.parentNode.closest('.gp-include-box') : null);
 }
 function gpPrettySyncDirectives(root) {
   if (typeof document === 'undefined') return;
@@ -968,7 +969,33 @@ function gpPrettySyncDirectives(root) {
   const foundExec = scope.querySelectorAll ? scope.querySelectorAll('.gp-exec-directive-code') : [];
   for (let j = 0; j < foundExec.length; j++) execs.push(foundExec[j]);
   for (let j = 0; j < execs.length; j++) gpPrettySyncExecCode(execs[j]);
+  const boxes = scope.querySelectorAll ? scope.querySelectorAll('.gp-include-box') : [];
+  for (let k = 0; k < boxes.length; k++) gpDirDiffApplyPair(boxes[k]);
+  if (scope.classList && scope.classList.contains('gp-include-box')) gpDirDiffApplyPair(scope);
 }
+// 🆕 2027-01-01：结果框上下两段（文本中的指令 / 当前执行）差异高亮，复用 vsr gpDirDiffHighlight。
+function gpDirDiffApplyPair(box) {
+  if (!box || !box.querySelector || typeof window === 'undefined' ||
+      typeof window.gpDirDiffHighlight !== 'function') return;
+  const srcRaw = box.querySelector(':scope > .gp-include-directive');
+  const execRaw = box.querySelector(':scope > .gp-exec-directive .gp-exec-directive-code');
+  const srcMir = box.querySelector(':scope > .gp-include-directive-pretty');
+  const execMir = box.querySelector(':scope > .gp-exec-directive .gp-exec-directive-code-pretty');
+  if (!srcRaw || !execRaw || !srcMir || !execMir) return;
+  const a = tlMkPrettyDirectiveLocal(String(srcRaw.textContent || '').trim());
+  const b = tlMkPrettyDirectiveLocal(String(execRaw.textContent || ''));
+  const key = typeof window.gpDirDiffKeyOf === 'function'
+    ? window.gpDirDiffKeyOf(a) + '|' + window.gpDirDiffKeyOf(b)
+    : a.length + '|' + b.length;
+  if (srcMir.getAttribute('data-gp-diff-key') === key &&
+      execMir.getAttribute('data-gp-diff-key') === key) return;
+  const res = a === b ? [a, b] : window.gpDirDiffHighlight(a, b);
+  srcMir.setAttribute('data-gp-diff-key', key);
+  execMir.setAttribute('data-gp-diff-key', key);
+  srcMir.innerHTML = res[0];
+  execMir.innerHTML = res[1];
+}
+window.gpDirDiffApplyPair = gpDirDiffApplyPair;
 if (typeof window !== 'undefined') {
   window.gpPrettySyncDirectives = gpPrettySyncDirectives;
   window.gpPrettySyncExecCode = gpPrettySyncExecCode;
@@ -1005,21 +1032,18 @@ function gpGpDrawerSync(box) {
   if (!box || !box.querySelector) return;
   const text = gpGpDrawerBuildDirective(box);
   const out = box.querySelector('.gp-drawer-directive');
-  if (out) {
-    // 🆕 2027-01-01：两栏按嵌套缩进显示；data-raw 留单行原文（tooltip 仍取原文）
-    out.setAttribute('data-raw', text);
-    out.textContent = tlMkPrettyDirectiveLocal(text);
-  }
-  // ★ 抽屉内同时显示「文本中的指令」（来自 .gp-include-directive 原文）。
   const src = box.querySelector('.gp-drawer-source-directive');
-  if (src) {
-    const dirEl = box.querySelector('.gp-include-directive');
-    const rawSrc = dirEl ? String(dirEl.textContent || '').trim() : '';
-    src.setAttribute('data-raw', rawSrc);
-    src.textContent = tlMkPrettyDirectiveLocal(rawSrc);
-  }
+  const dirEl = box.querySelector('.gp-include-directive');
+  const rawSrc = dirEl ? String(dirEl.textContent || '').trim() : '';
+  const prettySrc = tlMkPrettyDirectiveLocal(rawSrc);
+  const prettyOut = tlMkPrettyDirectiveLocal(text);
+  const diff = (typeof window !== 'undefined' && typeof window.gpDirDiffHighlight === 'function')
+    ? window.gpDirDiffHighlight(prettySrc, prettyOut) : [prettySrc, prettyOut];
+  if (out) { out.setAttribute('data-raw', text); out.innerHTML = diff[1]; }
+  if (src) { src.setAttribute('data-raw', rawSrc); src.innerHTML = diff[0]; }
   const exec = box.querySelector('.gp-exec-directive-code');
   if (exec) { exec.textContent = text; gpPrettySyncExecCode(exec); }
+  gpDirDiffApplyPair(box);
   gpCaptionTooltip(box);
 }
 // 🆕 2026-12-25：{list NAME ... toMenu=true} 抽屉勾选「转成 menu」后按「✓ 确认」就地预览成 menu 选单。
@@ -1369,13 +1393,14 @@ function gpGpDrawerConfirmTemp(box) {
 let _gpGpFoldSeq = 0;
 const gpGpFoldMem = new Map();
 const gpGpDirFoldMem = new Map();
-function gpGpFoldControlHtml(folded) {
+function gpGpFoldControlHtml(folded, showDir) {
   const id = 'gpGpFold_' + (++_gpGpFoldSeq);
   const foldAttr = folded === true ? ' checked data-gp-fold-default="1"'
     : folded === false ? ' data-gp-fold-default="0"' : '';
+  const dirAttr = showDir === false ? '' : ' checked';
   return '<label class="gp-include-fold" title="折叠/展开内容"><input type="checkbox" id="' + id +
     '" class="gp-include-fold-cb"' + foldAttr + '><span class="gp-include-fold-ico">\u25BE</span></label>' +
-    '<input type="checkbox" id="' + id + '_d" class="gp-include-dirfold-cb">' +
+    '<input type="checkbox" id="' + id + '_d" class="gp-include-dirfold-cb"' + dirAttr + '>' +
     '<label class="gp-include-fold-btn" for="' + id + '" title="展开/折叠结果内容">' +
     '<span class="gp-include-fold-btn-open">\u25B6 结果</span>' +
     '<span class="gp-include-fold-btn-close">\u25BC 结果</span></label>' +
@@ -1645,7 +1670,10 @@ function gpApplyGpParams(box, params) {
     Array.prototype.forEach.call(nodes, (n) => { n.hidden = !!on; });
   };
   if ('showLabel' in p) hide('.gp-include-label-text', p.showLabel === false);
-  if ('showDirective' in p) hide('.gp-include-directive, .gp-include-directive-pretty, .gp-exec-directive', p.showDirective === false);
+  if ('showDirective' in p) {
+    const dirCb = box.querySelector ? box.querySelector('.gp-include-dirfold-cb') : null;
+    if (dirCb) dirCb.checked = p.showDirective !== false;
+  }
   if ('showCount' in p) {
     hide('.gp-name-list-count', p.showCount === false);
     hide('.gp-name-list-total', p.showCount === false);
@@ -1912,10 +1940,10 @@ function gpIncludeBoxHtml(raw, name, D, showLabel, directive, showDirective, kin
   // 折叠按钮：藏在 legend（左上角），只折叠 .gp-include-body；徽标、名称、directive 永不折叠。纯 CSS :has(:checked)。
   //   folded 三态：true → checked + data-gp-fold-default="1"（默认折叠）；false → data-gp-fold-default="0"（默认展开）；
   //                null/未指定 → 无标记，沿用主进程 store 旧行为。
-  const fold = gpGpFoldControlHtml(folded);
+  const fold = gpGpFoldControlHtml(folded, showDirective);
   const legend = '<legend class="gp-include-label">' + fold + badge +
     '<span class="gp-include-label-text"' + (showLabel ? '' : ' hidden') + '>' + D.esc(name) + '</span></legend>';
-  const dirHtml = '<div class="gp-include-directive"' + (showDirective ? '' : ' hidden') + '>' + D.esc(directive || '') + '</div>' + gpGpExecDirectiveHtml(showDirective);
+  const dirHtml = '<div class="gp-include-directive">' + D.esc(directive || '') + '</div>' + gpGpExecDirectiveHtml(showDirective);
   const incKind = String(kind || 'name').toLowerCase();
   const paramBar = gpTempBar([
     incKind === 'picture' ? '' : (isSchedule ? gpGpScheduleNameSelectHtml(D, name, date) : gpTempNameSelect(incKind === 'term' ? 'TERM' : 'NAME', name, nameChoices)),

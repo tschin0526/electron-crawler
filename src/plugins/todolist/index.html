@@ -2448,13 +2448,18 @@
     .gp-include-box:has(> .gp-include-label .gp-include-fold-cb:checked) .gp-include-fold-btn-close { display: inline; }
     /* 🆕 2027-01-01：指令折叠按钮（独立 .gp-include-dirfold-cb）：折叠两段指令（文本中的指令 / 当前执行），与结果折叠互不影响；徽标/名称不折叠。纯 CSS、零 JS。 */
     .gp-include-dirfold-cb { position: absolute; width: 1px; height: 1px; opacity: 0; margin: 0; }
-    .gp-include-box:has(> .gp-include-label .gp-include-dirfold-cb:checked) > .gp-include-directive,
-    .gp-include-box:has(> .gp-include-label .gp-include-dirfold-cb:checked) > .gp-include-directive-pretty,
-    .gp-include-box:has(> .gp-include-label .gp-include-dirfold-cb:checked) > .gp-exec-directive { display: none; }
+    /* checked＝展开显示指令；showDirective=false 仅设默认折叠，按钮可随时展开浏览。 */
+    .gp-include-box:has(> .gp-include-label .gp-include-dirfold-cb:not(:checked)) > .gp-include-directive,
+    .gp-include-box:has(> .gp-include-label .gp-include-dirfold-cb:not(:checked)) > .gp-include-directive-pretty,
+    .gp-include-box:has(> .gp-include-label .gp-include-dirfold-cb:not(:checked)) > .gp-exec-directive { display: none; }
     .gp-include-dirfold-btn-open { display: inline; }
     .gp-include-dirfold-btn-close { display: none; }
     .gp-include-box:has(> .gp-include-label .gp-include-dirfold-cb:checked) .gp-include-dirfold-btn-open { display: none; }
     .gp-include-box:has(> .gp-include-label .gp-include-dirfold-cb:checked) .gp-include-dirfold-btn-close { display: inline; }
+    /* 🆕 2027-01-01：指令差异高亮（与 gp-content.css / LITE style.css 同口径；抽屉两栏＋结果框上下两段） */
+    .gp-drawer-scroll > code .gp-dir-diff,
+    .gp-include-box > .gp-include-directive-pretty .gp-dir-diff,
+    .gp-include-box > .gp-exec-directive .gp-dir-diff { background-color: rgba(239, 68, 68, .28); color: inherit; font-weight: 700; border-radius: 3px; padding: 0 1px; }
     /* 🆕 2026-11-20：{list NAME} 具名围栏清单 */
     .gp-name-list-total { font-weight: 700; color: var(--ev-text, #333); }
 
@@ -14351,10 +14356,10 @@ return {
        规则本体存 data/view-sticky-rules.json（main-modules/view-sticky-rules.js），入口目前挂在便利贴窗菜单。 -->
   <!-- 🆕 2026-12-29：全端共享「花刮号指令参数定义表」，属性调整框与三下 Shift 表单唯一来源 -->
   <script src="gp-directive-schema.js"></script>
-  <script src="view-sticky-rules.js?v=menu-scan-20270101"></script>
+  <script src="view-sticky-rules.js?v=pairdiff-20270101"></script>
   <script src="calendar-editor.js"></script>
   <!-- 🆕 主窗日程编辑「备注」三下 Shift 快捷插字：与 desktop-note.js 同源，适配层见 window.tlQuickInsertApi -->
-  <script src="marker-quick-insert-main.js?v=menu-scan-20270101"></script>
+  <script src="marker-quick-insert-main.js?v=pairdiff-20270101"></script>
   <script>
 
     // 更新文件路径显示
