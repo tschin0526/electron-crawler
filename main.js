@@ -30,6 +30,10 @@ const https = require('https');
 const url = require('url');
 const zlib = require('zlib');
 
+// 🆕 2027-01-01：禁用 HTTP 磁盘缓存——file:// 本地 JS 曾被 319MB 旧缓存钉死（改了代码用户重启也加载旧文件，
+//   三下 Shift {menu} 表单只显示 1 项的真根因）。本地文件加载本就不需要缓存，网络资源代价可忽略。
+app.commandLine.appendSwitch('disable-http-cache');
+
 // 数据抓取与格式化模组（从 main.js 拆分而来）
 const {
   aggressiveClean,

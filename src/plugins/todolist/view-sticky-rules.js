@@ -6418,6 +6418,15 @@
   function gpTableMaxFor(step, sw) {
     return step.factor > 0 ? Math.round(sw * step.factor) + 'px' : '100%';
   }
+  // 🆕 2027-01-01：提前声明（gpSyncScreenWidth 会调用 gpRefreshDrawerWidths，原位置 6559 太晚→TDZ/undefined 崩溃）
+  var GP_DRAWER_WIDTH_STEPS = [
+    { key: 'note', label: '\u2194 原框同宽', factor: 0 },
+    { key: '0.4', label: '\u2194 0.4\u00d7', factor: 0.4 },
+    { key: '0.6', label: '\u2194 0.6\u00d7', factor: 0.6 },
+    { key: '1', label: '\u2194 1\u00d7', factor: 1 },
+    { key: '1.5', label: '\u2194 1.5\u00d7', factor: 1.5 }
+  ];
+
   function gpSyncScreenWidth() {
     if (typeof document === 'undefined' || !document.documentElement) return 0;
     var w = gpScreenWidthPx();
@@ -6556,13 +6565,6 @@
   //   原框同宽＝内容宽＝框内宽 100%（文字照常换行、无横向滚动）；
   //   其余＝显示器宽度×倍率（写入 wrap 的 --gp-drawer-max-w，同围栏 --gp-fence-max-w），超宽在 .gp-drawer-scroll 内横向滚动。
   //   循环：原框同宽 → 0.4× → 0.6× → 1× → 1.5× → 原框同宽。状态记在 wrap 的 data-gp-drawer-width（纯内存）。
-  var GP_DRAWER_WIDTH_STEPS = [
-    { key: 'note', label: '\u2194 原框同宽', factor: 0 },
-    { key: '0.4', label: '\u2194 0.4\u00d7', factor: 0.4 },
-    { key: '0.6', label: '\u2194 0.6\u00d7', factor: 0.6 },
-    { key: '1', label: '\u2194 1\u00d7', factor: 1 },
-    { key: '1.5', label: '\u2194 1.5\u00d7', factor: 1.5 }
-  ];
   function gpDrawerWidthIdxOfKey(key) {
     var k = String(key == null ? '' : key);
     for (var i = 0; i < GP_DRAWER_WIDTH_STEPS.length; i++) {
@@ -6623,10 +6625,132 @@
   if (typeof document !== 'undefined') {
     document.addEventListener('click', gpOnDrawerWidthClick, true);
   }
+  // 🆕 2027-01-01：{menu} 菜单项目扫描器——单行/多行通吃，供三下 Shift 选单表单解析既有指令。
+  //   与 calendar-editor tlParseMenuToken 的 items 循环完全同口径：引号（含中文引号）整段跳过、
+  //   {} depth 配平提取内层指令、{标签}={指令} 花刮号包标签；扫完 items 后剩余原文作 tail
+  //   （menu 自身参数 showDirective/folded 等）。任何中途失败都以 lastEnd 切 tail，⛔丢字。
+  function gpMenuItemsScan(raw) {
+    var body = String(raw == null ? '' : raw).replace(/\r\n/g, '\n').trim();
+    var items = [];
+    var p = 0, lastEnd = 0;
+    while (p < body.length) {
+      while (p < body.length && /[\s,]/.test(body[p])) p++;
+      if (p >= body.length) break;
+      var label = '', quote = '';
+      var c = body[p];
+      if (c === '"' || c === "'" || c === '\u201C' || c === '\u2018') {
+        var closeCh = (c === '\u201C') ? '\u201D' : (c === '\u2018') ? '\u2019' : c;
+        var qStart = p++;
+        var lStart = p;
+        while (p < body.length && body[p] !== closeCh) p++;
+        if (p >= body.length) break;                     // 未闭合引号：剩余整段归 tail
+        label = body.slice(lStart, p).trim();
+        p++;                                             // 吃掉右引号
+        quote = body.slice(qStart, p);
+      } else if (c === '{') {                            // 也接受 {插入}={...}（花刮号包标签）
+        var qStart2 = p;
+        var end = body.indexOf('}', p + 1);
+        if (end < 0) break;
+        label = body.slice(p + 1, end).trim();
+        p = end + 1;
+        quote = body.slice(qStart2, p);
+      } else break;                                      // 裸标签等非标准开头：交回逐行旧口径
+      while (p < body.length && /\s/.test(body[p])) p++;
+      if (body[p] !== '=') break;
+      p++;
+      while (p < body.length && /\s/.test(body[p])) p++;
+      if (body[p] !== '{') break;
+      var dStart = p;
+      var depth = 0, dq = '';
+      for (; p < body.length; p++) {
+        var ch = body[p];
+        if (dq) { if (ch === dq) dq = ''; continue; }
+        if (ch === '"' || ch === "'" || ch === '\u201C' || ch === '\u2018') {
+          dq = (ch === '\u201C') ? '\u201D' : (ch === '\u2018') ? '\u2019' : ch;
+          continue;
+        }
+        if (ch === '{') depth++;
+        else if (ch === '}') { depth--; if (depth === 0) { p++; break; } }
+      }
+      var directive = body.slice(dStart, p);
+      if (label && directive) {
+        items.push({ label: label, quote: quote || ('"' + label + '"'), directive: directive });
+        lastEnd = p;
+      } else break;
+    }
+    return { items: items, tail: body.slice(lastEnd).trim() };
+  }
   if (typeof window !== 'undefined') {
     window.gpCycleDrawerWidth = gpCycleDrawerWidth;
     window.gpDrawerWidthSync = gpDrawerWidthSync;
     window.gpRefreshDrawerWidths = gpRefreshDrawerWidths;
+    // 🆕 2027-01-01：marker/desktop-note 顶层脚本的 gpGpDrawerHydrate 复制版调用它
+    window.gpEmojiApplyFold = gpEmojiApplyFold;
+    // 🆕 2027-01-01：marker/desktop-note 顶层脚本复制了属性抽屉等函数，其依赖的 vsr 内部函数统一导出，⛔ReferenceError 中断整份脚本
+    window.gpApplyIncludeViewDisplay = gpApplyIncludeViewDisplay;
+    window.gpApplyListFilter = gpApplyListFilter;
+    window.gpApplyPmenuFilter = gpApplyPmenuFilter;
+    window.gpCaptionTooltip = gpCaptionTooltip;
+    window.gpCollectGpNameList = gpCollectGpNameList;
+    window.gpCollectGpPmenuItems = gpCollectGpPmenuItems;
+    window.gpCollectGpTermList = gpCollectGpTermList;
+    window.gpCollectGpWhereuseHits = gpCollectGpWhereuseHits;
+    window.gpCollectScheduleList = gpCollectScheduleList;
+    window.gpDrawerApplyName = gpDrawerApplyName;
+    window.gpDrawerBodiesPayload = gpDrawerBodiesPayload;
+    window.gpDrawerStateRead = gpDrawerStateRead;
+    window.gpDrawerStateSave = gpDrawerStateSave;
+    window.gpEmojiFoldRemember = gpEmojiFoldRemember;
+    window.gpEnumRerenderAdapt = gpEnumRerenderAdapt;
+    window.gpExpandGpBreakdown = gpExpandGpBreakdown;
+    window.gpExpandGpEnums = gpExpandGpEnums;
+    window.gpExpandGpMenus = gpExpandGpMenus;
+    window.gpExpandIncludesText = gpExpandIncludesText;
+    window.gpFenceScan = gpFenceScan;
+    window.gpGpBadgesHtml = gpGpBadgesHtml;
+    window.gpGpBreakdownBoxHtml = gpGpBreakdownBoxHtml;
+    window.gpGpBreakdownRerender = gpGpBreakdownRerender;
+    window.gpGpDrawerBuildDirective = gpGpDrawerBuildDirective;
+    window.gpGpDrawerCtrl = gpGpDrawerCtrl;
+    window.gpGpDrawerHtml = gpGpDrawerHtml;
+    window.gpGpDrawerInitFromSource = gpGpDrawerInitFromSource;
+    window.gpGpDrawerSaveDirective = gpGpDrawerSaveDirective;
+    window.gpGpEnumBoxHtml = gpGpEnumBoxHtml;
+    window.gpGpExecDirectiveHtml = gpGpExecDirectiveHtml;
+    window.gpGpMenuBoxHtml = gpGpMenuBoxHtml;
+    window.gpGpNamePatternHit = gpGpNamePatternHit;
+    window.gpGpWhereuseBoxHtml = gpGpWhereuseBoxHtml;
+    window.gpListNameToMenuTokens = gpListNameToMenuTokens;
+    window.gpLocateChipHtml = gpLocateChipHtml;
+    window.gpMenuEsc = gpMenuEsc;
+    window.gpMenuQuoteName = gpMenuQuoteName;
+    window.gpNameListBoxHtml = gpNameListBoxHtml;
+    window.gpParseIncludeToken = gpParseIncludeToken;
+    window.gpParseListToken = gpParseListToken;
+    window.gpParseLocateToken = gpParseLocateToken;
+    window.gpParseMenuToken = gpParseMenuToken;
+    window.gpParseWhereuseNameToken = gpParseWhereuseNameToken;
+    window.gpParseWhereuseTextToken = gpParseWhereuseTextToken;
+    window.gpParseWhereuseTokenLocal = gpParseWhereuseTokenLocal;
+    window.gpPmenuBoxHtml = gpPmenuBoxHtml;
+    window.gpScanMenuTokens = gpScanMenuTokens;
+    window.gpScheduleHeadWord = gpScheduleHeadWord;
+    window.gpScheduleListBoxHtml = gpScheduleListBoxHtml;
+    window.gpSchedulePatternHit = gpSchedulePatternHit;
+    window.gpTermListBoxHtml = gpTermListBoxHtml;
+    window.gpWhereuseCleanDirective = gpWhereuseCleanDirective;
+    window.gpWhereuseCorpusFromEvents = gpWhereuseCorpusFromEvents;
+    window.gpWhereuseNameCleanDirective = gpWhereuseNameCleanDirective;
+    window.gpWhereuseNameSearchCorpus = gpWhereuseNameSearchCorpus;
+    window.gpWhereusePayload = gpWhereusePayload;
+    window.gpWhereuseRerender = gpWhereuseRerender;
+    window.gpWhereuseTextCleanDirective = gpWhereuseTextCleanDirective;
+    window.gpWhereuseTextSearchCorpus = gpWhereuseTextSearchCorpus;
+    // ★ 2027-01-01：供三下 Shift 指令选单等「将插入」预览做嵌套缩进显示（纯显示层；
+    //   插回正文仍是 build 出的原文单行，⛔不改插入内容）
+    window.gpGpPrettyDirective = gpGpPrettyDirective;
+    // ★ 2027-01-01：供三下 Shift {menu} 表单按「标签={指令}」拆既有单行/多行原文（tlMk/noteMarker 两端共用）
+    window.gpMenuItemsScan = gpMenuItemsScan;
   }
   global.ViewStickyRules = {
     KEY_PREFIX: KEY_PREFIX, viewKeyOf: viewKeyOf, isViewKey: isViewKey,

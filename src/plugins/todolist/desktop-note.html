@@ -587,6 +587,11 @@
 #noteMarkerBox .nm-menu-add-btn:hover { background: rgba(212,175,55,.34); }
     #noteMarkerBox .nm-preview { margin-top: 8px; padding: 6px 8px; border: 1px dashed rgba(212,175,55,.75); border-radius: 8px; background: rgba(127,127,127,.1); font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; }
     #noteMarkerBox .nm-preview.is-error { border-color: rgba(220,38,38,.75); color: #b91c1c; font-family: inherit; }
+    /* 🆕 2027-01-01：预览框＝抽屉同款宽度倍率壳（.gp-drawer-source-wrap 系列规则来自 gp-content.css）；
+       nm-preview 的 11px 会让 code 的 .82em 太小 → wrap 提到 13px；错误态落在 code 上、hidden 兜底 */
+    #noteMarkerBox .nm-preview.gp-drawer-source-wrap { font-size: 13px; white-space: normal; }
+    #noteMarkerBox .gp-drawer-scroll > code.gp-drawer-source-directive.is-error { color: #b91c1c; }
+    #noteMarkerBox .gp-drawer-scroll > code.gp-drawer-source-directive[hidden] { display: none; }
     #noteMarkerBox [hidden] { display: none !important; }
     /* 表单没填完时「插入」保持禁用（预览行同时写明缺什么），避免把坏掉的标示插进编辑框 */
     #noteMarkerBox .ac-copy:disabled { opacity: .38; cursor: default; }
@@ -995,6 +1000,28 @@
       background: rgba(212,175,55,.32); border: 1px solid rgba(176,141,35,.85);
     }
     .gp-bracket-mark.is-missing { background: rgba(214,69,65,.28); border-color: rgba(178,48,44,.85); }
+    /* 🆕 2027-01-01：花刮号配对数字徽标——每对 { } 的右上角各一枚小数字徽标（两端同号同色，
+       数字＝嵌套深度）；颜色经 --ig-c（RGB 三元组）按层切换，⛔不在 background 简写里塞 var()，拆独立属性 */
+    .gp-indent-chip { top: 52px; }
+    .gp-indent-badge {
+      position: absolute; box-sizing: border-box; min-width: 9px; height: 9px; padding: 0 1px;
+      border-radius: 4.5px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 7px; font-weight: 700; line-height: 9px; text-align: center;
+      color: #fff; background-color: rgba(var(--ig-c, 127,127,127), .95);
+    }
+    /* 🆕 游标落在某配对定界符上 → 该对两端按深度色加重高亮（底色 .5＋实色描边，比金色更醒目） */
+    .gp-indent-pair {
+      position: absolute; box-sizing: border-box; border-radius: 3px;
+      border-width: 1.5px; border-style: solid;
+      background-color: rgba(var(--ig-c, 127,127,127), .5);
+      border-color: rgba(var(--ig-c, 127,127,127), 1);
+    }
+    .gp-indent-d1 { --ig-c: 190, 64, 58; }
+    .gp-indent-d2 { --ig-c: 206, 125, 32; }
+    .gp-indent-d3 { --ig-c: 62, 142, 65; }
+    .gp-indent-d4 { --ig-c: 47, 127, 209; }
+    .gp-indent-d5 { --ig-c: 142, 68, 173; }
+    .gp-indent-d6 { --ig-c: 15, 143, 143; }
     /* 🆕 区块浮层操作行的 toggle 按钮（{} 配对高亮）按下态 */
     .ac-copy[aria-pressed="true"] { border-color: rgba(212,175,55,.9); background: rgba(212,175,55,.16); }
     /* 🆕 折叠块在边条缝隙上的标记（▸N）：点哪块只展开哪块，不做全部展开 */
@@ -1212,6 +1239,8 @@
       <button type="button" class="tl-fold-chip" id="editFoldChip" aria-pressed="false"></button>
       <!-- 🆕 2027-01-01：花刮号配对高亮开关：光标落在 { [ ( 上，同时高亮配对的另一半（支持嵌套） -->
       <button type="button" class="tl-fold-chip gp-bracket-chip" id="editBracketChip" aria-pressed="true" title="花刮号配对高亮：光标落在 { [ ( 上，同时高亮配对的另一半（支持嵌套）；点击开关">{}</button>
+      <!-- 🆕 2027-01-01：花刮号配对徽标开关：每对 { } 右上角标注相同数字（数字＝嵌套深度） -->
+      <button type="button" class="tl-fold-chip gp-bracket-chip gp-indent-chip" id="editIndentChip" aria-pressed="true" title="花刮号配对徽标：每对 { } 右上角标注相同的小数字（数字＝嵌套深度，两端同号同色）；点击开关">①</button>
     </div>
     <button type="button" class="note-mode-handle" id="noteModeHandle" aria-label="切换内容模式"></button>
     <button type="button" class="note-min-handle" id="noteMinHandle" aria-label="最小化便利贴"></button>
@@ -1377,6 +1406,8 @@
           <button type="button" class="ac-copy" id="copyNoteCheckButton">复制</button>
           <!-- 🆕 2027-01-01：花刮号配对高亮开关（与 #editBracketChip 共用 noteSetBracketMatch） -->
           <button type="button" class="ac-copy" id="bracketMatchButton" aria-pressed="true" title="花刮号配对高亮：光标落在 { [ ( 上，同时高亮配对的另一半（支持嵌套）；点击开关">{} 配对高亮</button>
+          <!-- 🆕 2027-01-01：花刮号配对徽标开关（与 #editIndentChip 共用 noteSetIndentGuides） -->
+          <button type="button" class="ac-copy" id="indentGuidesButton" aria-pressed="true" title="花刮号配对徽标：每对 { } 右上角标注相同的小数字（数字＝嵌套深度，两端同号同色）；点击开关">{} 配对徽标</button>
           <button type="button" class="ac-copy" id="editFullNoteFromCheckButton" title="切换到全文内容编辑，并卷动＋闪烁定位到当前编辑的子事件／小事件群">编辑全文内容</button>
           <!-- 🆕 只在「编辑子事件（CheckBox）」显示：切到原文模式，编辑框重新载入底稿原文（含 - [ ] 前缀） -->
           <button type="button" class="ac-copy" id="noteCheckToBlockButton" hidden title="切换为原文模式：重新载入原始 Markdown（含 - [ ] 前缀），可直接编辑区块结构">⇄ 原文模式</button>
@@ -1546,7 +1577,11 @@
         <div class="ac-title" id="noteMarkerTitle">⌨ 插入标示／Markdown</div>
         <div class="nm-list" id="noteMarkerList"></div>
         <div class="nm-form" id="noteMarkerForm" hidden></div>
-        <div class="nm-preview" id="noteMarkerPreview" hidden></div>
+        <!-- 🆕 2027-01-01：指令预览框改抽屉同款宽度倍率壳（原框同宽→0.4×→0.6×→1×→1.5×，点右上胶囊循环；复用 vsr gpCycleDrawerWidth 全局捕获点击与 .gp-drawer-source-wrap CSS，JS 零改动） -->
+        <div class="nm-preview gp-drawer-source-wrap" data-gp-drawer-box="mk" data-gp-drawer-width="note">
+          <div class="gp-drawer-bar"><span class="gp-drawer-source-label">将插入</span><button type="button" class="gp-drawer-width-btn" data-gp-drawer-width-btn="mk" title="点击切换本框显示宽度（原框同宽→0.4×→0.6×→1×→1.5×）">↔ 原框同宽</button></div>
+          <div class="gp-drawer-scroll"><code class="gp-drawer-source-directive" id="noteMarkerPreview" hidden></code></div>
+        </div>
         <div class="ac-hint" id="noteMarkerHint">连按三下 Shift 可叫出本菜单 · 清单态 ↑↓ 选项目、Enter 确认；表单态 Enter／Shift+Enter 换行、点「插入」确认 · 支持专属标示、Alert 围栏、花刮号指令（macro/include/list/pmenu）、MD 表格与代码块／行内代码；一般插入于游标（选区取代）；Alert 围栏为多行块，CheckBox 模式会自动切换为原文模式</div>
         <div class="ac-actions">
           <button type="button" class="ac-copy" id="noteMarkerBackButton" hidden>← 重选标示</button>
@@ -1646,7 +1681,7 @@
   <!-- ★ 2026-12-30：便利贴窗自带 VIEW 贴模式记忆（applyNoteViewDisplay），
        必须在 view-sticky-rules.js 加载前声明，让它跳过 include 页签委托与 observer，避免双写 -->
   <script>window.gpViewDisplayOwnHandler = true;</script>
-  <script src="view-sticky-rules.js"></script>
-  <script src="desktop-note.js"></script>
+  <script src="view-sticky-rules.js?v=menu-scan-20270101"></script>
+  <script src="desktop-note.js?v=menu-scan-20270101"></script>
 </body>
 </html>

@@ -8,7 +8,7 @@ const VIEWS = ['edit', 'preview', 'split', 'events'];
 
 // 📌 應用版本號（單一可信來源）。
 // 每次改動都要 +1，方便在手機上確認跑的是不是最新版（狀態列左下角會顯示）。
-const APP_VERSION = '1.10.295';
+const APP_VERSION = '1.10.305';
 
 // 可處理的文字檔副檔名白名單（對齊 todo 編輯器 TEXT_EXTS，取常用子集）
 const TEXT_EXTS = [
@@ -1892,6 +1892,25 @@ function createLineGutter(cfg) {
     }
     return { a: idx, b: -1 };
   }
+  // 🆕 2027-01-01：嵌套缩进参考线（可选 cfg.indent）——扫描全文 {} 配对，输出每个花刮号的深度与配对位置；
+  //   引号跳过与 gpFindBracketMatch 完全同口径（"…" 同行成对整段跳过）；孤立右括号无配对不画。
+  function gpIndentScan(text) {
+    const toks = [];
+    const stack = [];
+    const n = text.length;
+    for (let i = 0; i < n; i++) {
+      const c = text.charAt(i);
+      if (c === '"' && gpQuoteOpensSameLine(text, i)) { i = text.indexOf('"', i + 1); continue; }
+      if (c === '{') { stack.push(i); toks.push({ i: i, depth: stack.length, close: false, match: -1 }); }
+      else if (c === '}') {
+        if (!stack.length) continue;
+        const o = stack.pop();
+        toks.push({ i: i, depth: stack.length + 1, close: true, match: o });
+        for (let k = toks.length - 2; k >= 0; k--) { if (toks[k].i === o) { toks[k].match = i; break; } }
+      }
+    }
+    return toks;
+  }
   // 配对高亮子系统：自持 mirror / overlay / rAF，与行号条 tick 互不干扰
   let bMirror = null, bLineEls = [], bLineTexts = [], bLayoutKey = '';
   let bOverlay = null, bLayer = null, bMarks = [];
@@ -1946,8 +1965,10 @@ function createLineGutter(cfg) {
   function bTickLoop() {
     const e = els();
     const ta = e.ta;
-    const B = cfg.bracket;
-    const active = !!(B && typeof B.enabled === 'function' && B.enabled() && ta && ta.offsetParent);
+    const B = cfg.bracket, I = cfg.indent;
+    const bOn = !!(B && typeof B.enabled === 'function' && B.enabled());
+    const iOn = !!(I && typeof I.enabled === 'function' && I.enabled());
+    const active = !!(ta && ta.offsetParent && (bOn || iOn));
     if (!active) {
       if (bMarks.length || (bOverlay && bOverlay.style.display !== 'none')) {
         bClearMarks();
@@ -1991,38 +2012,82 @@ function createLineGutter(cfg) {
       }
     }
     bClearMarks();
-    const m = gpFindBracketMatch(ta.value, ta.selectionStart);
-    if (m) {
-      const starts = new Array(lines.length);
-      let acc = 0;
-      for (let i = 0; i < lines.length; i++) { starts[i] = acc; acc += lines[i].length + 1; }
-      // 字符 rect 是视口坐标：以 mirror 盒 rect 为基准直接相减（含 padding，且自动跟随折行后的视觉行）
-      const mr = bMirror.getBoundingClientRect();
-      function markAt(idx, missing) {
-        let lo = 0, hi = lines.length - 1;
-        while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (starts[mid] <= idx) lo = mid; else hi = mid - 1; }
-        const li = lo, col = idx - starts[lo];
-        const lineEl = bLineEls[li];
-        if (!lineEl || !lineEl.firstChild) return;
-        if (col < 0 || col + 1 > lineEl.firstChild.length) return;
-        let rect = null;
-        try {
-          const r = document.createRange();
-          r.setStart(lineEl.firstChild, col); r.setEnd(lineEl.firstChild, col + 1);
-          rect = r.getBoundingClientRect();
-        } catch (err) { return; }
-        if (!rect || !rect.width) return;
-        const sp = document.createElement('span');
-        sp.className = 'gp-bracket-mark' + (missing ? ' is-missing' : '');
-        sp.style.left = (rect.left - mr.left) + 'px';
-        sp.style.top = (rect.top - mr.top) + 'px';
-        sp.style.width = rect.width + 'px';
-        sp.style.height = rect.height + 'px';
-        bLayer.appendChild(sp);
-        bMarks.push(sp);
-      }
+    // starts＝每逻辑行全文偏移、mr＝mirror 盒 rect、rectAt＝单字符矩形（配对高亮与缩进线共用），
+    // 字符 rect 是视口坐标：以 mirror 盒 rect 为基准直接相减（含 padding，且自动跟随折行后的视觉行）
+    const starts = new Array(lines.length);
+    let acc = 0;
+    for (let i = 0; i < lines.length; i++) { starts[i] = acc; acc += lines[i].length + 1; }
+    const mr = bMirror.getBoundingClientRect();
+    function rectAt(idx) {
+      let lo = 0, hi = lines.length - 1;
+      while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (starts[mid] <= idx) lo = mid; else hi = mid - 1; }
+      const li = lo, col = idx - starts[lo];
+      const lineEl = bLineEls[li];
+      if (!lineEl || !lineEl.firstChild) return null;
+      if (col < 0 || col + 1 > lineEl.firstChild.length) return null;
+      try {
+        const r = document.createRange();
+        r.setStart(lineEl.firstChild, col); r.setEnd(lineEl.firstChild, col + 1);
+        const rect = r.getBoundingClientRect();
+        return (rect && rect.width) ? rect : null;
+      } catch (err) { return null; }
+    }
+    function markAt(idx, missing, cls) {
+      const rect = rectAt(idx);
+      if (!rect) return;
+      const sp = document.createElement('span');
+      sp.className = cls || ('gp-bracket-mark' + (missing ? ' is-missing' : ''));
+      sp.style.left = (rect.left - mr.left) + 'px';
+      sp.style.top = (rect.top - mr.top) + 'px';
+      sp.style.width = rect.width + 'px';
+      sp.style.height = rect.height + 'px';
+      bLayer.appendChild(sp);
+      bMarks.push(sp);
+    }
+    // 🆕 配对数字徽标：钉在括号字符的右上角（上半行空隙），配对两端同号同色
+    function badgeAt(idx, label, cls) {
+      const rect = rectAt(idx);
+      if (!rect) return;
+      const sp = document.createElement('span');
+      sp.className = cls;
+      sp.textContent = label;
+      sp.style.left = (rect.right - mr.left + 1) + 'px';
+      sp.style.top = (rect.top - mr.top - 2) + 'px';
+      bLayer.appendChild(sp);
+      bMarks.push(sp);
+    }
+    const m = ((bOn || iOn) ? gpFindBracketMatch(ta.value, ta.selectionStart) : null);
+    if (m && bOn) {
       markAt(m.a, m.b < 0);
       if (m.b >= 0) markAt(m.b, false);
+    }
+    // 🆕 2027-01-01：花刮号配对数字徽标（cfg.indent）——每对配对 { } 的右上角各标一枚小数字徽标，
+    //   两端数字相同（数字＝嵌套深度，1＝最外层），颜色按深度 6 色循环；⛔不画参考线/不叠底色块。
+    //   全部进 bMarks，随 overlay 显隐；>30 层不画、>300 组配对不再续画（防画爆）。
+    if (iOn && lines.length) {
+      const toks = gpIndentScan(ta.value);
+      let drawn = 0;
+      for (let k = 0; k < toks.length; k++) {
+        const t = toks[k];
+        if (t.close || t.match < 0 || t.depth > 30) continue;
+        if (++drawn > 300) break;
+        const cls = 'gp-indent-badge gp-indent-d' + (((t.depth - 1) % 6) + 1);
+        badgeAt(t.i, String(t.depth), cls);
+        badgeAt(t.match, String(t.depth), cls);
+      }
+      // ★ 游标落在某个配对定界符上 → 该对两端按配对深度色高亮（与徽标同色系、加重底色＋描边，
+      //   比「{} 配对高亮」的金色更醒目；该开关关着也生效）。仅 {} 配对有深度，[ ( 交给金色高亮。
+      if (m) {
+        let pd = 0;
+        for (let k = 0; k < toks.length; k++) {
+          if (toks[k].i === m.a || toks[k].i === m.b) { pd = toks[k].depth; break; }
+        }
+        if (pd > 0 && pd <= 30) {
+          const pcls = 'gp-indent-pair gp-indent-d' + (((pd - 1) % 6) + 1);
+          markAt(m.a, false, pcls);
+          if (m.b >= 0) markAt(m.b, false, pcls);
+        }
+      }
     }
     // ★ 2027-01-01 修复：bClearMarks 不再藏 overlay；这里按是否有 mark 决定显隐
     //（此前 bClearMarks 把刚设的 display:'' 又盖成 none → 整层 display:none，完全看不到效果）
@@ -2030,10 +2095,10 @@ function createLineGutter(cfg) {
     bRaf = requestAnimationFrame(bTickLoop);
   }
   function bracketStart() {
-    if (!cfg.bracket) return;   // 未启用 bracket 的实例（主窗/LITE）零开销
+    if (!cfg.bracket && !cfg.indent) return;   // 未启用 bracket/indent 的实例（主窗/LITE）零开销
     if (bRaf == null) { bSig = null; bRaf = requestAnimationFrame(bTickLoop); }
   }
-  if (cfg.bracket) {
+  if (cfg.bracket || cfg.indent) {
     const bTa0 = els().ta;
     if (bTa0) ['input', 'click', 'keyup', 'focus', 'scroll', 'select'].forEach(function (ev) {
       bTa0.addEventListener(ev, bracketStart);

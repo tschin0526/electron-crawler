@@ -2929,6 +2929,11 @@ table.md-tg-table { width: 100%; border-collapse: collapse; }
 #tlMkBox .nm-menu-add-btn:hover { background: rgba(212,175,55,.34); }
 #tlMkBox .nm-preview { margin-top: 8px; padding: 8px; border: 1px dashed var(--gold); border-radius: 8px; background: var(--bg); font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 #tlMkBox .nm-preview.is-error { color: #ef4444; font-family: inherit; }
+/* 🆕 2027-01-01：预览框＝抽屉同款宽度倍率壳（.gp-drawer-source-wrap 系列规则同本档抽屉段）；
+   nm-preview 的 12px 会让 code 的 .82em 太小 → wrap 提到 13px；错误态落在 code 上、hidden 兜底 */
+#tlMkBox .nm-preview.gp-drawer-source-wrap { font-size: 13px; white-space: normal; }
+#tlMkBox .gp-drawer-scroll > code.gp-drawer-source-directive.is-error { color: #ef4444; }
+#tlMkBox .gp-drawer-scroll > code.gp-drawer-source-directive[hidden] { display: none; }
 @media (max-width: 600px) {
   #tlMkOv { align-items: flex-end; }
   #tlMkBox { width: 100%; max-height: min(82dvh, 720px); border-radius: 14px; }

@@ -3420,6 +3420,11 @@
 #tlMkBox .nm-menu-add-btn:hover { background: rgba(212,175,55,.34); }
     #tlMkBox .nm-preview { margin-top: 8px; padding: 6px 8px; border: 1px dashed rgba(212,175,55,.75); border-radius: 8px; background: rgba(127,127,127,.1); font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
     #tlMkBox .nm-preview.is-error { border-color: rgba(220,38,38,.75); color: #b91c1c; font-family: inherit; }
+    /* 🆕 2027-01-01：预览框＝抽屉同款宽度倍率壳（.gp-drawer-source-wrap 系列规则同本档抽屉段）；
+       nm-preview 的 11px 会让 code 的 .82em 太小 → wrap 提到 13px；错误态落在 code 上、hidden 兜底 */
+    #tlMkBox .nm-preview.gp-drawer-source-wrap { font-size: 13px; white-space: normal; }
+    #tlMkBox .gp-drawer-scroll > code.gp-drawer-source-directive.is-error { color: #b91c1c; }
+    #tlMkBox .gp-drawer-scroll > code.gp-drawer-source-directive[hidden] { display: none; }
     .gp-return-manual-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
     .gp-return-manual-actions button {
       padding: 4px 10px; border: 1px solid rgba(212,175,55,.65); border-radius: 6px;
@@ -6542,7 +6547,11 @@
       <div class="ac-title" id="tlMkTitle">⌨ 插入标示／花刮号指令</div>
       <div class="nm-list" id="tlMkList"></div>
       <div class="nm-form" id="tlMkForm" hidden></div>
-      <div class="nm-preview" id="tlMkPreview" hidden></div>
+      <!-- 🆕 2027-01-01：指令预览框改抽屉同款宽度倍率壳（原框同宽→0.4×→0.6×→1×→1.5×，点右上胶囊循环；复用 vsr gpCycleDrawerWidth 全局捕获点击与 .gp-drawer-source-wrap CSS，JS 零改动） -->
+      <div class="nm-preview gp-drawer-source-wrap" data-gp-drawer-box="mk" data-gp-drawer-width="note">
+        <div class="gp-drawer-bar"><span class="gp-drawer-source-label">将插入</span><button type="button" class="gp-drawer-width-btn" data-gp-drawer-width-btn="mk" title="点击切换本框显示宽度（原框同宽→0.4×→0.6×→1×→1.5×）">↔ 原框同宽</button></div>
+        <div class="gp-drawer-scroll"><code class="gp-drawer-source-directive" id="tlMkPreview" hidden></code></div>
+      </div>
       <div class="ac-hint" id="tlMkHint">连按三下 Shift 叫出本菜单 · 清单态 ↑↓ 选项目、Enter 确认；表单态 Enter／Shift+Enter 换行、点「插入」确认 · 框选花刮号指令（含 macro）／闹铃标记会直接开对应编辑框；无框选时以游标所在行感知</div>
       <div class="ac-actions">
         <button type="button" class="ac-copy" id="tlMkBackButton" hidden>← 重选标示</button>
@@ -14041,19 +14050,38 @@
           }
           return { a: idx, b: -1 };
         }
-        let depth = 0;
-        for (let i = idx; i >= 0; i--) {
-          const c = text.charAt(i);
-          if (c === '"') {
-            const ls = text.lastIndexOf('\n', i - 1) + 1;
-            const prev = text.lastIndexOf('"', i - 1);
-            if (prev !== -1 && prev >= ls) { i = prev; continue; }
-          }
-          if (c === ch) depth++;
-          else if (c === CLOSE[ch]) { depth--; if (depth === 0) return { a: i, b: idx }; }
+      let depth = 0;
+      for (let i = idx; i >= 0; i--) {
+        const c = text.charAt(i);
+        if (c === '"') {
+          const ls = text.lastIndexOf('\n', i - 1) + 1;
+          const prev = text.lastIndexOf('"', i - 1);
+          if (prev !== -1 && prev >= ls) { i = prev; continue; }
         }
-        return { a: idx, b: -1 };
+        if (c === ch) depth++;
+        else if (c === CLOSE[ch]) { depth--; if (depth === 0) return { a: i, b: idx }; }
       }
+      return { a: idx, b: -1 };
+    }
+    // 🆕 2027-01-01：嵌套缩进参考线（可选 cfg.indent）——扫描全文 {} 配对，输出每个花刮号的深度与配对位置；
+    //   引号跳过与 gpFindBracketMatch 完全同口径（"…" 同行成对整段跳过）；孤立右括号无配对不画。
+    function gpIndentScan(text) {
+      const toks = [];
+      const stack = [];
+      const n = text.length;
+      for (let i = 0; i < n; i++) {
+        const c = text.charAt(i);
+        if (c === '"' && gpQuoteOpensSameLine(text, i)) { i = text.indexOf('"', i + 1); continue; }
+        if (c === '{') { stack.push(i); toks.push({ i: i, depth: stack.length, close: false, match: -1 }); }
+        else if (c === '}') {
+          if (!stack.length) continue;
+          const o = stack.pop();
+          toks.push({ i: i, depth: stack.length + 1, close: true, match: o });
+          for (let k = toks.length - 2; k >= 0; k--) { if (toks[k].i === o) { toks[k].match = i; break; } }
+        }
+      }
+      return toks;
+    }
       // 配对高亮子系统：自持 mirror / overlay / rAF，与行号条 tick 互不干扰
       let bMirror = null, bLineEls = [], bLineTexts = [], bLayoutKey = '';
       let bOverlay = null, bLayer = null, bMarks = [];
@@ -14108,8 +14136,10 @@
       function bTickLoop() {
         const e = els();
         const ta = e.ta;
-        const B = cfg.bracket;
-        const active = !!(B && typeof B.enabled === 'function' && B.enabled() && ta && ta.offsetParent);
+        const B = cfg.bracket, I = cfg.indent;
+        const bOn = !!(B && typeof B.enabled === 'function' && B.enabled());
+        const iOn = !!(I && typeof I.enabled === 'function' && I.enabled());
+        const active = !!(ta && ta.offsetParent && (bOn || iOn));
         if (!active) {
           if (bMarks.length || (bOverlay && bOverlay.style.display !== 'none')) {
             bClearMarks();
@@ -14153,38 +14183,82 @@
           }
         }
         bClearMarks();
-        const m = gpFindBracketMatch(ta.value, ta.selectionStart);
-        if (m) {
-          const starts = new Array(lines.length);
-          let acc = 0;
-          for (let i = 0; i < lines.length; i++) { starts[i] = acc; acc += lines[i].length + 1; }
-          // 字符 rect 是视口坐标：以 mirror 盒 rect 为基准直接相减（含 padding，且自动跟随折行后的视觉行）
-          const mr = bMirror.getBoundingClientRect();
-          function markAt(idx, missing) {
-            let lo = 0, hi = lines.length - 1;
-            while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (starts[mid] <= idx) lo = mid; else hi = mid - 1; }
-            const li = lo, col = idx - starts[lo];
-            const lineEl = bLineEls[li];
-            if (!lineEl || !lineEl.firstChild) return;
-            if (col < 0 || col + 1 > lineEl.firstChild.length) return;
-            let rect = null;
-            try {
-              const r = document.createRange();
-              r.setStart(lineEl.firstChild, col); r.setEnd(lineEl.firstChild, col + 1);
-              rect = r.getBoundingClientRect();
-            } catch (err) { return; }
-            if (!rect || !rect.width) return;
-            const sp = document.createElement('span');
-            sp.className = 'gp-bracket-mark' + (missing ? ' is-missing' : '');
-            sp.style.left = (rect.left - mr.left) + 'px';
-            sp.style.top = (rect.top - mr.top) + 'px';
-            sp.style.width = rect.width + 'px';
-            sp.style.height = rect.height + 'px';
-            bLayer.appendChild(sp);
-            bMarks.push(sp);
-          }
+        // starts＝每逻辑行全文偏移、mr＝mirror 盒 rect、rectAt＝单字符矩形（配对高亮与缩进线共用），
+        // 字符 rect 是视口坐标：以 mirror 盒 rect 为基准直接相减（含 padding，且自动跟随折行后的视觉行）
+        const starts = new Array(lines.length);
+        let acc = 0;
+        for (let i = 0; i < lines.length; i++) { starts[i] = acc; acc += lines[i].length + 1; }
+        const mr = bMirror.getBoundingClientRect();
+        function rectAt(idx) {
+          let lo = 0, hi = lines.length - 1;
+          while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (starts[mid] <= idx) lo = mid; else hi = mid - 1; }
+          const li = lo, col = idx - starts[lo];
+          const lineEl = bLineEls[li];
+          if (!lineEl || !lineEl.firstChild) return null;
+          if (col < 0 || col + 1 > lineEl.firstChild.length) return null;
+          try {
+            const r = document.createRange();
+            r.setStart(lineEl.firstChild, col); r.setEnd(lineEl.firstChild, col + 1);
+            const rect = r.getBoundingClientRect();
+            return (rect && rect.width) ? rect : null;
+          } catch (err) { return null; }
+        }
+        function markAt(idx, missing, cls) {
+          const rect = rectAt(idx);
+          if (!rect) return;
+          const sp = document.createElement('span');
+          sp.className = cls || ('gp-bracket-mark' + (missing ? ' is-missing' : ''));
+          sp.style.left = (rect.left - mr.left) + 'px';
+          sp.style.top = (rect.top - mr.top) + 'px';
+          sp.style.width = rect.width + 'px';
+          sp.style.height = rect.height + 'px';
+          bLayer.appendChild(sp);
+          bMarks.push(sp);
+        }
+        // 🆕 配对数字徽标：钉在括号字符的右上角（上半行空隙），配对两端同号同色
+        function badgeAt(idx, label, cls) {
+          const rect = rectAt(idx);
+          if (!rect) return;
+          const sp = document.createElement('span');
+          sp.className = cls;
+          sp.textContent = label;
+          sp.style.left = (rect.right - mr.left + 1) + 'px';
+          sp.style.top = (rect.top - mr.top - 2) + 'px';
+          bLayer.appendChild(sp);
+          bMarks.push(sp);
+        }
+        const m = ((bOn || iOn) ? gpFindBracketMatch(ta.value, ta.selectionStart) : null);
+        if (m && bOn) {
           markAt(m.a, m.b < 0);
           if (m.b >= 0) markAt(m.b, false);
+        }
+        // 🆕 2027-01-01：花刮号配对数字徽标（cfg.indent）——每对配对 { } 的右上角各标一枚小数字徽标，
+        //   两端数字相同（数字＝嵌套深度，1＝最外层），颜色按深度 6 色循环；⛔不画参考线/不叠底色块。
+        //   全部进 bMarks，随 overlay 显隐；>30 层不画、>300 组配对不再续画（防画爆）。
+        if (iOn && lines.length) {
+          const toks = gpIndentScan(ta.value);
+          let drawn = 0;
+          for (let k = 0; k < toks.length; k++) {
+            const t = toks[k];
+            if (t.close || t.match < 0 || t.depth > 30) continue;
+            if (++drawn > 300) break;
+            const cls = 'gp-indent-badge gp-indent-d' + (((t.depth - 1) % 6) + 1);
+            badgeAt(t.i, String(t.depth), cls);
+            badgeAt(t.match, String(t.depth), cls);
+          }
+          // ★ 游标落在某个配对定界符上 → 该对两端按配对深度色高亮（与徽标同色系、加重底色＋描边，
+          //   比「{} 配对高亮」的金色更醒目；该开关关着也生效）。仅 {} 配对有深度，[ ( 交给金色高亮。
+          if (m) {
+            let pd = 0;
+            for (let k = 0; k < toks.length; k++) {
+              if (toks[k].i === m.a || toks[k].i === m.b) { pd = toks[k].depth; break; }
+            }
+            if (pd > 0 && pd <= 30) {
+              const pcls = 'gp-indent-pair gp-indent-d' + (((pd - 1) % 6) + 1);
+              markAt(m.a, false, pcls);
+              if (m.b >= 0) markAt(m.b, false, pcls);
+            }
+          }
         }
         // ★ 2027-01-01 修复：bClearMarks 不再藏 overlay；这里按是否有 mark 决定显隐
         //（此前 bClearMarks 把刚设的 display:'' 又盖成 none → 整层 display:none，完全看不到效果）
@@ -14192,10 +14266,10 @@
         bRaf = requestAnimationFrame(bTickLoop);
       }
       function bracketStart() {
-        if (!cfg.bracket) return;   // 未启用 bracket 的实例（主窗/LITE）零开销
+        if (!cfg.bracket && !cfg.indent) return;   // 未启用 bracket/indent 的实例（主窗/LITE）零开销
         if (bRaf == null) { bSig = null; bRaf = requestAnimationFrame(bTickLoop); }
       }
-      if (cfg.bracket) {
+      if (cfg.bracket || cfg.indent) {
         const bTa0 = els().ta;
         if (bTa0) ['input', 'click', 'keyup', 'focus', 'scroll', 'select'].forEach(function (ev) {
           bTa0.addEventListener(ev, bracketStart);
@@ -14277,10 +14351,10 @@ return {
        规则本体存 data/view-sticky-rules.json（main-modules/view-sticky-rules.js），入口目前挂在便利贴窗菜单。 -->
   <!-- 🆕 2026-12-29：全端共享「花刮号指令参数定义表」，属性调整框与三下 Shift 表单唯一来源 -->
   <script src="gp-directive-schema.js"></script>
-  <script src="view-sticky-rules.js"></script>
+  <script src="view-sticky-rules.js?v=menu-scan-20270101"></script>
   <script src="calendar-editor.js"></script>
   <!-- 🆕 主窗日程编辑「备注」三下 Shift 快捷插字：与 desktop-note.js 同源，适配层见 window.tlQuickInsertApi -->
-  <script src="marker-quick-insert-main.js"></script>
+  <script src="marker-quick-insert-main.js?v=menu-scan-20270101"></script>
   <script>
 
     // 更新文件路径显示
