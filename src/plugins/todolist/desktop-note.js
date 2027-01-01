@@ -5480,6 +5480,7 @@ function noteSetBodyHtml(html) {
   noteUserScrollSinceRender = false;   // ★ 正文重建后恢复「夹小保护」，直到用户主动卷动
   noteRestorePmenuSelection();   // ★ 同步回填已选菜单项的结果（选中态已由主进程注入 selected）
   noteRestoreGpParamFilters();   // ★ 主进程注入的临时参数值要立刻作用到 option/li 显隐
+  noteApplyGpDirFold(body);      // ★ 会话内指令折叠态（独立于主进程 includeFoldState）
   noteResolveIncludePictures();
   // ★ 重建后再按「文本中的指令」原文回填未保存的菜单项目，避免「三百」这类刚加入项目消失
   if (dirtyMenus && dirtyMenus.length && V && typeof V.restoreDirtyMenus === 'function') {
@@ -5589,6 +5590,25 @@ function noteRestorePmenuSelection() {
 //   ★ 折叠态由主进程在下发 HTML 前直接注入 checkbox 的 checked（windows.js::applyIncludeFoldToHtml），
 //     渲染进程只要 innerHTML=html 就自带，不依赖任何 async 回填时序（翻页/编辑保存/刷新全免疫）。
 //   这里只负责：change 委托 → 把新的折叠态写回主进程内存。
+// 🆕 2027-01-01：指令折叠按钮（.gp-include-dirfold-cb）的会话内记忆（与桌面 tl/cal/共享 vsr 同口径）。
+//   ★ 只折叠两段指令（.gp-include-directive / .gp-exec-directive）显隐，⛔不写回 .md、⛔不动 folded 参数；
+//     独立于主进程的 includeFoldState（后者只管结果折叠 .gp-include-fold-cb）。
+const noteGpDirFoldMem = new Map();
+function noteGpDirFoldKey(box, ord) {
+  const dir = box && box.querySelector ? box.querySelector('.gp-include-directive') : null;
+  return String(ord) + '\u0000' + (dir ? String(dir.textContent || '').trim() : '');
+}
+function noteApplyGpDirFold(root) {
+  const body = root || document.getElementById('body');
+  if (!body || !body.querySelectorAll || !noteGpDirFoldMem.size) return;
+  const boxes = Array.prototype.slice.call(body.querySelectorAll('.gp-include-box') || []);
+  boxes.forEach((box, ord) => {
+    const key = noteGpDirFoldKey(box, ord);
+    if (!noteGpDirFoldMem.has(key)) return;
+    const dirCb = box.querySelector ? box.querySelector('.gp-include-dirfold-cb') : null;
+    if (dirCb) dirCb.checked = !!noteGpDirFoldMem.get(key);
+  });
+}
 function noteInitIncludeFoldDelegate() {
   const body = document.getElementById('body');
   if (!body || body.__includeFoldBound) return;
@@ -5703,6 +5723,16 @@ function noteInitIncludeFoldDelegate() {
       return;
     }
     const cb = target;
+    if (cb && cb.classList && cb.classList.contains('gp-include-dirfold-cb')) {
+      // ★ 指令折叠按钮：只记会话内存（⛔不走 noteGpParamWrite / folded 参数），翻页重建后由 noteApplyGpDirFold 还原。
+      const box = cb.closest ? cb.closest('.gp-include-box') : null;
+      if (box) {
+        const boxes = body.querySelectorAll('.gp-include-box') || [];
+        const ord = Array.prototype.indexOf.call(boxes, box);
+        if (ord >= 0) noteGpDirFoldMem.set(noteGpDirFoldKey(box, ord), !!cb.checked);
+      }
+      return;
+    }
     if (!cb || !cb.classList || !cb.classList.contains('gp-include-fold-cb')) return;
     // {include … folded=true/false} 只是默认值：用户手动点过就写 store（含展开=false），
     //   本会话内压过指令默认值；退出应用 store 清空 → 下次启动回到指令默认值。

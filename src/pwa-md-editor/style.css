@@ -814,6 +814,10 @@ body {
 .gp-include-box > .gp-exec-directive { margin: 0 0 .4em; padding: .15em .45em; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .82em; line-height: 1.35; color: var(--gp-fg, inherit); white-space: pre-wrap; word-break: break-word; background: transparent; border-left: 2px solid var(--gp-border, currentColor); border-radius: 4px; }
 .gp-exec-directive-label { opacity: .7; margin-right: .35em; }
 .gp-exec-directive-code { font-family: inherit; }
+/* 🆕 2027-01-01：指令缩进显示（与属性抽屉两栏同口径）——显示用 pretty 镜像元素，原节点保留原文由下条 CSS 隐藏（解析/写回读取 textContent 零改动） */
+.gp-include-box > .gp-include-directive[data-gp-pretty-raw], .gp-exec-directive-code[data-gp-pretty-raw] { display: none; }
+.gp-include-box > .gp-include-directive-pretty { margin: 0 0 .4em; padding: .15em .45em; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .82em; line-height: 1.35; color: var(--ev-muted, #888); white-space: pre-wrap; word-break: break-word; background: rgba(127,127,127,.08); border-radius: 4px; }
+.gp-exec-directive-code-pretty { font-family: inherit; white-space: pre-wrap; word-break: break-word; }
 /* 🆕 折叠：默认展开；只折叠 .gp-include-body，徽标/名称/directive 永不折叠。纯 CSS、零 JS。 */
 .gp-include-fold { display: inline-flex; align-items: center; justify-content: center; cursor: pointer; user-select: none; margin-right: .05em; }
 .gp-include-fold-cb { position: absolute; width: 1px; height: 1px; opacity: 0; margin: 0; }
@@ -828,6 +832,15 @@ body {
 .gp-include-fold-btn-close { display: none; }
 .gp-include-box:has(> .gp-include-label .gp-include-fold-cb:checked) .gp-include-fold-btn-open { display: none; }
 .gp-include-box:has(> .gp-include-label .gp-include-fold-cb:checked) .gp-include-fold-btn-close { display: inline; }
+/* 🆕 2027-01-01：指令折叠按钮（独立 .gp-include-dirfold-cb）：折叠两段指令（文本中的指令 / 当前执行），与结果折叠互不影响；徽标/名称不折叠。纯 CSS、零 JS。 */
+.gp-include-dirfold-cb { position: absolute; width: 1px; height: 1px; opacity: 0; margin: 0; }
+.gp-include-box:has(> .gp-include-label .gp-include-dirfold-cb:checked) > .gp-include-directive,
+.gp-include-box:has(> .gp-include-label .gp-include-dirfold-cb:checked) > .gp-include-directive-pretty,
+.gp-include-box:has(> .gp-include-label .gp-include-dirfold-cb:checked) > .gp-exec-directive { display: none; }
+.gp-include-dirfold-btn-open { display: inline; }
+.gp-include-dirfold-btn-close { display: none; }
+.gp-include-box:has(> .gp-include-label .gp-include-dirfold-cb:checked) .gp-include-dirfold-btn-open { display: none; }
+.gp-include-box:has(> .gp-include-label .gp-include-dirfold-cb:checked) .gp-include-dirfold-btn-close { display: inline; }
 /* 🆕 2026-11-20：{list NAME} 具名围栏清单 */
 .gp-name-list-total { font-weight: 700; color: var(--ev-text, #333); }
 
@@ -1101,12 +1114,26 @@ body {
 .gp-temp-name select { max-width: 12em; font-size: inherit; padding: 1px 2px; }
 /* 结果框参数抽屉：固定把手 + 可拖动面板；状态只存 sessionStorage */
 .gp-drawer-badge { display: inline-flex; align-items: center; justify-content: center; line-height: 1; }
-.gp-drawer-directive-wrap { display: flex; align-items: baseline; gap: .4em; margin-bottom: .4em; padding: .3em .4em; border: 1px solid var(--gp-border, currentColor); border-radius: 5px; }
+.gp-drawer-directive-wrap { display: block; box-sizing: border-box; margin-bottom: .4em; padding: .3em .4em; border: 1px solid var(--gp-border, currentColor); border-radius: 5px; }
+.gp-drawer-source-wrap { display: block; box-sizing: border-box; margin-bottom: .4em; padding: .3em .4em; border: 1px dashed var(--gp-border, currentColor); border-radius: 5px; opacity: .92; }
+.gp-drawer-bar { display: flex; align-items: center; justify-content: space-between; gap: .4em; margin-bottom: .25em; }
 .gp-drawer-directive-label { font-size: .72em; opacity: .8; white-space: nowrap; }
-.gp-drawer-directive { flex: 1 1 auto; min-width: 0; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .82em; line-height: 1.35; word-break: break-word; user-select: text; cursor: text; }
-.gp-drawer-source-wrap { display: flex; align-items: baseline; gap: .4em; margin-bottom: .4em; padding: .3em .4em; border: 1px dashed var(--gp-border, currentColor); border-radius: 5px; opacity: .92; }
 .gp-drawer-source-label { font-size: .72em; opacity: .8; white-space: nowrap; }
-.gp-drawer-source-directive { flex: 1 1 auto; min-width: 0; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .82em; line-height: 1.35; word-break: break-word; user-select: text; cursor: text; }
+.gp-drawer-width-btn { flex: none; padding: .05em .45em; font: inherit; font-size: .72em; line-height: 1.25; cursor: pointer; user-select: none; -webkit-app-region: no-drag; border: 1px solid var(--gp-border, rgba(127,127,127,.45)); border-radius: 999px; background-color: rgba(127,127,127,.08); color: inherit; opacity: .82; }
+.gp-drawer-width-btn:hover { opacity: 1; }
+.gp-drawer-scroll { min-width: 0; }
+.gp-drawer-scroll > code.gp-drawer-directive,
+.gp-drawer-scroll > code.gp-drawer-source-directive { display: block; min-width: 0; margin: 0; background: none; border: 0; border-radius: 0; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .82em; line-height: 1.35; white-space: pre-wrap; padding: 0; text-indent: 0; word-break: break-word; overflow-wrap: anywhere; user-select: text; cursor: text; }
+/* 宽度倍率档（非「原框同宽」）：只改内容（code）宽度，框/面板宽度不变；内容按 --gp-drawer-max-w（屏宽×倍率）折行，
+       超出框宽时在 .gp-drawer-scroll 内横向滚动（与围栏 .gp-width-scroll 同口径：max-width 只加在内层内容上） */
+.gp-drawer-directive-wrap:not([data-gp-drawer-width="note"]) .gp-drawer-scroll,
+.gp-drawer-source-wrap:not([data-gp-drawer-width="note"]) .gp-drawer-scroll { overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch; }
+.gp-drawer-directive-wrap:not([data-gp-drawer-width="note"]) .gp-drawer-scroll > code.gp-drawer-directive,
+.gp-drawer-source-wrap:not([data-gp-drawer-width="note"]) .gp-drawer-scroll > code.gp-drawer-source-directive { width: max-content; max-width: var(--gp-drawer-max-w, 100%); }
+.gp-drawer-scroll::-webkit-scrollbar { height: .6em; }
+.gp-drawer-scroll::-webkit-scrollbar-track { background: transparent; }
+.gp-drawer-scroll::-webkit-scrollbar-thumb { background: rgba(120,120,120,.5); border-radius: 999px; border: .17em solid transparent; background-clip: content-box; }
+.gp-drawer-scroll::-webkit-scrollbar-thumb:hover { background: rgba(120,120,120,.8); background-clip: content-box; }
 /* ⚙ 属性调整把手：z-index 12 压过 .md-unit.is-gp .gp-badges(10)，否则相邻徽标会抢走点击。
    手机端齿轮本体只有 ~8-9px 且一半溢出框外，手指点不中 → ::before 把命中区扩到 24px，视觉不变。 */
 .gp-param-drawer-handle { position: absolute; right: -.55em; top: -.55em; z-index: 12; display: inline-flex; align-items: center; justify-content: center; width: 1.1em; height: 1.1em; padding: 0; border: 1px solid var(--gp-border, var(--gp-fg, var(--note-fg, var(--cal-sticky-fg, var(--ev-border, #888))))); border-radius: 999px; background: var(--gp-bg, var(--note-bg, var(--cal-sticky-bg, var(--ev-card, #fff)))); color: var(--gp-fg, var(--note-fg, var(--cal-sticky-fg, var(--ev-text, #333)))); font-size: .72em; cursor: pointer; box-shadow: 0 2px 6px rgba(0,0,0,.25); }
@@ -1149,7 +1176,7 @@ body {
 .gp-enum-item-add .gp-enum-add-btn:hover { background: rgba(212,175,55,.34); }
 .gp-enum-item-add input:disabled { opacity: .45; cursor: not-allowed; }
 .nm-enum-hidden { display: none !important; }
-.gp-include-label-text[hidden], .gp-include-directive[hidden], .gp-exec-directive[hidden],
+.gp-include-label-text[hidden], .gp-include-directive[hidden], .gp-include-directive-pretty[hidden], .gp-exec-directive[hidden],
 .gp-name-list-count[hidden], .gp-name-list-total[hidden] { display: none; }
 /* 🆕 2026-11-18：{NAME=X} 围栏名称引用胶囊（与桌面同款）——金色圆角标签。 */
 .gp-name-ref {

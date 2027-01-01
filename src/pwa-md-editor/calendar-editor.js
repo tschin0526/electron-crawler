@@ -1693,8 +1693,16 @@ function calGpDrawerHtml(inner, directive) {
         '<button type="button" class="gp-param-drawer-confirm" title="应用当前临时设定，不写回原文">\u2713 确认</button>' +
         '<button type="button" class="gp-param-drawer-save" title="把当前设定写回文本中的指令并存档">\u2193 保存设定</button>' +
         '<button type="button" class="gp-param-drawer-close" title="收起">\u00D7</button></div>' +
-      '<div class="gp-drawer-source-wrap"><span class="gp-drawer-source-label">文本中的指令</span><code class="gp-drawer-source-directive"></code></div>' +
-      '<div class="gp-drawer-directive-wrap"><span class="gp-drawer-directive-label">当前指令</span><code class="gp-drawer-directive"></code></div>' +
+      '<div class="gp-drawer-source-wrap" data-gp-drawer-box="src" data-gp-drawer-width="note">' +
+        '<div class="gp-drawer-bar"><span class="gp-drawer-source-label">文本中的指令</span>' +
+        '<button type="button" class="gp-drawer-width-btn" data-gp-drawer-width-btn="src" title="点击切换本框显示宽度（原框同宽→0.4×→0.6×→1×→1.5×）">\u2194 原框同宽</button></div>' +
+        '<div class="gp-drawer-scroll"><code class="gp-drawer-source-directive"></code></div>' +
+      '</div>' +
+      '<div class="gp-drawer-directive-wrap" data-gp-drawer-box="out" data-gp-drawer-width="note">' +
+        '<div class="gp-drawer-bar"><span class="gp-drawer-directive-label">当前指令</span>' +
+        '<button type="button" class="gp-drawer-width-btn" data-gp-drawer-width-btn="out" title="点击切换本框显示宽度（原框同宽→0.4×→0.6×→1×→1.5×）">\u2194 原框同宽</button></div>' +
+        '<div class="gp-drawer-scroll"><code class="gp-drawer-directive"></code></div>' +
+      '</div>' +
       '<div class="gp-emoji-fold-row"><label>' + uE.label +
         '<input type="text" data-gp-temp-param="emoji" placeholder="' + uE.tip + '" spellcheck="false" autocomplete="off">' +
         '<button type="button" class="gp-emoji-pick" data-gp-emoji-pick title="挑选 emoji">选 emoji</button></label>' +
@@ -2395,19 +2403,92 @@ function calDrawerApplyName(box, name) {
 function calGpExecDirectiveHtml(show) {
   return '<div class="gp-exec-directive"' + (show ? '' : ' hidden') + '><span class="gp-exec-directive-label">当前执行：</span><code class="gp-exec-directive-code"></code></div>';
 }
+// ── 🆕 2027-01-01：属性抽屉的指令缩进显示（纯显示层）──────────────────────────────
+//  · 按嵌套把单行花刮号指令排成多行：含嵌套的指令才展开（`{menu` 换行后每个 `"标签"={子指令}` 一行，
+//    缩进 2 空格）；无嵌套的子指令（{include ...}/{list ...}）与它的标签留在同一行；尾随参数单独一行。
+//  · 引号内的 { } 不参与配对；括号不配 / 非 { 开头 → 原样返回。⛔只影响显示，绝不写回原文/解析。
+function calGpPrettyDirective(text) {
+  const src = String(text == null ? '' : text);
+  const trimmed = src.trim();
+  if (!trimmed || trimmed.charAt(0) !== '{') return src;
+  function closeOf(s, openIdx) {           // 与 openIdx 处的 { 配对的 } 下标（引号内不计数），-1＝不配
+    let depth = 0, q = '';
+    for (let i = openIdx; i < s.length; i++) {
+      const c = s.charAt(i);
+      if (q) { if (c === q) q = ''; continue; }
+      if (c === '"' || c === '\u201c') { q = (c === '\u201c') ? '\u201d' : '"'; continue; }
+      if (c === '\\') { i++; continue; }
+      if (c === '{') depth++;
+      else if (c === '}') { depth--; if (depth === 0) return i; }
+    }
+    return -1;
+  }
+  function childrenOf(s) {                 // s 不含最外层花括号：顶层嵌套 {...} 的 [start,end] 列表
+    const out = [];
+    let q = '';
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charAt(i);
+      if (q) { if (c === q) q = ''; continue; }
+      if (c === '"' || c === '\u201c') { q = (c === '\u201c') ? '\u201d' : '"'; continue; }
+      if (c === '\\') { i++; continue; }
+      if (c === '{') {
+        const end = closeOf(s, i);
+        if (end < 0) return null;
+        out.push([i, end]);
+        i = end;
+      }
+    }
+    return out;
+  }
+  function render(content, indent) {
+    const kids = childrenOf(content);
+    if (!kids) return null;
+    if (!kids.length) return '{' + content.trim() + '}';
+    const m = content.match(/^\s*([^\s{]+)/);
+    const name = m ? m[1] : '';
+    let pos = m ? m[0].length : 0;
+    const innerPad = '  '.repeat(indent + 1);
+    const lines = ['{' + name];
+    for (let k = 0; k < kids.length; k++) {
+      const cs = kids[k][0], ce = kids[k][1];
+      const label = content.slice(pos, cs).trim();
+      const child = render(content.slice(cs + 1, ce), indent + 1);
+      if (child == null) return null;
+      lines.push(innerPad + (label || '') + child);
+      pos = ce + 1;
+    }
+    const tail = content.slice(pos).trim();
+    if (tail) lines.push(innerPad + tail);
+    lines.push('  '.repeat(indent) + '}');
+    return lines.join('\n');
+  }
+  const close = closeOf(trimmed, 0);
+  if (close < 0 || close !== trimmed.length - 1) return src;
+  const out = render(trimmed.slice(1, close), 0);
+  return out == null ? src : out;
+}
 function calGpDrawerSync(box) {
   if (!box || !box.querySelector) return;
   const text = calGpDrawerBuildDirective(box);
   const out = box.querySelector('.gp-drawer-directive');
-  if (out) out.textContent = text;
+  if (out) {
+    // 🆕 2027-01-01：两栏按嵌套缩进显示；data-raw 留单行原文（tooltip 仍取原文）
+    out.setAttribute('data-raw', text);
+    out.textContent = calGpPrettyDirective(text);
+  }
   // ★ 抽屉内同时显示「文本中的指令」（来自 .gp-include-directive 原文）。
   const src = box.querySelector('.gp-drawer-source-directive');
   if (src) {
     const dirEl = box.querySelector('.gp-include-directive');
-    src.textContent = dirEl ? String(dirEl.textContent || '').trim() : '';
+    const rawSrc = dirEl ? String(dirEl.textContent || '').trim() : '';
+    src.setAttribute('data-raw', rawSrc);
+    src.textContent = calGpPrettyDirective(rawSrc);
   }
   const exec = box.querySelector('.gp-exec-directive-code');
-  if (exec) exec.textContent = text;
+  if (exec) {
+    exec.textContent = text;
+    if (typeof window !== 'undefined' && typeof window.gpPrettySyncExecCode === 'function') window.gpPrettySyncExecCode(exec);
+  }
   if (typeof GpCaption !== 'undefined' && GpCaption.tooltip) GpCaption.tooltip(box);
 }
 // 🆕 2026-12-25：{list NAME ... toMenu=true} 抽屉勾选「转成 menu」后按「✓ 确认」就地预览成 menu 选单。
@@ -2679,37 +2760,49 @@ function calGpDrawerConfirmTemp(box) {
   calGpDrawerSync(box);
   return true;
 }
-// 🆕 2026-12-26：结果折叠按钮（legend 行内「▶ 展开结果 / ▼ 折叠结果」）＋会话内手动态记忆（与桌面 tl 同口径）。
+// 🆕 2027-01-01：结果/指令折叠按钮（legend 行内「▶ 结果 / ▼ 结果」＋「▶ 指令 / ▼ 指令」）＋会话内手动态记忆（与桌面 tl 同口径）。
 //   ★ 保留旧 .gp-include-fold ▾ 箭头：新按钮用原生 <label for> 指向同一个 checkbox，
-//     两个入口共享同一 checked 状态，纯 CSS :has(:checked) 驱动正文显隐，零新增 JS 切换逻辑。
+//     入口共享同一 checked 状态，纯 CSS :has(:checked) 驱动正文/指令显隐，零新增 JS 切换逻辑。
+//   ★ 结果按钮折叠 .gp-include-body；指令按钮（.gp-include-dirfold-cb）折叠两段指令，两者互不影响。
 //   ★ 会话内只存内存、⛔不写回 .md；退出应用清空，回到指令 folded=true/false 默认态。
 let _calGpFoldSeq = 0;
 const calGpFoldMem = new Map();
+const calGpDirFoldMem = new Map();
 function calGpFoldControlHtml(folded) {
   const id = 'calGpFold_' + (++_calGpFoldSeq);
   const foldAttr = folded === true ? ' checked data-gp-fold-default="1"'
     : folded === false ? ' data-gp-fold-default="0"' : '';
   return '<label class="gp-include-fold" title="折叠/展开内容"><input type="checkbox" id="' + id +
     '" class="gp-include-fold-cb"' + foldAttr + '><span class="gp-include-fold-ico">\u25BE</span></label>' +
+    '<input type="checkbox" id="' + id + '_d" class="gp-include-dirfold-cb">' +
     '<label class="gp-include-fold-btn" for="' + id + '" title="展开/折叠结果内容">' +
-    '<span class="gp-include-fold-btn-open">\u25B6 展开结果</span>' +
-    '<span class="gp-include-fold-btn-close">\u25BC 折叠结果</span></label>';
+    '<span class="gp-include-fold-btn-open">\u25B6 结果</span>' +
+    '<span class="gp-include-fold-btn-close">\u25BC 结果</span></label>' +
+    '<label class="gp-include-fold-btn gp-include-dirfold-btn" for="' + id + '_d" title="展开/折叠指令内容">' +
+    '<span class="gp-include-dirfold-btn-open">\u25B6 指令</span>' +
+    '<span class="gp-include-dirfold-btn-close">\u25BC 指令</span></label>';
 }
 function calGpFoldMemKey(box, ord) {
   const dir = box && box.querySelector ? box.querySelector('.gp-include-directive') : null;
   return String(ord) + '\u0000' + (dir ? String(dir.textContent || '').trim() : '');
 }
 function calGpFoldMemApply(scope) {
-  if (!calGpFoldMem.size || !scope || !scope.querySelectorAll) return;
+  if ((!calGpFoldMem.size && !calGpDirFoldMem.size) || !scope || !scope.querySelectorAll) return;
   const boxes = Array.prototype.slice.call(scope.querySelectorAll('.gp-include-box') || []);
   boxes.forEach((box, ord) => {
     const key = calGpFoldMemKey(box, ord);
-    if (!calGpFoldMem.has(key)) return;
-    const want = !!calGpFoldMem.get(key);
-    const foldCb = box.querySelector ? box.querySelector('.gp-include-fold-cb') : null;
-    const drawerCb = box.querySelector ? box.querySelector('.gp-param-drawer [data-gp-temp-param="folded"]') : null;
-    if (foldCb) foldCb.checked = want;
-    if (drawerCb) drawerCb.checked = want;
+    if (!calGpFoldMem.has(key) && !calGpDirFoldMem.has(key)) return;
+    if (calGpFoldMem.has(key)) {
+      const want = !!calGpFoldMem.get(key);
+      const foldCb = box.querySelector ? box.querySelector('.gp-include-fold-cb') : null;
+      const drawerCb = box.querySelector ? box.querySelector('.gp-param-drawer [data-gp-temp-param="folded"]') : null;
+      if (foldCb) foldCb.checked = want;
+      if (drawerCb) drawerCb.checked = want;
+    }
+    if (calGpDirFoldMem.has(key)) {
+      const dirCb = box.querySelector ? box.querySelector('.gp-include-dirfold-cb') : null;
+      if (dirCb) dirCb.checked = !!calGpDirFoldMem.get(key);
+    }
   });
 }
 function calGpDrawerHydrate(root) {
@@ -2812,7 +2905,7 @@ function calGpDrawerInstall() {
   });
   const syncDirective = (ev) => {
     const t = ev.target;
-    if (!t || !t.closest || !t.closest('[data-gp-temp-param], .gp-include-fold-cb')) return;
+    if (!t || !t.closest || !t.closest('[data-gp-temp-param], .gp-include-fold-cb, .gp-include-dirfold-cb')) return;
     const box = t.closest('.gp-include-box');
     if (!box) return;
     if (t.getAttribute && t.getAttribute('data-gp-temp-param') === 'includeName' && !t.closest('.gp-param-drawer')) {
@@ -2828,6 +2921,12 @@ function calGpDrawerInstall() {
       if (ord >= 0) calGpFoldMem.set(calGpFoldMemKey(box, ord), !!t.checked);
       const drawerCb = box.querySelector('.gp-param-drawer [data-gp-temp-param="folded"]');
       if (drawerCb) drawerCb.checked = !!t.checked;
+    }
+    // ★ 指令折叠按钮（独立 checkbox，⛔不动 folded 参数/抽屉）：只记内存态，翻页/重绘后由 calGpFoldMemApply 还原。
+    if (t.classList && t.classList.contains('gp-include-dirfold-cb')) {
+      const ord = Array.prototype.indexOf.call(document.querySelectorAll('.gp-include-box'), box);
+      if (ord >= 0) calGpDirFoldMem.set(calGpFoldMemKey(box, ord), !!t.checked);
+      return;
     }
     calGpDrawerSync(box);
     calEmojiApplyFold(box);
@@ -2937,7 +3036,7 @@ function calApplyGpParams(box, params) {
     Array.prototype.forEach.call(nodes, (n) => { n.hidden = !!on; });
   };
   if ('showLabel' in p) hide('.gp-include-label-text', p.showLabel === false);
-  if ('showDirective' in p) hide('.gp-include-directive, .gp-exec-directive', p.showDirective === false);
+  if ('showDirective' in p) hide('.gp-include-directive, .gp-include-directive-pretty, .gp-exec-directive', p.showDirective === false);
   if ('showCount' in p) {
     hide('.gp-name-list-count', p.showCount === false);
     hide('.gp-name-list-total', p.showCount === false);

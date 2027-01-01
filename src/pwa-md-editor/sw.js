@@ -1089,6 +1089,10 @@
 //       所有接受 STICKY/SCHEDULE 的指令（list/toMenu/enum/include/locate）同口径；
 //       LITE 无 __view__ 投影贴，函数名/签名对齐返回空。资源戳 lite-view-sticky-20261230；
 //       APP_VERSION/manifest 1.10.280→1.10.281。
+// v483（2027-01-01）：展开结果框 legend 新增「指令」折叠按钮（与「结果」按钮并列，文案缩短为 结果/指令；独立 .gp-include-dirfold-cb 折叠两段指令，纯 CSS :has，与结果折叠互不影响；view-sticky-rules.js / calendar-editor.js / style.css 三端同口径）；资源戳 lite-dirfold-20270101；1.10.294→1.10.295。
+// v482（2027-01-01）：展开结果框两段指令（文本中的指令／当前执行）按嵌套缩进显示（pretty 镜像元素 + 原节点保留原文由 CSS 隐藏，与属性抽屉两栏同口径；view-sticky-rules.js 统一实现）；资源戳 lite-dirfold-20270101；1.10.293→1.10.294。
+// v481（2027-01-01）：属性抽屉两栏标题移到框上方（不再左侧占宽）、每框加宽度倍率胶囊（原框同宽→0.4×→0.6×→1×→1.5×，只改内容宽不改框/面板宽，超宽在框内横向滚动；view-sticky-rules.js 统一实现）；资源戳 lite-drawer-width-20270101；1.10.292→1.10.293。
+// v480（2027-01-01）：属性调整抽屉两栏（文本中的指令／当前指令）按嵌套缩进显示（纯显示层，data-raw 留单行原文供 tooltip）；资源戳 lite-dir-indent-20270101；1.10.291→1.10.292。
 // v479（2027-01-01）：花刮号配对高亮（matching delimiters）——三份 createLineGutter 同步内置 bracket 子系统（离屏 mirror 量测 + overlay 高亮，{} [] () 嵌套 + 同行引号跳过，配不上标红）；LITE 工厂代码同步但实例不启用（零行为变化）；资源戳 lite-bracket-match-20270101；1.10.290→1.10.291。
 // v477（2026-12-31）：修复嵌套 {menu} 属性调整写回报「原文指令已变动」（三端递归扫描所有 menu token）；资源戳 lite-nested-menu-20261231；1.10.288→1.10.289。
 // v476（2026-12-31）：修复 {include SCHEDULE="标题"} 取清单行不含 notes 导致误报「没有备注内容」（三端按 uid 回查完整事件）；资源戳 lite-include-sched-20261231；1.10.287→1.10.288。
@@ -1106,23 +1110,23 @@
 // v470（2026-12-30）：include 结果框/独立窗体透传 VIEW .vsr-display 页签 HTML 并套用共享页签默认，
 //       stripViewPayload 加剥 data-gp-whereuse-hits；LITE 无 __view__，函数名/签名对齐。
 //       资源戳 lite-view-tabs-20261230；APP_VERSION/manifest 1.10.281→1.10.282。
-const CACHE_NAME = 'md-editor-lite-v479';
+const CACHE_NAME = 'md-editor-lite-v483';
 const ASSETS = [
   './',
   './index.html',
-  './style.css?v=lite-bracket-match-20270101',
+  './style.css?v=lite-dirfold-20270101',
   './lunar.js',
   './almanac-s2t.js',
   './app.js',
   './md-renderer.js?v=lite-table-perf-20261226',
   './md-table-grid.js',
-  './calendar-editor.js?v=lite-bracket-match-20270101',
-  '/vsr.js?v=lite-bracket-match-20270101',
+  './calendar-editor.js?v=lite-dirfold-20270101',
+  '/vsr.js?v=lite-dirfold-20270101',
   './marker-quick-insert-lite.js?v=lite-locate-quick-20261227',
   './sticky-settings.js',
   './sticky-notes.js',
-  '/marker-quick-insert-main.js?v=lite-bracket-match-20270101',
-  '/gp-directive-schema.js?v=lite-bracket-match-20270101',
+  '/marker-quick-insert-main.js?v=lite-dirfold-20270101',
+  '/gp-directive-schema.js?v=lite-dirfold-20270101',
   './manifest.json',
   './icon.svg',
   './icon-180.png',
