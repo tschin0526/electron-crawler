@@ -1135,6 +1135,7 @@
 // v499（2027-01-01）：修复三下 Shift {menu} 表单预览尾部参数重复——preset.raw 经 *MenuStripOwnTail 只留菜单项目（menu 自身参数由表单字段/build 重建），*ParseMenuItemsText 不再把 gpMenuItemsScan 的 tail 拼回最后一项；未闭合与含裸文本时原样保留防丢字；主窗/便利贴两端同步；资源戳 lite-menutail-20270101；1.10.310→1.10.311。
 // v500（2027-01-01）：花刮号指令执行结果「项目胶囊右上角指令类型角标」——取胶囊对应指令首字母（{list}/{locate}→l、{include}→i、{menu}→m、{pmenu}→p、{enum}→e、{term}→t），复用 .gp-indent-badge 小徽标与 d1..d6 色板，data-gp-chip-type 纯显示层⛔不写回 .md；四端 CSS/JS 同口径；资源戳 lite-chiptype-20270101；1.10.311→1.10.312。
 // v501（2027-01-01）：胶囊角标配色调整——字色改跟随便利贴正文色链（--gp-fg/--note-fg/--cal-sticky-fg/--ev-text），背景透明、去白描边与按字母上色；四端 CSS 同口径；资源戳 lite-chiptype2-20270101；1.10.312→1.10.313。
+// v512（2027-01-02）：include 合成指令保留原文显式默认值（onlyUndone=false／sort=orig）——未动控件的原生框「当前执行」不再丢 onlyUndone=false（与宏调用框原文一致、消除误报差异）；三端 build 同口径；资源戳 lite-onlyundone-explicit-20270102；1.10.323→1.10.324。
 // v511（2027-01-02）：紧急修复 v510 引入的全量 include 渲染崩溃——gpGpExecDirectiveHtml 误用局部依赖 D.esc（该函数作用域无 D → ReferenceError → 原生/宏调用全部兜成 missing），改用同 IIFE 顶层 escapeHtml；资源戳 lite-exec-escfix-20270102；1.10.322→1.10.323。
 // v510（2027-01-02）：宏调用框「当前执行」仍空白的根治——三端 ExecDirectiveHtml 加 execText 参数，渲染源头直接填充（剥离宏标记版指令），懒渲染/预渲染回填的 HTML 天然带内容（不再依赖 hydrate/observer 时序）；27 处调用点传参；hydrate 补丁保留兜底；资源戳 lite-exec-fill-20270102；1.10.321→1.10.322。
 // v509（2027-01-02）：宏调用框指令区显示层剥离宏来源标记（gpMacroFrom/gpMacroNote/gpLoc*）——四端 dirHtml 构造点包 tlGpMacroDisplayDirective 同名 helper（esc 包裹保留），显示与原生指令一致；解析/执行/徽标跳转仍用完整 token；资源戳 lite-macro-disp-20270102；1.10.320→1.10.321。
@@ -1145,18 +1146,18 @@
 // v504（2027-01-02）：{gp} 折叠圆点改挂左上角编辑小圆点右侧（CSS absolute left:17px）＋图标改常用实心三角（▼ 展开／▶ 折叠）；三端 Apply 注入点同步；资源戳 lite-fold-dot-20270102；1.10.315→1.10.316。
 // v503（2027-01-02）：{gp} 围栏小事件群「折叠到左上角小圆点」——folded= 参数默认值（三态）＋运行中点击切换（会话内存）；calParseGpAttrs/calGpFenceScan/calSplitMdBlocks/unit html＋calFenceFold 引擎；style.css/vsr.js 同步；资源戳 lite-fence-fold-20270102；1.10.314→1.10.315。
 // v502（2027-01-01）：胶囊角标补回圆圈描边——背景保持透明，改 1px currentColor 细线（与字色/便利贴正文同色），圆角 5.5px 容器恢复可见圆圈；四端 CSS 同口径；资源戳 lite-chiptype3-20270101；1.10.313→1.10.314。
-const CACHE_NAME = 'md-editor-lite-v511';
+const CACHE_NAME = 'md-editor-lite-v512';
 const ASSETS = [
   './',
   './index.html',
-  './style.css?v=lite-exec-escfix-20270102',
+  './style.css?v=lite-onlyundone-explicit-20270102',
   './lunar.js',
   './almanac-s2t.js',
   './app.js',
   './md-renderer.js?v=lite-table-perf-20261226',
   './md-table-grid.js',
-  './calendar-editor.js?v=lite-exec-escfix-20270102',
-  '/vsr.js?v=lite-exec-escfix-20270102',
+  './calendar-editor.js?v=lite-onlyundone-explicit-20270102',
+  '/vsr.js?v=lite-onlyundone-explicit-20270102',
   './marker-quick-insert-lite.js?v=lite-locate-quick-20261227',
   './sticky-settings.js',
   './sticky-notes.js',

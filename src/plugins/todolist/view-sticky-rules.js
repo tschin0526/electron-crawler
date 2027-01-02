@@ -1887,9 +1887,17 @@
     const date = dateCtrl ? String(dateCtrl.value == null ? '' : dateCtrl.value).trim()
       : (pickParts[1] || String(box.getAttribute('data-gp-schedule-date') || ''));
     // ★ 2026-12-31：onlyUndone=true 与 sort=asc|desc 只在非默认时写出（默认分别为 false／orig，省略等价）。
+    // 🆕 2027-01-02：原文显式写了默认值（onlyUndone=false / sort=orig）时保留显式——
+    //   否则未动任何控件的原生框「当前执行」会凭空少 onlyUndone=false（与宏调用框原文不一致，误报差异）。
+    const srcDirEl = box.querySelector ? box.querySelector('.gp-include-directive') : null;
+    const srcDirText = srcDirEl ? String(srcDirEl.textContent || '') : '';
+    const srcHasParam = (k) => new RegExp('(?:^|[\\s{])' + k + '\\s*=', 'i').test(srcDirText);
     const sortCtrl = gpGpDrawerCtrl(box, 'sort');
     const sortValRaw = sortCtrl ? String(sortCtrl.value == null ? '' : sortCtrl.value).trim().toLowerCase() : '';
     const sortVal = (sortValRaw === 'asc' || sortValRaw === 'desc') ? sortValRaw : 'orig';
+    const onlyUndoneOn = b('onlyUndone');
+    const keepOnlyUndone = onlyUndoneOn || srcHasParam('onlyUndone');
+    const keepSort = sortVal !== 'orig' || srcHasParam('sort');
     return ['{include', key + '=' + q(name)]
       .concat(kind === 'schedule' && date ? ['DATE=' + q(date)] : [])
       .concat([
@@ -1897,8 +1905,8 @@
         'showDirective=' + (b('showDirective') ? 'true' : 'false'),
         'folded=' + (b('folded') ? 'true' : 'false')
       ])
-      .concat(b('onlyUndone') ? ['onlyUndone=true'] : [])
-      .concat(sortVal !== 'orig' ? ['sort=' + sortVal] : [])
+      .concat(keepOnlyUndone ? ['onlyUndone=' + (onlyUndoneOn ? 'true' : 'false')] : [])
+      .concat(keepSort ? ['sort=' + sortVal] : [])
       .join(' ') + '}';
   }
   // 🆕 2026-11-30：从「原文指令」重置临时控件并立即生效（与桌面 tlGpDrawerInitFromSource 同口径）。
