@@ -1131,23 +1131,37 @@
 //       资源戳 lite-view-tabs-20261230；APP_VERSION/manifest 1.10.281→1.10.282。
 // v496（2027-01-01）：修复 showDirective=false 时结果框「指令」按钮展开仍看不到指令——两段指令（.gp-include-directive / .gp-exec-directive）⛔不再输出 hidden、常驻 DOM，showDirective 只决定 .gp-include-dirfold-cb 的默认 checked（checked＝展开显示指令，与「▶ 指令/▼ 指令」文案一致），运行时切换仅存会话内内存 Map、不写回 .md；*FoldControlHtml/*ExecDirectiveHtml/*ApplyGpParams 五端同口径，CSS :checked → :not(:checked)；资源戳 lite-dirfold2-20270101；1.10.307→1.10.308。
 // v497（2027-01-01）：结果框展开「指令」后上下两段（文本中的指令／当前执行）差异高亮——三端 gpDirDiffApplyPair 复用 vsr gpDirDiffHighlight＋gpDirDiffKeyOf（FNV-1a 短指纹幂等），只写 pretty 镜像 innerHTML，⛔不动原节点 textContent/data-raw/.md；CSS 三端（gp-content.css／主窗 index.html 补齐／LITE style.css）同口径；资源戳 lite-pairdiff-20270101；1.10.308→1.10.309。
-const CACHE_NAME = 'md-editor-lite-v497';
+// v498（2027-01-01）：三下 Shift 指令感知修改框加宽 1/3（便利贴 #noteMarkerBox 380→calc(380*4/3)≈506.7px、主窗 #tlMkBox 410→546.7px、LITE #tlMkBox 460→613.3px；三端同口径，内部 .nm-preview 宽度倍率逻辑不变）；资源戳 lite-mkwidth-20270101；1.10.309→1.10.310。
+// v499（2027-01-01）：修复三下 Shift {menu} 表单预览尾部参数重复——preset.raw 经 *MenuStripOwnTail 只留菜单项目（menu 自身参数由表单字段/build 重建），*ParseMenuItemsText 不再把 gpMenuItemsScan 的 tail 拼回最后一项；未闭合与含裸文本时原样保留防丢字；主窗/便利贴两端同步；资源戳 lite-menutail-20270101；1.10.310→1.10.311。
+// v500（2027-01-01）：花刮号指令执行结果「项目胶囊右上角指令类型角标」——取胶囊对应指令首字母（{list}/{locate}→l、{include}→i、{menu}→m、{pmenu}→p、{enum}→e、{term}→t），复用 .gp-indent-badge 小徽标与 d1..d6 色板，data-gp-chip-type 纯显示层⛔不写回 .md；四端 CSS/JS 同口径；资源戳 lite-chiptype-20270101；1.10.311→1.10.312。
+// v501（2027-01-01）：胶囊角标配色调整——字色改跟随便利贴正文色链（--gp-fg/--note-fg/--cal-sticky-fg/--ev-text），背景透明、去白描边与按字母上色；四端 CSS 同口径；资源戳 lite-chiptype2-20270101；1.10.312→1.10.313。
+// v511（2027-01-02）：紧急修复 v510 引入的全量 include 渲染崩溃——gpGpExecDirectiveHtml 误用局部依赖 D.esc（该函数作用域无 D → ReferenceError → 原生/宏调用全部兜成 missing），改用同 IIFE 顶层 escapeHtml；资源戳 lite-exec-escfix-20270102；1.10.322→1.10.323。
+// v510（2027-01-02）：宏调用框「当前执行」仍空白的根治——三端 ExecDirectiveHtml 加 execText 参数，渲染源头直接填充（剥离宏标记版指令），懒渲染/预渲染回填的 HTML 天然带内容（不再依赖 hydrate/observer 时序）；27 处调用点传参；hydrate 补丁保留兜底；资源戳 lite-exec-fill-20270102；1.10.321→1.10.322。
+// v509（2027-01-02）：宏调用框指令区显示层剥离宏来源标记（gpMacroFrom/gpMacroNote/gpLoc*）——四端 dirHtml 构造点包 tlGpMacroDisplayDirective 同名 helper（esc 包裹保留），显示与原生指令一致；解析/执行/徽标跳转仍用完整 token；资源戳 lite-macro-disp-20270102；1.10.320→1.10.321。
+// v508（2027-01-02）：宏调用框「当前执行：」空白修复——四端 hydrate 对无属性抽屉的 box（宏调用框只输出徽标）补填当前执行＝原文指令；资源戳 lite-macro-exec-20270102；1.10.319→1.10.320。
+// v507（2027-01-02）：宏调用 include 误报「找不到围栏小事件群「X"」」修复——三端 parseIncludeToken 改属性感知解析（attrRe quoted 值整体消费），gpMacroFrom="macro name=X" 值内的 name=X 不再被误读成 NAME 参数；回归 51 场景全过；资源戳 lite-inc-attr-20270102；1.10.318→1.10.319。
+// v506（2027-01-02）：chip 三角方向语义全端统一——▼＝展开中、▶＝折叠中（结果 chip 原本展开态显示▶与围栏相反）；fold/dirfold 两个 checkbox 语义相反故方向规则拆分；资源戳 lite-fold-dir-20270102；1.10.317→1.10.318。
+// v505（2027-01-02）：三个折叠三角统一「同一字形＋rotate」口径——fence 圆点/emoji 角标/chip 三角均单一 \25B6(或\25B8) 字形旋转，展开折叠形状一致；chip 文字与三角形分离（JS builder ×5 去 glyph 前缀＋CSS ::before）；资源戳 lite-fold-tri-20270102；1.10.316→1.10.317。
+// v504（2027-01-02）：{gp} 折叠圆点改挂左上角编辑小圆点右侧（CSS absolute left:17px）＋图标改常用实心三角（▼ 展开／▶ 折叠）；三端 Apply 注入点同步；资源戳 lite-fold-dot-20270102；1.10.315→1.10.316。
+// v503（2027-01-02）：{gp} 围栏小事件群「折叠到左上角小圆点」——folded= 参数默认值（三态）＋运行中点击切换（会话内存）；calParseGpAttrs/calGpFenceScan/calSplitMdBlocks/unit html＋calFenceFold 引擎；style.css/vsr.js 同步；资源戳 lite-fence-fold-20270102；1.10.314→1.10.315。
+// v502（2027-01-01）：胶囊角标补回圆圈描边——背景保持透明，改 1px currentColor 细线（与字色/便利贴正文同色），圆角 5.5px 容器恢复可见圆圈；四端 CSS 同口径；资源戳 lite-chiptype3-20270101；1.10.313→1.10.314。
+const CACHE_NAME = 'md-editor-lite-v511';
 const ASSETS = [
   './',
   './index.html',
-  './style.css?v=lite-pairdiff-20270101',
+  './style.css?v=lite-exec-escfix-20270102',
   './lunar.js',
   './almanac-s2t.js',
   './app.js',
   './md-renderer.js?v=lite-table-perf-20261226',
   './md-table-grid.js',
-  './calendar-editor.js?v=lite-pairdiff-20270101',
-  '/vsr.js?v=lite-pairdiff-20270101',
+  './calendar-editor.js?v=lite-exec-escfix-20270102',
+  '/vsr.js?v=lite-exec-escfix-20270102',
   './marker-quick-insert-lite.js?v=lite-locate-quick-20261227',
   './sticky-settings.js',
   './sticky-notes.js',
-  '/marker-quick-insert-main.js?v=lite-pairdiff-20270101',
-  '/gp-directive-schema.js?v=lite-pairdiff-20270101',
+  '/marker-quick-insert-main.js?v=lite-chiptype3-20270101',
+  '/gp-directive-schema.js?v=lite-chiptype3-20270101',
   './manifest.json',
   './icon.svg',
   './icon-180.png',

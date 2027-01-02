@@ -503,7 +503,7 @@
        tint(state.color,100)，这里留 CSS fallback，避免未跑到 applyColor 时退回白底＋浅金字看不清。
        ⚠️ 每个可点控件都要 -webkit-app-region: no-drag：便利贴窗体整块是拖拽区，不声明就点不动。
        选择器一律带 #noteMarkerBox 前缀，压过 .addcheck-box input[type="text"]／select 的 width:100% 通则。 */
-    #noteMarkerBox { width: min(92vw, 380px); background: var(--note-bg, rgba(255,255,255,.98)); }
+    #noteMarkerBox { width: min(92vw, calc(380px * 4 / 3)); background: var(--note-bg, rgba(255,255,255,.98)); }
     #noteMarkerBox select option { background: var(--note-bg, #fff); color: var(--note-fg, #33384a); }
     #noteMarkerBox .nm-list { display: flex; flex-direction: column; gap: 5px; }
     #noteMarkerBox .nm-item { display: block; box-sizing: border-box; width: 100%; padding: 6px 9px; border: 1px solid rgba(212,175,55,.55); border-radius: 8px; background: rgba(212,175,55,.12); color: var(--note-fg, #33384a); font: inherit; font-size: 12px; text-align: left; cursor: pointer; -webkit-app-region: no-drag; }
@@ -1681,7 +1681,7 @@
   <!-- ★ 2026-12-30：便利贴窗自带 VIEW 贴模式记忆（applyNoteViewDisplay），
        必须在 view-sticky-rules.js 加载前声明，让它跳过 include 页签委托与 observer，避免双写 -->
   <script>window.gpViewDisplayOwnHandler = true;</script>
-  <script src="view-sticky-rules.js?v=pairdiff-20270101"></script>
-  <script src="desktop-note.js?v=pairdiff-20270101"></script>
+  <script src="view-sticky-rules.js?v=chiptype-20270101"></script>
+  <script src="desktop-note.js?v=chiptype-20270101"></script>
 </body>
 </html>

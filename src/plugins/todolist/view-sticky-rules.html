@@ -131,7 +131,7 @@
     .gp-enum-chips { display: flex; flex-wrap: wrap; align-items: center; gap: .35em; }
     /* 🆕 2026-12-09：layout=menu —— 全部项目排成一行、可左右滑动（不换行），看得到画面外的项目。 */
     /* ⛔不可同时写 scrollbar-width：新版 Chromium 会用它覆盖 ::-webkit-scrollbar 自定义样式 → 细滚动条失效。 */
-    .gp-enum-chips.is-menu { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch; padding-bottom: .45em; }
+    .gp-enum-chips.is-menu { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch; padding-top: .35em; padding-bottom: .45em; }
     /* 滚动条压到字（macOS overlay 滚动条会浮在内容上）：改细 + 底部留白，⛔不可用默认粗条。 */
     /* 视觉约 3px（.6em 命中区 - 上下各 .17em 透明 border），既细又好拖。 */
     .gp-enum-chips.is-menu::-webkit-scrollbar { height: .6em; }
@@ -159,6 +159,19 @@
     .gp-menu-chip:hover { background-color: rgba(212,175,55,.18); }
     .gp-menu-chip.is-selected,
     .gp-menu-chip[data-gp-menu-selected="1"] { border-width: 2px; border-color: rgba(212,175,55,1); }
+    /* 🆕 2027-01-01：项目胶囊右上角「指令类型角标」——取该胶囊对应指令首字母（复用 .gp-indent-badge 小徽标口径，纯显示层） */
+    /* ★ 角标字体颜色跟随便利贴正文（--ev-text），背景透明；1px 同色描边（currentColor）画出原来的圆圈（⛔按字母上色） */
+    .gp-enum-chip, .gp-menu-chip { position: relative; }
+    .gp-enum-chip::after, .gp-menu-chip::after {
+      content: attr(data-gp-chip-type);
+      position: absolute; top: -5px; right: -4px; box-sizing: border-box; min-width: 11px; height: 11px; padding: 0 1px;
+      border-radius: 5.5px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 8px; font-weight: 700; line-height: 9px; text-align: center;
+      color: var(--gp-fg, var(--note-fg, var(--cal-sticky-fg, var(--ev-text, #333)))); background-color: transparent; border: 1px solid currentColor;
+      pointer-events: none;
+    }
+    .gp-enum-chip:not([data-gp-chip-type])::after,
+    .gp-menu-chip:not([data-gp-chip-type])::after { content: none; }
     .gp-menu-content { border-top: 1px dashed rgba(212,175,55,.45); padding-top: .5em; }
     .gp-emoji-fold-row { display: flex; align-items: center; flex-wrap: wrap; gap: .4em; margin: .35em 0; font-size: .85em; }
     .gp-emoji-fold-row label { display: inline-flex; align-items: center; gap: .3em; white-space: nowrap; }
@@ -174,9 +187,10 @@
       padding: .05em .1em; cursor: pointer; color: inherit; border: 0; border-radius: .35em; background: transparent;
     }
     .gp-emoji-fold-toggle:hover { background: rgba(212,175,55,.18); }
-    /* 右上角状态角标：▸＝折叠关闭，▾＝已展开。用伪元素，不改按钮 textContent。 */
+    /* 右上角状态角标：同一字形 \25B8＋rotate（▸＝折叠关闭、rotate(90deg)=▾＝已展开）。用伪元素，不改按钮 textContent。 */
     .gp-emoji-fold-toggle::after {
       content: '\25B8'; position: absolute; right: -.45em; top: -.45em;
+      transition: transform .15s ease;
       display: inline-flex; align-items: center; justify-content: center;
       width: 1.05em; height: 1.05em; font-size: .48em; line-height: 1;
       border: 1px solid rgba(212,175,55,.85); border-radius: 50%;
@@ -184,7 +198,22 @@
       color: var(--gp-fg, var(--note-fg, var(--cal-sticky-fg, var(--ev-text, #333))));
       box-shadow: 0 1px 3px rgba(0,0,0,.25);
     }
-    .gp-emoji-fold-box.is-emoji-expanded > .gp-emoji-fold-toggle::after { content: '\25BE'; }
+    .gp-emoji-fold-box.is-emoji-expanded > .gp-emoji-fold-toggle::after { transform: rotate(90deg); }   /* 🆕 2027-01-02：同一字形旋转（原 \25BE），形状与折叠态一致 */
+    /* 🆕 2027-01-02：{gp} 围栏小事件群「折叠到左上角小圆点」（folded= 参数给默认值；点圆点切换仅运行中生效，⛔不写回）。
+       圆点 absolute 挂编辑小圆点（.md-unit-edit，left:0）右侧 left:17px；同一字形 \25B6＋rotate（展开=rotate(90deg)=▼、折叠=rotate(0)=▶），形状一致；
+       折叠后保留 badges 行＋编辑小圆点＋圆点本体，其余内容隐藏。 */
+    .gp-fence-fold-toggle {
+      position: absolute; left: 17px; top: .15em; z-index: 2;
+      font: inherit; font-size: 1em; line-height: 1;
+      width: 1em; height: 1em; padding: 0; margin: 0;
+      display: inline-flex; align-items: center; justify-content: center;
+      cursor: pointer; color: var(--gp-fg, var(--note-fg, var(--cal-sticky-fg, var(--ev-text, #333))));
+      border: 0; background: transparent; border-radius: 2px;
+    }
+    .gp-fence-fold-toggle::after { content: '\25B6'; font-size: .8em; line-height: 1; transform: rotate(90deg); transition: transform .15s ease; }
+    .gp-fence-fold-toggle:hover { background: rgba(212,175,55,.18); }
+    .md-unit.is-gp.is-gp-fence-folded > :not(.gp-badges):not(.gp-param-drawer):not(.md-unit-edit):not(.gp-fence-fold-toggle) { display: none !important; }
+    .md-unit.is-gp.is-gp-fence-folded .gp-fence-fold-toggle::after { transform: rotate(0deg); }
     /* 关闭时连结果框的虚线外框、底色、内距一并去掉，只剩 emoji＋角标。 */
     .gp-include-box.gp-emoji-fold-box:not(.is-emoji-expanded) {
       border: 0 !important; background: transparent !important; box-shadow: none !important;
@@ -363,7 +392,7 @@
   <div id="toast"></div>
 
 <script src="vendor/gemoji-data.js"></script>
-<script src="view-sticky-rules.js?v=pairdiff-20270101"></script>
+<script src="view-sticky-rules.js?v=chiptype-20270101"></script>
 <script>
 (function () {
   'use strict';

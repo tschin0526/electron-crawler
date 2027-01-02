@@ -316,7 +316,7 @@ function tlMkDetectFromSelection(raw) {
       : String(p.body || '').trim();
     const ownBools = {};
     tlMkSchemaBoolFields('menu').forEach((f) => { ownBools[f.key] = tlMkMenuOwnAttr(fixed.original, f.key); });
-    return def ? { def: def, preset: Object.assign({ raw: rawBody }, ownBools), unclosed: fixed.unclosed } : null;
+    return def ? { def: def, preset: Object.assign({ raw: fixed.unclosed ? rawBody : tlMkMenuStripOwnTail(rawBody) }, ownBools), unclosed: fixed.unclosed } : null;
   }
   // ★ 2026-12-06：{NAME="X"} 是独立名称引用，不是 {include NAME=...}；主窗/VIEW 仅容 '{' 与 NAME 间半角空白、仍不认 '|NAME='。
   if (head === 'name') {
@@ -854,6 +854,19 @@ function tlMkMenuItemsScanLocal(raw) {
   }
   return { items: items, tail: body.slice(lastEnd).trim() };
 }
+// ★ menu 自身尾部参数（showDirective/folded/emoji/emojiOpen/caption）由表单字段与通用栏重建，
+//   ⛔不能再留在「菜单项目」raw 里，否则 build 后尾部参数重复出现两次。
+function tlMkMenuStripOwnTail(rawBody) {
+  const scanFn = (typeof window !== 'undefined' && typeof window.gpMenuItemsScan === 'function')
+    ? window.gpMenuItemsScan : tlMkMenuItemsScanLocal;
+  const s = String(rawBody == null ? '' : rawBody).trim();
+  const sc = typeof scanFn === 'function' ? scanFn(s) : null;
+  if (!sc || !sc.tail || !sc.items || !sc.items.length) return s;
+  // tail 必须全是 key=value 参数才剥；含裸文本时宁可保留原样，⛔丢字。
+  if (!/^(?:[A-Za-z_][\w-]*\s*=\s*(?:"[^"]*"|'[^']*'|\u201C[^\u201D]*\u201D|\u2018[^\u2019]*\u2018|[^\s}]+)\s*)+$/.test(sc.tail)) return s;
+  const pos = s.lastIndexOf(sc.tail);
+  return pos < 0 ? s : s.slice(0, pos).trim();
+}
 function tlMkPrettyDirectiveLocal(text) {
   const src = String(text == null ? '' : text);
   const trimmed = src.trim();
@@ -1262,13 +1275,22 @@ function gpScheduleMenuItems(rows, pattern, onlySticky, D) {
   });
   return items;
 }
+// ★ 2027-01-01：项目胶囊右上角指令类型角标（与 view-sticky-rules.js 同口径，取指令首字母）
+function gpChipTypeOfDirective(dir) {
+  const m = String(dir == null ? '' : dir).trim().match(/^\{\s*([A-Za-z])/);
+  return m ? m[1].toLowerCase() : '';
+}
+function gpChipTypeAttr(dir) {
+  const t = gpChipTypeOfDirective(dir);
+  return t ? ' data-gp-chip-type="' + t + '"' : '';
+}
 function gpScheduleMenuBodyHtml(items, D) {
   const closeChip = '<button type="button" class="gp-menu-close-chip" data-gp-menu-close="1"' +
     ' title="全部关闭（折叠显示结果）" aria-label="全部关闭">✕</button>';
   const S = (typeof window !== 'undefined' && window.GpDirectiveSchema) || {};
   const chips = closeChip + items.map((it, i) => '<button type="button" class="gp-menu-chip" data-menu-idx="' + i + '"' +
     ' data-gp-lazy="1"' +
-    ' data-menu-directive="' + D.esc(it.directive || '') + '"' +
+    ' data-menu-directive="' + D.esc(it.directive || '') + '"' + gpChipTypeAttr(it.directive) +
     (it.uid ? (typeof S.scheduleRowAttrs === 'function' ? S.scheduleRowAttrs(it, D.esc) : '') + ' data-gp-schedule-sticky="' + (it.sticky ? '1' : '0') + '"' : '') +
     '>' + D.esc(it.label || '') + '</button>').join('');
   return '<div class="gp-enum-chips is-menu gp-menu-chips">' + chips + '</div><div class="gp-menu-content"></div>';
@@ -1402,11 +1424,11 @@ function gpGpFoldControlHtml(folded, showDir) {
     '" class="gp-include-fold-cb"' + foldAttr + '><span class="gp-include-fold-ico">\u25BE</span></label>' +
     '<input type="checkbox" id="' + id + '_d" class="gp-include-dirfold-cb"' + dirAttr + '>' +
     '<label class="gp-include-fold-btn" for="' + id + '" title="展开/折叠结果内容">' +
-    '<span class="gp-include-fold-btn-open">\u25B6 结果</span>' +
-    '<span class="gp-include-fold-btn-close">\u25BC 结果</span></label>' +
+    '<span class="gp-include-fold-btn-open">结果</span>' +
+    '<span class="gp-include-fold-btn-close">结果</span></label>' +
     '<label class="gp-include-fold-btn gp-include-dirfold-btn" for="' + id + '_d" title="展开/折叠指令内容">' +
-    '<span class="gp-include-dirfold-btn-open">\u25B6 指令</span>' +
-    '<span class="gp-include-dirfold-btn-close">\u25BC 指令</span></label>';
+    '<span class="gp-include-dirfold-btn-open">指令</span>' +
+    '<span class="gp-include-dirfold-btn-close">指令</span></label>';
 }
 function gpGpFoldMemKey(box, ord) {
   const dir = box && box.querySelector ? box.querySelector('.gp-include-directive') : null;
@@ -2190,18 +2212,13 @@ const GP_WHEREUSE_TEXT_RE_ANY = /\{whereuse\s+TEXT\b[^}]*\}/i;
 function tlMkParseMenuItemsText(raw) {
   // 🆕 2027-01-01：先走 gpMenuItemsScan 字符扫描（单行多项/嵌套指令/中文引号，与 calendar-editor
   //   tlParseMenuToken 同口径）——build 插入时把多行压成单行，旧逐行解析读不回自己的单行输出；
-  //   tail（menu 自身参数 showDirective/folded 等）拼回最后一项 directive 尾部保持原字节序。
+  //   ⛔sc.tail 是 menu 自身参数、由表单字段/build 重建，绝不拼回最后一项 directive（否则尾部重复）。
   //   扫描不出任何项（裸标签等非标准写法）才回退旧逐行口径，⛔改非标准片段的保留行为。
   const scanFn = (typeof window !== 'undefined' && typeof window.gpMenuItemsScan === 'function') ? window.gpMenuItemsScan : tlMkMenuItemsScanLocal;
   if (typeof scanFn === 'function') {
     const sc = scanFn(raw);
     if (sc && sc.items && sc.items.length) {
-      const items = sc.items.map((it) => ({ label: it.label, quote: it.quote, directive: it.directive }));
-      if (sc.tail) {
-        const last = items[items.length - 1];
-        last.directive = (last.directive + ' ' + sc.tail).replace(/\s+/g, ' ').trim();
-      }
-      return items;
+      return sc.items.map((it) => ({ label: it.label, quote: it.quote, directive: it.directive }));
     }
   }
   const out = [];

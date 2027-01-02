@@ -1738,18 +1738,65 @@ function showStickyNoteAt(key, idx, focusUnit, restoreScrollTop, opts) {
 }
 ipcMain.handle('focus-sticky-note', (event, arg) => {
   if (!arg || typeof arg.key !== 'string') return { success: false };
-  return { success: showStickyNoteAt(arg.key, +arg.idx || 0, arg.focusUnit, undefined, arg) };
+  const key = arg.key;
+  const idx = +arg.idx || 0;
+  if (showStickyNoteAt(key, idx, arg.focusUnit, undefined, arg)) return { success: true };
+  // ★ 2027-01-02：目录里有、只是被翻页清单（或分体关窗）关掉的贴 → 先重开再定位。
+  //   此前直接 return false，主窗会误报「未找到对应的便利贴窗口」，与实际不符。
+  if (reopenClosedStickyFromCatalog(key, idx)) {
+    // 窗可能刚重建还在 loadFile → 走既有重试链（focusUnit/opts 原样透传）
+    return { success: showStickyNoteAtRetry(key, idx, 6, arg.focusUnit, undefined, arg) };
+  }
+  return { success: false };
 });
 // 建完便利贴立刻「翻到那一页」：sync（更新 stickyNoteOrder）与 create-result（回包）是两条 IPC，
 //   同一渲染端保序，理论上 sync 先到；但翻页窗的重绘是异步的，且清单偶尔还在路上 →
 //   第一次找不到就隔 80ms 再看，最多重试 6 次（≈0.5s）。仍找不到就放弃，不干扰用户后续操作。
-function showStickyNoteAtRetry(key, idx, tries) {
+function showStickyNoteAtRetry(key, idx, tries, focusUnit, restoreScrollTop, opts) {
   if (typeof key !== 'string' || !key) return false;
-  if (showStickyNoteAt(key, idx)) return true;
+  if (showStickyNoteAt(key, idx, focusUnit, restoreScrollTop, opts)) return true;
   const left = typeof tries === 'number' ? tries : 6;
   if (left <= 0) return false;
-  setTimeout(() => { showStickyNoteAtRetry(key, idx, left - 1); }, 80);
+  setTimeout(() => { showStickyNoteAtRetry(key, idx, left - 1, focusUnit, restoreScrollTop, opts); }, 80);
   return false;
+}
+// ★ 2027-01-02：跳转目标贴「存在于目录但当前没开」时，按清单「关→开」同口径重开。
+//   口径复用 toggle-sticky-note 的开启分支，⛔自创：翻页模式 VIEW 贴置头、一般贴补到末端、
+//   setFlipHidden(note,false)（持久化清除「关」标记，与手动点开完全一致）、order-updated 同步翻页窗；
+//   分体模式按原 key/idx 重建窗口（toggle 的 split 开启分支同款）。返回是否具备再 showStickyNoteAt 的条件。
+function reopenClosedStickyFromCatalog(key, idx) {
+  if (stickyNoteMode === 'flip') {
+    const findIn = (list) => (list || []).find(item => item && item.key === key && (+item.idx || 0) === idx);
+    const note = findIn(stickyNoteCatalog) || findIn(stickyNoteOrder);
+    if (!note) return false;
+    const inOrder = !!findIn(stickyNoteOrder);
+    if (!inOrder) {
+      if (isViewKey(note.key)) {
+        const firstNormal = stickyNoteOrder.findIndex((x) => !isViewKey(x.key));
+        stickyNoteOrder.splice(firstNormal < 0 ? stickyNoteOrder.length : firstNormal, 0, note);
+      } else {
+        stickyNoteOrder.push(note);
+      }
+      setFlipHidden(note, false);
+    }
+    const win = (stickyNoteFlipWindow && !stickyNoteFlipWindow.isDestroyed())
+      ? stickyNoteFlipWindow : createFlipStickyWindow();
+    if (!win || win.isDestroyed()) return false;
+    // 窗已就绪才推清单（刚创建时 renderer initFlip 会经 sticky-note-order 拉到含新页的完整顺序）
+    if (!inOrder && !win.webContents.isLoading()) {
+      win.webContents.send('sticky-note-order-updated', { order: stickyNoteOrder });
+    }
+    notifyStickyNoteOpenState();
+    return true;
+  }
+  // split：关掉的贴窗口已销毁、目录仍在 → 按原参数重建（新窗由 showStickyNoteAt 负责 show/focus）
+  const findIn = (list) => (list || []).find(item => item && item.key === key && (+item.idx || 0) === idx);
+  const note = findIn(stickyNoteCatalog) || findIn(stickyNoteOrder);
+  if (!note) return false;
+  const win = createStickyNoteWindow(key, idx);
+  if (!win || win.isDestroyed()) return false;
+  notifyStickyNoteOpenState();
+  return true;
 }
 // 🆕 便利贴窗查询当前显示模式（split / flip），用于下拉菜单高亮
 ipcMain.handle('sticky-note-mode', () => ({ mode: stickyNoteMode }));
